@@ -54,7 +54,7 @@ if ((Test-Path $nsisExe) -and (Test-Path $nsisSig)) {
     } | ConvertTo-Json -Depth 5
 
     $latestPath = Join-Path $root "src-tauri\target\release\bundle\latest.json"
-    Set-Content -Path $latestPath -Value $latestJson -Encoding UTF8
+    [System.IO.File]::WriteAllText($latestPath, $latestJson, (New-Object System.Text.UTF8Encoding $false))
 
     & $gh release create v0.5.1 `
         $nsisExe $nsisSig $latestPath `
