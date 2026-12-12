@@ -1,4 +1,4 @@
-import type { TimeSession } from '../types';
+import type { TeamTimeEntry, TimeSession } from '../types';
 
 export function formatTimer(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
@@ -106,6 +106,69 @@ export function exportSessionsToJson(sessions: TimeSession[]): void {
   triggerDownload(
     json,
     `hacktrack-report-${new Date().toISOString().slice(0, 10)}.json`,
+    'application/json'
+  );
+}
+
+export function exportTeamEntriesToCsv(
+  entries: TeamTimeEntry[],
+  filenamePrefix = 'hacktrack-team-report'
+): void {
+  const header = [
+    'ID',
+    'Member',
+    'Project',
+    'App',
+    'Source',
+    'Started At',
+    'Ended At',
+    'Duration (Seconds)',
+    'Duration (Hours)',
+    'Verified',
+    'Repo Identity',
+  ];
+  const escape = (v: string) => `"${v.replace(/"/g, '""')}"`;
+  const rows = entries.map((e) =>
+    [
+      e.id,
+      e.userName,
+      e.projectName,
+      e.appName,
+      e.source,
+      e.startedAt,
+      e.endedAt,
+      String(e.durationSeconds),
+      (e.durationSeconds / 3600).toFixed(3),
+      e.verified ? 'true' : 'false',
+      e.repoIdentity ?? '',
+    ]
+      .map(escape)
+      .join(',')
+  );
+
+  const csv = [header.join(','), ...rows].join('\n');
+  triggerDownload(csv, `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+}
+
+export function exportTeamEntriesToJson(
+  entries: TeamTimeEntry[],
+  filenamePrefix = 'hacktrack-team-report'
+): void {
+  const json = JSON.stringify(
+    {
+      exportedAt: new Date().toISOString(),
+      totalSessions: entries.length,
+      totalHours: Number(
+        (entries.reduce((acc, e) => acc + e.durationSeconds, 0) / 3600).toFixed(2)
+      ),
+      entries,
+    },
+    null,
+    2
+  );
+  triggerDownload(
+    json,
+    `${filenamePrefix}-${new Date().toISOString().slice(0, 10)}.json`,
     'application/json'
   );
 }

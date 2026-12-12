@@ -11,6 +11,7 @@ import type {
   StudioTask,
   TaskBoard,
   TeamMemberProfile,
+  TeamTimeEntry,
 } from '../types';
 
 let cachedClient: SupabaseClient | null = null;
@@ -817,4 +818,53 @@ export async function fetchGitHubActivity(repoSlug: string): Promise<{
     : [];
 
   return { commits, pulls };
+}
+
+// ============================================================================
+// Team Time Entries (Cloud Sync for Dashboard & Reports)
+// ============================================================================
+
+export async function fetchCloudTimeEntries(
+  url: string,
+  anonKey: string,
+  teamId: string,
+  limit = 1000
+): Promise<TeamTimeEntry[]> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) return [];
+
+  const { data, error } = await client
+    .from('time_entries')
+    .select(
+      'id, user_id, project_id, project_name, repo_identity, app_name, source, started_at, ended_at, duration_seconds, verified, profiles(display_name, email)'
+    )
+    .eq('team_id', teamId)
+    .order('started_at', { ascending: false })
+    .limit(limit);
+
+  if (error || !data) return [];
+
+  return data.map((row) => {
+    const profile = Array.isArray(row.profiles)
+      ? (row.profiles[0] as { display_name?: string; email?: string } | undefined)
+      : (row.profiles as { display_name?: string; email?: string } | null);
+    const userName =
+      profile?.display_name ||
+      (profile?.email ? profile.email.split('@')[0] : null) ||
+      'Teammate';
+    return {
+      id: String(row.id),
+      userId: String(row.user_id),
+      userName,
+      projectId: row.project_id ? String(row.project_id) : null,
+      projectName: String(row.project_name ?? ''),
+      appName: String(row.app_name ?? 'manual'),
+      source: String(row.source ?? 'automatic'),
+      startedAt: String(row.started_at),
+      endedAt: String(row.ended_at ?? row.started_at),
+      durationSeconds: Number(row.duration_seconds ?? 0),
+      verified: Boolean(row.verified),
+      repoIdentity: row.repo_identity ? String(row.repo_identity) : null,
+    };
+  });
 }

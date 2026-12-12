@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -23,6 +23,7 @@ import {
   fetchCloudFeedback,
   fetchCloudProjects,
   fetchCloudTasks,
+  fetchCloudTimeEntries,
   fetchTeamPresence,
   fetchTeamRoster,
   fetchUserPrimaryProject,
@@ -47,6 +48,7 @@ import type {
   StudioTask,
   TaskBoard,
   TeamMemberProfile,
+  TeamTimeEntry,
   TimeSession,
   TrackerStatus,
 } from './types';
@@ -101,6 +103,7 @@ export function App() {
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
   const [livePresence, setLivePresence] = useState<LivePresenceMember[]>([]);
   const [roster, setRoster] = useState<TeamMemberProfile[]>([]);
+  const [cloudTimeEntries, setCloudTimeEntries] = useState<TeamTimeEntry[]>([]);
 
   // UX polish: Command Palette, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -186,22 +189,33 @@ export function App() {
       if (!resolved.url || !resolved.anonKey || !activeCfg.userId || !activeCfg.teamId) {
         setLivePresence([]);
         setRoster([]);
+        setCloudTimeEntries([]);
         return;
       }
 
-      const [presence, members, cloudProjs, cloudBoards, cloudTasks, cloudBugs, cloudFb] =
-        await Promise.all([
-          fetchTeamPresence(resolved.url, resolved.anonKey, activeCfg.teamId),
-          fetchTeamRoster(resolved.url, resolved.anonKey, activeCfg.teamId),
-          fetchCloudProjects(resolved.url, resolved.anonKey, activeCfg.teamId),
-          fetchCloudBoards(resolved.url, resolved.anonKey, activeCfg.teamId),
-          fetchCloudTasks(resolved.url, resolved.anonKey, activeCfg.teamId),
-          fetchCloudBugs(resolved.url, resolved.anonKey, activeCfg.teamId),
-          fetchCloudFeedback(resolved.url, resolved.anonKey, activeCfg.teamId),
-        ]);
+      const [
+        presence,
+        members,
+        cloudProjs,
+        cloudBoards,
+        cloudTasks,
+        cloudBugs,
+        cloudFb,
+        cloudEntries,
+      ] = await Promise.all([
+        fetchTeamPresence(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchTeamRoster(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudProjects(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudBoards(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudTasks(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudBugs(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudFeedback(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudTimeEntries(resolved.url, resolved.anonKey, activeCfg.teamId),
+      ]);
 
       setLivePresence(presence);
       setRoster(members);
+      setCloudTimeEntries(cloudEntries);
       if (cloudBoards.length > 0) {
         setBoards(cloudBoards);
       }
@@ -326,6 +340,9 @@ export function App() {
         void syncFromTeamCloud();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'project_repos' }, () => {
+        void syncFromTeamCloud();
+      })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'time_entries' }, () => {
         void syncFromTeamCloud();
       })
       .subscribe();
@@ -605,6 +622,41 @@ export function App() {
 
   const currentUserName = settings.userDisplayName || 'Studio Dev';
 
+  const mergedTeamEntries = useMemo<TeamTimeEntry[]>(() => {
+    const rosterMap = new Map(roster.map((m) => [m.userId, m.displayName]));
+    const byId = new Map<string, TeamTimeEntry>();
+
+    for (const entry of cloudTimeEntries) {
+      const resolvedName =
+        rosterMap.get(entry.userId) ||
+        (entry.userId === settings.userId ? currentUserName : entry.userName);
+      byId.set(entry.id, { ...entry, userName: resolvedName });
+    }
+
+    const myId = settings.userId || 'local';
+    for (const s of sessions) {
+      if (s.status === 'active') continue;
+      if (!byId.has(s.id)) {
+        byId.set(s.id, {
+          id: s.id,
+          userId: myId,
+          userName: currentUserName,
+          projectId: s.projectId,
+          projectName: s.projectName,
+          appName: s.appName,
+          source: s.source,
+          startedAt: s.startedAt,
+          endedAt: s.endedAt,
+          durationSeconds: s.durationSeconds,
+          verified: s.verified,
+          repoIdentity: s.repoIdentity,
+        });
+      }
+    }
+
+    return Array.from(byId.values()).sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+  }, [cloudTimeEntries, sessions, roster, settings.userId, currentUserName]);
+
   const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
 
   return (
@@ -722,10 +774,14 @@ export function App() {
             <DashboardView
               status={status}
               settings={settings}
-              projects={projects}
-              sessions={sessions}
+              teamEntries={mergedTeamEntries}
               tasks={tasks}
+              bugs={bugs}
+              roster={roster}
               livePresence={livePresence}
+              manualActive={manualActive}
+              manualElapsedSeconds={manualElapsedSeconds}
+              onNavigate={setSection}
             />
           )}
 
@@ -806,7 +862,14 @@ export function App() {
             />
           )}
 
-          {section === 'reports' && <ReportsView sessions={sessions} />}
+          {section === 'reports' && (
+            <ReportsView
+              teamEntries={mergedTeamEntries}
+              roster={roster}
+              currentUserId={settings.userId}
+              defaultWeeklyTarget={settings.weeklyTargetHours || 20}
+            />
+          )}
 
           {section === 'settings' && (
             <SettingsView

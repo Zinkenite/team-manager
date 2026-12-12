@@ -1,10 +1,20 @@
-import { Activity, Clock, FolderGit2, Target, Users } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import {
+  Activity,
+  ArrowUpRight,
+  Bug,
+  CheckSquare,
+  Clock,
+  Users,
+} from 'lucide-react';
 import type {
   AppSettings,
-  ApprovedProject,
+  BugReport,
   LivePresenceMember,
+  NavSection,
   StudioTask,
-  TimeSession,
+  TeamMemberProfile,
+  TeamTimeEntry,
   TrackerStatus,
 } from '../types';
 import { formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
@@ -12,152 +22,513 @@ import { formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/fo
 interface DashboardViewProps {
   status: TrackerStatus;
   settings: AppSettings;
-  projects: ApprovedProject[];
-  sessions: TimeSession[];
+  teamEntries: TeamTimeEntry[];
   tasks: StudioTask[];
+  bugs: BugReport[];
+  roster: TeamMemberProfile[];
   livePresence: LivePresenceMember[];
+  manualActive: boolean;
+  manualElapsedSeconds: number;
+  onNavigate: (section: NavSection) => void;
+}
+
+const SEVERITY_ORDER: Record<BugReport['severity'], number> = {
+  critical: 0,
+  high: 1,
+  medium: 2,
+  low: 3,
+};
+
+const SEVERITY_BADGE: Record<BugReport['severity'], string> = {
+  critical: 'bg-rose-500/15 text-rose-300 border-rose-500/30',
+  high: 'bg-amber-500/15 text-amber-300 border-amber-500/30',
+  medium: 'bg-sky-500/15 text-sky-300 border-sky-500/30',
+  low: 'bg-zinc-500/15 text-zinc-300 border-zinc-500/30',
+};
+
+const PRIORITY_DOT: Record<StudioTask['priority'], string> = {
+  urgent: 'bg-rose-400',
+  high: 'bg-amber-400',
+  medium: 'bg-emerald-400',
+  low: 'bg-zinc-500',
+};
+
+function classifyTool(appName: string): 'godot' | 'blender' | 'manual' {
+  const lower = appName.toLowerCase();
+  if (lower.includes('godot')) return 'godot';
+  if (lower.includes('blender')) return 'blender';
+  return 'manual';
 }
 
 export function DashboardView({
   status,
   settings,
-  projects,
-  sessions,
+  teamEntries,
   tasks,
+  bugs,
+  roster,
   livePresence,
+  manualActive,
+  manualElapsedSeconds,
+  onNavigate,
 }: DashboardViewProps) {
-  const weekSessions = sessions.filter((s) => isWithinDays(s.startedAt, 7));
-  const weekSeconds =
-    weekSessions.reduce((acc, s) => acc + s.durationSeconds, 0) +
-    (status.state === 'tracking' ? status.activeSessionSeconds : 0);
+  const [chartScope, setChartScope] = useState<'team' | 'me'>('team');
 
+  const myUserId = settings.userId || 'local';
+  const myDisplayName = settings.userDisplayName || 'You';
   const weeklyTarget = settings.weeklyTargetHours || 20;
-  const weekHours = weekSeconds / 3600;
-  const targetPct = Math.min(100, Math.round((weekHours / weeklyTarget) * 100));
 
-  const godotSeconds = weekSessions
-    .filter((s) => s.appName === 'godot')
-    .reduce((acc, s) => acc + s.durationSeconds, 0);
-  const blenderSeconds = weekSessions
-    .filter((s) => s.appName === 'blender')
-    .reduce((acc, s) => acc + s.durationSeconds, 0);
+  // Live active seconds on this PC
+  const myLiveAutoSecs = status.state === 'tracking' ? status.activeSessionSeconds : 0;
+  const myLiveManualSecs = manualActive ? manualElapsedSeconds : 0;
+  const myLiveTotalSecs = myLiveAutoSecs + myLiveManualSecs;
+  const myLiveTool: 'godot' | 'blender' | 'manual' | null =
+    myLiveAutoSecs > 0 && status.activeApp
+      ? classifyTool(status.activeApp)
+      : myLiveManualSecs > 0
+      ? 'manual'
+      : null;
 
-  // Build 7-day daily totals
-  const last7Days = Array.from({ length: 7 }, (_, idx) => {
-    const d = new Date();
-    d.setDate(d.getDate() - (6 - idx));
-    const key = d.toISOString().slice(0, 10);
-    const label = d.toLocaleDateString(undefined, { weekday: 'short' });
-    const secs = sessions
-      .filter((s) => s.startedAt.slice(0, 10) === key)
-      .reduce((acc, s) => acc + s.durationSeconds, 0);
-    return { key, label, secs };
-  });
-  const maxDaySecs = Math.max(3600, ...last7Days.map((d) => d.secs));
+  const weekEntries = useMemo(
+    () => teamEntries.filter((e) => isWithinDays(e.startedAt, 7)),
+    [teamEntries]
+  );
 
+  // Team & Personal 7-day totals
+  const teamWeekSecs =
+    weekEntries.reduce((acc, e) => acc + e.durationSeconds, 0) + myLiveTotalSecs;
+
+  const myWeekSecs =
+    weekEntries
+      .filter((e) => e.userId === myUserId)
+      .reduce((acc, e) => acc + e.durationSeconds, 0) + myLiveTotalSecs;
+
+  const myTargetPct = Math.min(100, Math.round((myWeekSecs / 3600 / weeklyTarget) * 100));
+
+  // Tool split across team (7d)
+  const toolTotals = useMemo(() => {
+    let godot = 0;
+    let blender = 0;
+    let manual = 0;
+    for (const e of weekEntries) {
+      const tool = classifyTool(e.appName);
+      if (tool === 'godot') godot += e.durationSeconds;
+      else if (tool === 'blender') blender += e.durationSeconds;
+      else manual += e.durationSeconds;
+    }
+    if (myLiveTool === 'godot') godot += myLiveTotalSecs;
+    else if (myLiveTool === 'blender') blender += myLiveTotalSecs;
+    else if (myLiveTool === 'manual') manual += myLiveTotalSecs;
+    const total = godot + blender + manual;
+    return { godot, blender, manual, total };
+  }, [weekEntries, myLiveTool, myLiveTotalSecs]);
+
+  // 7-day stacked bar data (Team vs Me)
+  const last7Days = useMemo(() => {
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const sourceEntries =
+      chartScope === 'me'
+        ? weekEntries.filter((e) => e.userId === myUserId)
+        : weekEntries;
+
+    return Array.from({ length: 7 }, (_, idx) => {
+      const d = new Date();
+      d.setDate(d.getDate() - (6 - idx));
+      const key = d.toISOString().slice(0, 10);
+      const label = d.toLocaleDateString(undefined, { weekday: 'short' });
+
+      let godot = 0;
+      let blender = 0;
+      let manual = 0;
+      for (const e of sourceEntries) {
+        if (e.startedAt.slice(0, 10) !== key) continue;
+        const tool = classifyTool(e.appName);
+        if (tool === 'godot') godot += e.durationSeconds;
+        else if (tool === 'blender') blender += e.durationSeconds;
+        else manual += e.durationSeconds;
+      }
+
+      if (key === todayKey && myLiveTotalSecs > 0) {
+        if (myLiveTool === 'godot') godot += myLiveTotalSecs;
+        else if (myLiveTool === 'blender') blender += myLiveTotalSecs;
+        else manual += myLiveTotalSecs;
+      }
+
+      const total = godot + blender + manual;
+      return { key, label, godot, blender, manual, total };
+    });
+  }, [weekEntries, chartScope, myUserId, myLiveTool, myLiveTotalSecs]);
+
+  const maxDaySecs = Math.max(3600, ...last7Days.map((d) => d.total));
+
+  // Team Roster merged with Live Presence + 7d hours
+  const memberRows = useMemo(() => {
+    const presenceMap = new Map(livePresence.map((p) => [p.userId, p]));
+    const weekByUser = new Map<string, number>();
+    for (const e of weekEntries) {
+      weekByUser.set(e.userId, (weekByUser.get(e.userId) ?? 0) + e.durationSeconds);
+    }
+
+    const baseMembers: Array<{
+      userId: string;
+      displayName: string;
+      role?: string;
+      weeklyTargetHours: number;
+    }> = roster.map((m) => ({
+      userId: m.userId,
+      displayName: m.displayName,
+      role: m.role,
+      weeklyTargetHours: m.weeklyTargetHours || 20,
+    }));
+
+    if (!baseMembers.some((m) => m.userId === myUserId)) {
+      baseMembers.unshift({
+        userId: myUserId,
+        displayName: myDisplayName,
+        weeklyTargetHours: weeklyTarget,
+      });
+    }
+
+    return baseMembers
+      .map((m) => {
+        const isMe = m.userId === myUserId;
+        const p = presenceMap.get(m.userId);
+        const liveState = isMe
+          ? manualActive
+            ? 'tracking'
+            : status.state
+          : p?.state ?? 'offline';
+        const liveApp = isMe
+          ? manualActive
+            ? 'Manual'
+            : status.state === 'tracking'
+            ? status.activeApp
+            : null
+          : p?.state === 'tracking'
+          ? p.appName
+          : null;
+        const weekSecs = (weekByUser.get(m.userId) ?? 0) + (isMe ? myLiveTotalSecs : 0);
+        const isOnline = liveState === 'tracking' || liveState === 'idle' || liveState === 'paused';
+
+        return {
+          ...m,
+          isMe,
+          liveState,
+          liveApp,
+          isOnline,
+          weekSecs,
+        };
+      })
+      .sort((a, b) => {
+        if (a.liveState === 'tracking' && b.liveState !== 'tracking') return -1;
+        if (b.liveState === 'tracking' && a.liveState !== 'tracking') return 1;
+        return b.weekSecs - a.weekSecs;
+      });
+  }, [
+    roster,
+    livePresence,
+    weekEntries,
+    myUserId,
+    myDisplayName,
+    weeklyTarget,
+    manualActive,
+    status.state,
+    status.activeApp,
+    myLiveTotalSecs,
+  ]);
+
+  const onlineCount = memberRows.filter((m) => m.liveState === 'tracking' || m.isOnline).length;
+
+  // Tasks & Bugs metrics
   const completedTasks = tasks.filter((t) => t.status === 'done').length;
+  const inProgressTasks = tasks.filter((t) => t.status === 'in_progress').length;
+  const taskPct = tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0;
+
+  const attentionTasks = useMemo(() => {
+    const active = tasks.filter((t) => t.status !== 'done');
+    const mineOrActive = active.filter(
+      (t) =>
+        t.status === 'in_progress' ||
+        t.assignee.toLowerCase() === myDisplayName.toLowerCase()
+    );
+    const list = mineOrActive.length > 0 ? mineOrActive : active;
+    const priorityRank: Record<StudioTask['priority'], number> = {
+      urgent: 0,
+      high: 1,
+      medium: 2,
+      low: 3,
+    };
+    return [...list]
+      .sort((a, b) => {
+        if (a.status === 'in_progress' && b.status !== 'in_progress') return -1;
+        if (b.status === 'in_progress' && a.status !== 'in_progress') return 1;
+        return priorityRank[a.priority] - priorityRank[b.priority];
+      })
+      .slice(0, 5);
+  }, [tasks, myDisplayName]);
+
+  const openBugs = useMemo(
+    () =>
+      bugs
+        .filter((b) => b.status !== 'fixed' && b.status !== 'closed')
+        .sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]),
+    [bugs]
+  );
+  const urgentBugCount = openBugs.filter(
+    (b) => b.severity === 'critical' || b.severity === 'high'
+  ).length;
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-white">Team Dashboard</h1>
-        <p className="text-xs text-[#779384] mt-0.5">
-          Real-time studio presence, weekly targets, and verified game dev hours
-        </p>
+      {/* Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight text-white">Team Dashboard</h1>
+            {settings.teamName && (
+              <span className="px-2 py-0.5 rounded-md text-[11px] font-medium bg-[#13251B] border border-[#244032] text-[#34D399]">
+                {settings.teamName}
+              </span>
+            )}
+          </div>
+          <p className="text-xs text-[#779384] mt-0.5">
+            Real-time team pulse, weekly hours, and what needs attention
+          </p>
+        </div>
       </div>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        {/* 1. Team Hours (7d) */}
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
-            <span>Weekly Verified Hours</span>
+            <span>Team Hours (7d)</span>
             <Clock className="w-4 h-4 text-[#10B981]" />
           </div>
-          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-white">
-            {formatHoursDecimal(weekSeconds)}h
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold font-mono tabular-nums text-white">
+              {formatHoursDecimal(teamWeekSecs)}h
+            </span>
+            <span className="text-[11px] text-[#6C8879]">
+              · You: {formatHoursDecimal(myWeekSecs)}h
+            </span>
           </div>
-          <div className="mt-2 h-2 rounded-[2px] bg-[#16241C] overflow-hidden">
+          <div className="mt-2.5 h-2 rounded-[2px] bg-[#16241C] overflow-hidden">
             <div
               className="h-full pixel-gradient-bar transition-all"
-              style={{ width: `${targetPct}%` }}
+              style={{ width: `${myTargetPct}%` }}
             />
           </div>
           <div className="mt-1.5 text-[11px] text-[#6C8879]">
-            {targetPct}% of {weeklyTarget}h weekly target
+            Your goal: {myTargetPct}% of {weeklyTarget}h/wk
           </div>
         </div>
 
+        {/* 2. Tool Split (7d) */}
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
-            <span>Godot vs Blender (7d)</span>
+            <span>Tool Split (7d)</span>
             <Activity className="w-4 h-4 text-emerald-400" />
           </div>
-          <div className="mt-2 flex items-baseline gap-3">
-            <span className="text-lg font-mono font-semibold text-sky-300">
-              {formatHoursDecimal(godotSeconds)}h
-            </span>
-            <span className="text-xs text-[#5D796A]">Godot</span>
-            <span className="text-lg font-mono font-semibold text-amber-300">
-              {formatHoursDecimal(blenderSeconds)}h
-            </span>
-            <span className="text-xs text-[#5D796A]">Blender</span>
-          </div>
-          <div className="mt-3 text-[11px] text-[#6C8879]">
-            Only active, verified repo sessions credited
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
-          <div className="flex items-center justify-between text-xs text-[#779384]">
-            <span>Approved Projects</span>
-            <FolderGit2 className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-white">
-            {projects.length}
-          </div>
-          <div className="mt-2 text-[11px] text-[#6C8879]">
-            {projects.reduce((acc, p) => acc + p.repos.length, 0)} Git repo identities bound
-          </div>
-        </div>
-
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
-          <div className="flex items-center justify-between text-xs text-[#779384]">
-            <span>Tasks Completed</span>
-            <Target className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-white">
-            {completedTasks}
-            <span className="text-sm text-[#607C6D]"> / {tasks.length}</span>
-          </div>
-          <div className="mt-2 text-[11px] text-[#6C8879]">
-            {tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0}% sprint
-            completion
-          </div>
-        </div>
-      </div>
-
-      {/* Main Content: 7-Day Activity Chart + Live Team Presence */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] p-5">
-          <div className="flex items-center justify-between mb-5">
-            <div>
-              <h2 className="text-sm font-semibold text-white">7-Day Studio Activity</h2>
-              <p className="text-xs text-[#708C7D]">Daily tracked hours across approved projects</p>
+          <div className="mt-2 flex items-baseline gap-3 flex-wrap">
+            <div className="flex items-baseline gap-1">
+              <span className="text-base font-mono font-semibold text-sky-300">
+                {formatHoursDecimal(toolTotals.godot)}h
+              </span>
+              <span className="text-[10px] text-[#6C8879]">Godot</span>
+            </div>
+            <div className="flex items-baseline gap-1">
+              <span className="text-base font-mono font-semibold text-amber-300">
+                {formatHoursDecimal(toolTotals.blender)}h
+              </span>
+              <span className="text-[10px] text-[#6C8879]">Blender</span>
+            </div>
+            <div className="flex items-baseline gap-1">
+              <span className="text-base font-mono font-semibold text-emerald-300">
+                {formatHoursDecimal(toolTotals.manual)}h
+              </span>
+              <span className="text-[10px] text-[#6C8879]">Manual</span>
             </div>
           </div>
-          <div className="grid grid-cols-7 gap-3 items-end h-44 pt-4">
+          <div className="mt-2.5 h-2 rounded-[2px] bg-[#16241C] overflow-hidden flex">
+            {toolTotals.total > 0 && (
+              <>
+                <div
+                  className="h-full bg-sky-400 transition-all"
+                  style={{ width: `${(toolTotals.godot / toolTotals.total) * 100}%` }}
+                />
+                <div
+                  className="h-full bg-amber-400 transition-all"
+                  style={{ width: `${(toolTotals.blender / toolTotals.total) * 100}%` }}
+                />
+                <div
+                  className="h-full bg-emerald-400 transition-all"
+                  style={{ width: `${(toolTotals.manual / toolTotals.total) * 100}%` }}
+                />
+              </>
+            )}
+          </div>
+          <div className="mt-1.5 text-[11px] text-[#6C8879]">
+            Combined across all teammates
+          </div>
+        </div>
+
+        {/* 3. Tasks Progress */}
+        <button
+          type="button"
+          onClick={() => onNavigate('tasks')}
+          className="text-left rounded-xl bg-[#101814] hover:bg-[#131F19] border border-[#1F3228] hover:border-[#2C4738] p-4 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center justify-between text-xs text-[#779384]">
+            <span>Tasks Progress</span>
+            <CheckSquare className="w-4 h-4 text-emerald-400 group-hover:scale-105 transition-transform" />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold font-mono tabular-nums text-white">
+              {completedTasks}
+              <span className="text-sm text-[#607C6D]"> / {tasks.length}</span>
+            </span>
+            {inProgressTasks > 0 && (
+              <span className="text-[11px] text-amber-300 font-medium">
+                {inProgressTasks} in progress
+              </span>
+            )}
+          </div>
+          <div className="mt-2.5 h-2 rounded-[2px] bg-[#16241C] overflow-hidden">
+            <div
+              className="h-full bg-emerald-400 transition-all"
+              style={{ width: `${taskPct}%` }}
+            />
+          </div>
+          <div className="mt-1.5 text-[11px] text-[#6C8879]">
+            {taskPct}% completed · Open To-Do
+          </div>
+        </button>
+
+        {/* 4. Open Bugs */}
+        <button
+          type="button"
+          onClick={() => onNavigate('bugs')}
+          className="text-left rounded-xl bg-[#101814] hover:bg-[#131F19] border border-[#1F3228] hover:border-[#2C4738] p-4 transition-colors cursor-pointer group"
+        >
+          <div className="flex items-center justify-between text-xs text-[#779384]">
+            <span>Open Bugs</span>
+            <Bug
+              className={`w-4 h-4 ${
+                urgentBugCount > 0 ? 'text-rose-400' : 'text-emerald-400'
+              } group-hover:scale-105 transition-transform`}
+            />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-semibold font-mono tabular-nums text-white">
+              {openBugs.length}
+            </span>
+            {urgentBugCount > 0 ? (
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-medium bg-rose-500/15 text-rose-300 border border-rose-500/30">
+                {urgentBugCount} critical/high
+              </span>
+            ) : (
+              <span className="text-[11px] text-emerald-400">No critical bugs</span>
+            )}
+          </div>
+          <div className="mt-4 text-[11px] text-[#6C8879]">
+            {bugs.length - openBugs.length} resolved · Open Bugs
+          </div>
+        </button>
+      </div>
+
+      {/* Main Content: 7-Day Activity Chart + Team Roster & Live Status */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+        {/* 7-Day Stacked Activity Chart */}
+        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col">
+          <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
+            <div>
+              <h2 className="text-sm font-semibold text-white">7-Day Activity</h2>
+              <p className="text-xs text-[#708C7D]">
+                {chartScope === 'team'
+                  ? 'Combined daily hours across all teammates'
+                  : 'Your personal daily hours'}
+              </p>
+            </div>
+            <div className="flex items-center gap-3">
+              <div className="hidden sm:flex items-center gap-2.5 text-[11px] text-[#809C8D]">
+                <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-[2px] bg-sky-400" /> Godot
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-[2px] bg-amber-400" /> Blender
+                </span>
+                <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-[2px] bg-emerald-400" /> Manual
+                </span>
+              </div>
+              <div className="flex rounded-lg bg-[#0A100D] border border-[#21362B] p-0.5">
+                <button
+                  type="button"
+                  onClick={() => setChartScope('team')}
+                  className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                    chartScope === 'team'
+                      ? 'bg-[#22382C] text-white font-medium'
+                      : 'text-[#779384] hover:text-white'
+                  }`}
+                >
+                  Team
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChartScope('me')}
+                  className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                    chartScope === 'me'
+                      ? 'bg-[#22382C] text-white font-medium'
+                      : 'text-[#779384] hover:text-white'
+                  }`}
+                >
+                  Me
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-7 gap-3 items-end h-48 pt-4 mt-auto">
             {last7Days.map((day) => {
-              const pct = Math.max(4, Math.round((day.secs / maxDaySecs) * 100));
+              const totalPct = day.total > 0 ? Math.max(6, Math.round((day.total / maxDaySecs) * 100)) : 0;
+              const godotShare = day.total > 0 ? (day.godot / day.total) * 100 : 0;
+              const blenderShare = day.total > 0 ? (day.blender / day.total) * 100 : 0;
+              const manualShare = day.total > 0 ? (day.manual / day.total) * 100 : 0;
+              const tooltip = `${day.label}: ${formatDurationShort(day.total)} (Godot ${formatDurationShort(day.godot)}, Blender ${formatDurationShort(day.blender)}, Manual ${formatDurationShort(day.manual)})`;
+
               return (
-                <div key={day.key} className="flex flex-col items-center gap-2 h-full justify-end">
+                <div
+                  key={day.key}
+                  title={tooltip}
+                  className="flex flex-col items-center gap-2 h-full justify-end"
+                >
                   <span className="text-[10px] font-mono tabular-nums text-[#809C8D]">
-                    {day.secs > 0 ? formatDurationShort(day.secs) : '—'}
+                    {day.total > 0 ? formatDurationShort(day.total) : '—'}
                   </span>
-                  <div className="w-full max-w-[40px] flex-1 flex items-end bg-[#121D17] border border-[#1D3025] rounded-[3px] overflow-hidden p-0.5">
-                    <div
-                      className="w-full rounded-[2px] pixel-gradient-bar-v transition-all"
-                      style={{ height: `${day.secs > 0 ? pct : 0}%` }}
-                    />
+                  <div className="w-full max-w-[42px] flex-1 flex items-end bg-[#121D17] border border-[#1D3025] rounded-[3px] overflow-hidden p-0.5">
+                    {day.total > 0 && (
+                      <div
+                        className="w-full flex flex-col-reverse rounded-[2px] overflow-hidden transition-all"
+                        style={{ height: `${totalPct}%` }}
+                      >
+                        {day.godot > 0 && (
+                          <div className="w-full bg-sky-400" style={{ height: `${godotShare}%` }} />
+                        )}
+                        {day.blender > 0 && (
+                          <div
+                            className="w-full bg-amber-400"
+                            style={{ height: `${blenderShare}%` }}
+                          />
+                        )}
+                        {day.manual > 0 && (
+                          <div
+                            className="w-full bg-emerald-400"
+                            style={{ height: `${manualShare}%` }}
+                          />
+                        )}
+                      </div>
+                    )}
                   </div>
                   <span className="text-[11px] text-[#6E8A7B]">{day.label}</span>
                 </div>
@@ -166,125 +537,167 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* Live Team Presence */}
+        {/* Team Roster & Live Status */}
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-[#34D399]" />
-              <h2 className="text-sm font-semibold text-white">Live Team Activity</h2>
+              <h2 className="text-sm font-semibold text-white">Team Roster</h2>
             </div>
             <span className="text-[11px] text-[#708C7D]">
-              {livePresence.length > 0 ? `${livePresence.length} online` : 'Local'}
+              {onlineCount} / {memberRows.length} active
             </span>
           </div>
 
-          <div className="space-y-2.5 flex-1">
-            {/* Always show local user card */}
-            <div className="rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3 flex items-center justify-between">
-              <div className="min-w-0">
-                <div className="flex items-center gap-2">
-                  <span
-                    className={`w-2 h-2 rounded-full ${
-                      status.state === 'tracking' ? 'bg-emerald-400' : 'bg-zinc-500'
-                    }`}
-                  />
-                  <span className="text-xs font-medium text-white truncate">
-                    {settings.userDisplayName || 'You'} (This PC)
-                  </span>
-                </div>
-                <div className="text-[11px] text-[#6E8A7B] mt-0.5 truncate">
-                  {status.state === 'tracking'
-                    ? `${status.activeProjectName} · ${status.activeApp}`
-                    : status.state.replace('_', ' ')}
-                </div>
-              </div>
-              <span className="text-[11px] font-mono text-[#A8C3B5]">
-                {formatDurationShort(status.activeSessionSeconds)}
-              </span>
-            </div>
+          <div className="space-y-2 flex-1 overflow-y-auto max-h-60 pr-0.5">
+            {memberRows.map((member) => {
+              const dotClass =
+                member.liveState === 'tracking'
+                  ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)]'
+                  : member.liveState === 'idle' || member.liveState === 'paused'
+                  ? 'bg-amber-400'
+                  : 'bg-zinc-600';
 
-            {livePresence
-              .filter((m) => m.userId !== settings.userId)
-              .map((member) => (
+              const statusLine =
+                member.liveState === 'tracking'
+                  ? `Tracking · ${member.liveApp || 'Active'}`
+                  : member.liveState === 'idle'
+                  ? 'Idle'
+                  : member.liveState === 'paused'
+                  ? 'Paused'
+                  : 'Offline';
+
+              return (
                 <div
                   key={member.userId}
-                  className="rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3 flex items-center justify-between"
+                  className="rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3 py-2.5 flex items-center justify-between gap-2"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span
-                        className={`w-2 h-2 rounded-full ${
-                          member.state === 'tracking' ? 'bg-emerald-400' : 'bg-amber-400'
-                        }`}
-                      />
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
                       <span className="text-xs font-medium text-white truncate">
                         {member.displayName}
+                        {member.isMe && (
+                          <span className="text-[#6C8879] font-normal"> (You)</span>
+                        )}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#6E8A7B] mt-0.5 truncate">
-                      {member.projectName
-                        ? `${member.projectName} · ${member.appName ?? ''}`
-                        : member.state}
+                    <div className="text-[11px] text-[#6E8A7B] mt-0.5 pl-4 truncate capitalize">
+                      {statusLine}
                     </div>
                   </div>
-                </div>
-              ))}
-
-            {livePresence.length <= 1 && !settings.supabaseUrl && (
-              <p className="text-[11px] text-[#5D796A] pt-2 leading-relaxed">
-                Connect Supabase in Settings to see real-time presence and weekly totals across all
-                wizard game team members.
-              </p>
-            )}
-          </div>
-        </div>
-      </div>
-
-      {/* Project Weekly Progress */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
-        <h2 className="text-sm font-semibold text-white mb-4">Project Progress (Last 7 Days)</h2>
-        {projects.length === 0 ? (
-          <div className="text-xs text-[#627E6F]">
-            No projects configured yet. Add your first project in Projects &amp; Repos.
-          </div>
-        ) : (
-          <div className="space-y-3">
-            {projects.map((p) => {
-              const pSecs = weekSessions
-                .filter((s) => s.projectId === p.id)
-                .reduce((acc, s) => acc + s.durationSeconds, 0);
-              const pct = Math.min(
-                100,
-                Math.round((pSecs / 3600 / Math.max(1, p.weeklyTargetHours)) * 100)
-              );
-              return (
-                <div key={p.id} className="space-y-1.5">
-                  <div className="flex items-center justify-between text-xs">
-                    <div className="flex items-center gap-2">
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: p.color }}
-                      />
-                      <span className="font-medium text-white">{p.name}</span>
-                      <span className="text-[11px] text-[#617D6E]">
-                        {p.repos.length} repo(s)
-                      </span>
+                  <div className="text-right shrink-0">
+                    <div className="text-xs font-mono tabular-nums text-[#C4DBD0]">
+                      {formatHoursDecimal(member.weekSecs)}h
                     </div>
-                    <span className="font-mono tabular-nums text-[#B8CFC3]">
-                      {formatHoursDecimal(pSecs)}h / {p.weeklyTargetHours}h
-                    </span>
-                  </div>
-                  <div className="h-1.5 rounded-full bg-[#182820] overflow-hidden">
-                    <div
-                      className="h-full rounded-full transition-all"
-                      style={{ width: `${pct}%`, backgroundColor: p.color }}
-                    />
+                    <div className="text-[10px] text-[#5D796A]">7d</div>
                   </div>
                 </div>
               );
             })}
           </div>
-        )}
+        </div>
+      </div>
+
+      {/* Bottom Row: Needs Attention (Active Tasks + Priority Open Bugs) */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Active & Assigned Tasks */}
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+          <div className="flex items-center justify-between mb-3.5">
+            <div className="flex items-center gap-2">
+              <CheckSquare className="w-4 h-4 text-[#34D399]" />
+              <h2 className="text-sm font-semibold text-white">Active &amp; Assigned Tasks</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('tasks')}
+              className="flex items-center gap-1 text-xs text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+            >
+              View board <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {attentionTasks.length === 0 ? (
+            <div className="text-xs text-[#627E6F] py-6 text-center rounded-lg bg-[#0A100D] border border-[#18271F]">
+              All caught up — no active tasks right now.
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {attentionTasks.map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => onNavigate('tasks')}
+                  className="w-full text-left rounded-lg bg-[#0A100D] hover:bg-[#0F1813] border border-[#1D2F25] px-3 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`w-2 h-2 rounded-full shrink-0 ${PRIORITY_DOT[task.priority]}`}
+                      title={`Priority: ${task.priority}`}
+                    />
+                    <span className="text-xs font-medium text-white truncate">{task.title}</span>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    {task.status === 'in_progress' && (
+                      <span className="px-1.5 py-0.5 rounded text-[10px] bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                        In Progress
+                      </span>
+                    )}
+                    <span className="text-[11px] text-[#6E8A7B] truncate max-w-[90px]">
+                      {task.assignee || 'Unassigned'}
+                    </span>
+                  </div>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* Priority Open Bugs */}
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+          <div className="flex items-center justify-between mb-3.5">
+            <div className="flex items-center gap-2">
+              <Bug className="w-4 h-4 text-rose-400" />
+              <h2 className="text-sm font-semibold text-white">Priority Open Bugs</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('bugs')}
+              className="flex items-center gap-1 text-xs text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+            >
+              View bugs <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          {openBugs.length === 0 ? (
+            <div className="text-xs text-[#627E6F] py-6 text-center rounded-lg bg-[#0A100D] border border-[#18271F]">
+              Zero open bugs — looking clean!
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {openBugs.slice(0, 5).map((bug) => (
+                <button
+                  key={bug.id}
+                  type="button"
+                  onClick={() => onNavigate('bugs')}
+                  className="w-full text-left rounded-lg bg-[#0A100D] hover:bg-[#0F1813] border border-[#1D2F25] px-3 py-2.5 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span
+                      className={`px-1.5 py-0.5 rounded text-[10px] font-medium uppercase border shrink-0 ${SEVERITY_BADGE[bug.severity]}`}
+                    >
+                      {bug.severity}
+                    </span>
+                    <span className="text-xs font-medium text-white truncate">{bug.title}</span>
+                  </div>
+                  <span className="text-[11px] text-[#6E8A7B] capitalize shrink-0">
+                    {bug.status.replace('_', ' ')}
+                  </span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

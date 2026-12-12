@@ -66,6 +66,21 @@ export interface TimeSession {
   syncError: string | null;
 }
 
+export interface TeamTimeEntry {
+  id: string;
+  userId: string;
+  userName: string;
+  projectId: string | null;
+  projectName: string;
+  appName: string;
+  source: 'automatic' | 'manual' | string;
+  startedAt: string;
+  endedAt: string;
+  durationSeconds: number;
+  verified: boolean;
+  repoIdentity: string | null;
+}
+
 export interface ManualEntryInput {
   projectId: string;
   startedAt: string;
