@@ -23,6 +23,7 @@ struct ActiveSessionRuntime {
     started_at: DateTime<Utc>,
     accumulated_seconds: i64,
     seconds_since_db_flush: i64,
+    unfocused_seconds: i64,
 }
 
 enum EvaluatedActivity {
@@ -365,6 +366,7 @@ impl TrackerEngine {
                             started_at: Utc::now(),
                             accumulated_seconds: 1,
                             seconds_since_db_flush: 1,
+                            unfocused_seconds: 0,
                         });
                         self.log_transition(
                             "tracking",
@@ -377,6 +379,7 @@ impl TrackerEngine {
                     if let Some(ref mut curr) = *guard {
                         curr.accumulated_seconds += 1;
                         curr.seconds_since_db_flush += 1;
+                        curr.unfocused_seconds = 0;
                         // Persist active session every 15s for crash recovery
                         if curr.seconds_since_db_flush >= 15 {
                             let _ = self
@@ -458,19 +461,67 @@ impl TrackerEngine {
                 st.clone()
             }
             EvaluatedActivity::Inactive => {
-                self.finalize_active_session(0);
+                // Keep the active session alive across brief alt-tabs (checking docs, Discord,
+                // references, etc.) and only end it after 5 full minutes (300s) away or idle.
+                let mut should_finalize = false;
+                let mut active_info: Option<(String, String, String, i64, i64)> = None;
+
+                if let Ok(mut guard) = self.active_session.lock() {
+                    if let Some(ref mut curr) = *guard {
+                        curr.unfocused_seconds += 1;
+                        if curr.unfocused_seconds >= IDLE_THRESHOLD_SECONDS as i64 {
+                            should_finalize = true;
+                        } else {
+                            active_info = Some((
+                                curr.session_id.clone(),
+                                curr.project_id.clone(),
+                                curr.app_name.clone(),
+                                curr.accumulated_seconds,
+                                curr.unfocused_seconds,
+                            ));
+                        }
+                    }
+                }
+
+                if should_finalize {
+                    self.finalize_active_session(0);
+                    self.log_transition(
+                        "inactive",
+                        None,
+                        None,
+                        "Ended session after 5 minutes away from Godot/Blender",
+                    );
+                }
+
                 let mut st = self.status.lock().unwrap();
-                st.state = TrackerStateKind::Inactive;
-                st.is_paused = false;
-                st.idle_seconds = idle_seconds;
-                st.active_app = None;
-                st.active_project_id = None;
-                st.active_project_name = None;
-                st.active_project_color = None;
-                st.active_repo_identity = None;
-                st.active_session_id = None;
-                st.active_session_seconds = 0;
-                st.status_reason = "Standing by — focus Godot or Blender on an approved project to track".to_string();
+                if let Some((sess_id, _pid, app_name, sess_secs, away_secs)) = active_info {
+                    let remaining = (IDLE_THRESHOLD_SECONDS as i64 - away_secs).max(0);
+                    st.state = TrackerStateKind::Inactive;
+                    st.is_paused = false;
+                    st.idle_seconds = idle_seconds;
+                    st.active_app = Some(app_name);
+                    st.active_session_id = Some(sess_id);
+                    st.active_session_seconds = sess_secs;
+                    st.status_reason = format!(
+                        "Session held while unfocused — returns to Godot/Blender within {}m {}s to continue",
+                        remaining / 60,
+                        remaining % 60
+                    );
+                } else {
+                    st.state = TrackerStateKind::Inactive;
+                    st.is_paused = false;
+                    st.idle_seconds = idle_seconds;
+                    st.active_app = None;
+                    st.active_project_id = None;
+                    st.active_project_name = None;
+                    st.active_project_color = None;
+                    st.active_repo_identity = None;
+                    st.active_session_id = None;
+                    st.active_session_seconds = 0;
+                    st.status_reason =
+                        "Standing by — focus Godot or Blender on an approved project to track"
+                            .to_string();
+                }
                 st.blender_connected_instances = blender_connected;
                 st.unsynced_count = unsynced_count;
                 st.clone()

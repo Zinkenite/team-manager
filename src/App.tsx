@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { CommandPalette } from './components/CommandPalette';
+import { StillWorkingPopup } from './components/StillWorkingPopup';
 import { TrackerView } from './views/TrackerView';
 import { DashboardView } from './views/DashboardView';
 import { ProjectsView } from './views/ProjectsView';
@@ -40,7 +41,6 @@ import type {
   BugReport,
   FeedbackItem,
   LivePresenceMember,
-  ManualEntryInput,
   NavSection,
   StudioTask,
   TaskBoard,
@@ -99,7 +99,7 @@ export function App() {
   const [livePresence, setLivePresence] = useState<LivePresenceMember[]>([]);
   const [roster, setRoster] = useState<TeamMemberProfile[]>([]);
 
-  // UX polish: Command Palette, Toast notifications, and Auto-Updater state
+  // UX polish: Command Palette, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
@@ -107,6 +107,14 @@ export function App() {
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
+
+  // Live Manual Session with 10-minute (600s) "Still working?" check-in popup
+  const MANUAL_CHECKIN_INTERVAL_SECS = 600;
+  const [manualActive, setManualActive] = useState(false);
+  const [manualStartedAt, setManualStartedAt] = useState<string | null>(null);
+  const [manualElapsedSeconds, setManualElapsedSeconds] = useState(0);
+  const [manualSecondsSinceCheckIn, setManualSecondsSinceCheckIn] = useState(0);
+  const [stillWorkingOpen, setStillWorkingOpen] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -452,13 +460,67 @@ export function App() {
     setActivityLog(log);
   };
 
-  const handleAddManualEntry = async (input: ManualEntryInput) => {
-    await api.addManualEntry(input);
-    const [sess, tsk] = await Promise.all([api.listSessions(250), api.listTasks()]);
-    setSessions(sess);
-    setTasks(tsk);
-    showToast('Manual time entry logged');
+  // Live Manual Session ticker (triggers "Are you still working?" popup every 10 minutes)
+  useEffect(() => {
+    if (!manualActive || stillWorkingOpen) return;
+    const interval = setInterval(() => {
+      setManualElapsedSeconds((s) => s + 1);
+      setManualSecondsSinceCheckIn((c) => {
+        if (c + 1 >= MANUAL_CHECKIN_INTERVAL_SECS) {
+          setStillWorkingOpen(true);
+          return 0;
+        }
+        return c + 1;
+      });
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [manualActive, stillWorkingOpen]);
+
+  const handleStartManualSession = () => {
+    setManualStartedAt(new Date().toISOString());
+    setManualElapsedSeconds(0);
+    setManualSecondsSinceCheckIn(0);
+    setStillWorkingOpen(false);
+    setManualActive(true);
+    showToast('Manual session started');
   };
+
+  const handleStopManualSession = useCallback(async () => {
+    setManualActive(false);
+    setStillWorkingOpen(false);
+    const secs = manualElapsedSeconds;
+    const started = manualStartedAt ?? new Date().toISOString();
+    setManualElapsedSeconds(0);
+    setManualSecondsSinceCheckIn(0);
+    setManualStartedAt(null);
+
+    if (secs < 10) {
+      showToast('Manual session discarded (under 10s)');
+      return;
+    }
+
+    const minutes = Math.max(1, Math.round(secs / 60));
+    await api.addManualEntry({
+      projectId: projects[0]?.id ?? '',
+      startedAt: started,
+      durationMinutes: minutes,
+      category: 'manual',
+      notes: '',
+      taskId: null,
+    });
+    setSessions(await api.listSessions(250));
+    showToast(`Manual session saved (${minutes}m)`);
+  }, [manualElapsedSeconds, manualStartedAt, projects, showToast]);
+
+  const handleStillWorkingYes = useCallback(() => {
+    setStillWorkingOpen(false);
+    setManualSecondsSinceCheckIn(0);
+    showToast('Manual session continued — next check-in in 10 minutes');
+  }, [showToast]);
+
+  const handleStillWorkingNo = useCallback(() => {
+    void handleStopManualSession();
+  }, [handleStopManualSession]);
 
   const handleDeleteSession = async (id: string) => {
     await api.deleteSession(id);
@@ -551,10 +613,16 @@ export function App() {
               sessions={sessions}
               activityLog={activityLog}
               blenderStatus={blenderStatus}
+              manualActive={manualActive}
+              manualElapsedSeconds={manualElapsedSeconds}
+              manualNextCheckInSeconds={Math.max(
+                0,
+                MANUAL_CHECKIN_INTERVAL_SECS - manualSecondsSinceCheckIn
+              )}
+              onStartManual={handleStartManualSession}
+              onStopManual={handleStopManualSession}
               onTogglePause={handleTogglePause}
-              onAddManualEntry={handleAddManualEntry}
               onDeleteSession={handleDeleteSession}
-              onRefreshBlender={async () => setBlenderStatus(await api.getBlenderBridgeStatus())}
               onSyncNow={handleSyncNow}
               onGoToProjects={() => setSection('team')}
             />
@@ -674,6 +742,12 @@ export function App() {
         onTogglePause={handleTogglePause}
         onCheckUpdates={() => void runUpdateCheck(true)}
         isPaused={status.isPaused}
+      />
+
+      <StillWorkingPopup
+        open={stillWorkingOpen}
+        onConfirmYes={handleStillWorkingYes}
+        onConfirmNo={handleStillWorkingNo}
       />
 
       {toast && (

@@ -619,13 +619,31 @@ impl Database {
 
     pub fn add_manual_entry(&self, input: &ManualEntryInput) -> Result<TimeSession, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let (project_name, project_color): (String, String) = conn
+        let found: Option<(String, String)> = conn
             .query_row(
                 "SELECT name, color FROM approved_projects WHERE id = ?1",
                 params![input.project_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
-            .map_err(|_| "Selected project not found".to_string())?;
+            .optional()
+            .map_err(|e| e.to_string())?;
+
+        let (resolved_project_id, project_name, project_color) = match found {
+            Some((name, color)) => (Some(input.project_id.clone()), name, color),
+            None => {
+                let fallback_name: String = conn
+                    .query_row(
+                        "SELECT value FROM app_settings WHERE key = 'team_name'",
+                        [],
+                        |row| row.get(0),
+                    )
+                    .optional()
+                    .ok()
+                    .flatten()
+                    .unwrap_or_else(|| "Project".to_string());
+                (None, fallback_name, "#10B981".to_string())
+            }
+        };
 
         let duration_seconds = (input.duration_minutes.max(1)) * 60;
         let start_dt = chrono::DateTime::parse_from_rfc3339(&input.started_at)
@@ -643,7 +661,7 @@ impl Database {
              VALUES (?1, ?2, ?3, ?4, NULL, 'manual', 'manual', ?5, ?6, ?7, 'completed', 1, ?8, ?9, ?10)",
             params![
                 id,
-                input.project_id,
+                resolved_project_id,
                 project_name,
                 project_color,
                 started_at,
@@ -656,7 +674,6 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
 
-        // If linked to a task, increment task's tracked_seconds
         if let Some(ref tid) = input.task_id {
             let _ = conn.execute(
                 "UPDATE studio_tasks SET tracked_seconds = tracked_seconds + ?1 WHERE id = ?2",
@@ -666,7 +683,7 @@ impl Database {
 
         Ok(TimeSession {
             id,
-            project_id: Some(input.project_id.clone()),
+            project_id: resolved_project_id,
             project_name,
             project_color,
             repo_identity: None,
