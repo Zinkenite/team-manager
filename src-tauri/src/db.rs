@@ -7,9 +7,9 @@ use uuid::Uuid;
 
 use crate::git_identity::normalize_git_url;
 use crate::models::{
-    ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload, BugComment,
-    BugReport, FeedbackItem, ManualEntryInput, RoadmapMilestone, StudioTask, TaskSubtask,
-    TimeSession,
+    ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload, BoardColumn,
+    BugComment, BugReport, FeedbackItem, ManualEntryInput, RoadmapMilestone, StudioTask,
+    TaskBoard, TaskSubtask, TimeSession,
 };
 
 pub struct Database {
@@ -103,8 +103,17 @@ impl Database {
                 message TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS studio_boards (
+                id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                columns_json TEXT NOT NULL,
+                sort_order INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS studio_tasks (
                 id TEXT PRIMARY KEY,
+                board_id TEXT,
                 project_id TEXT,
                 milestone_id TEXT,
                 title TEXT NOT NULL,
@@ -126,6 +135,7 @@ impl Database {
                 title TEXT NOT NULL,
                 severity TEXT NOT NULL DEFAULT 'medium',
                 status TEXT NOT NULL DEFAULT 'open',
+                description TEXT NOT NULL DEFAULT '',
                 repro_steps TEXT NOT NULL DEFAULT '',
                 expected_behavior TEXT NOT NULL DEFAULT '',
                 assignee TEXT NOT NULL DEFAULT 'Unassigned',
@@ -142,6 +152,7 @@ impl Database {
                 category TEXT NOT NULL DEFAULT 'gameplay',
                 status TEXT NOT NULL DEFAULT 'open',
                 upvotes INTEGER NOT NULL DEFAULT 1,
+                sort_order INTEGER NOT NULL DEFAULT 0,
                 author TEXT NOT NULL DEFAULT 'Team Member',
                 converted_task_id TEXT,
                 created_at TEXT NOT NULL
@@ -161,6 +172,48 @@ impl Database {
             "#,
         )
         .map_err(|e| format!("Migration failed: {e}"))?;
+
+        // Safe incremental column migrations for existing local SQLite databases
+        let _ = conn.execute("ALTER TABLE studio_tasks ADD COLUMN board_id TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE studio_bugs ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE studio_feedback ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        // Migrate any old 'backlog' tasks to 'ideas'
+        let _ = conn.execute(
+            "UPDATE studio_tasks SET status = 'ideas' WHERE status = 'backlog'",
+            [],
+        );
+        // Copy legacy repro_steps into description if description is empty
+        let _ = conn.execute(
+            "UPDATE studio_bugs SET description = repro_steps WHERE description = '' AND repro_steps != ''",
+            [],
+        );
+
+        // Ensure at least one default To-Do board exists
+        let board_count: i64 = conn
+            .query_row("SELECT COUNT(*) FROM studio_boards", [], |row| row.get(0))
+            .unwrap_or(0);
+        if board_count == 0 {
+            let default_board_id = Uuid::new_v4().to_string();
+            let default_cols = serde_json::to_string(&default_board_columns())
+                .unwrap_or_else(|_| "[]".to_string());
+            let now = Utc::now().to_rfc3339();
+            let _ = conn.execute(
+                "INSERT INTO studio_boards (id, name, columns_json, sort_order, created_at)
+                 VALUES (?1, 'Main Board', ?2, 0, ?3)",
+                params![default_board_id, default_cols, now],
+            );
+            let _ = conn.execute(
+                "UPDATE studio_tasks SET board_id = ?1 WHERE board_id IS NULL",
+                params![default_board_id],
+            );
+        }
+
         Ok(())
     }
 
@@ -806,38 +859,101 @@ impl Database {
     }
 
     // ------------------------------------------------------------------------
-    // Local Studio Collaboration Tables (Tasks, Bugs, Feedback, Milestones)
+    // Local Studio Collaboration Tables (Boards, Tasks, Bugs, Feedback)
     // ------------------------------------------------------------------------
+
+    pub fn list_boards(&self) -> Result<Vec<TaskBoard>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT id, name, columns_json, sort_order, created_at
+                 FROM studio_boards ORDER BY sort_order ASC, created_at ASC",
+            )
+            .map_err(|e| e.to_string())?;
+        let rows = stmt
+            .query_map([], |row| {
+                let cols_str: String = row.get(2)?;
+                let columns: Vec<BoardColumn> =
+                    serde_json::from_str(&cols_str).unwrap_or_else(|_| default_board_columns());
+                Ok(TaskBoard {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    columns,
+                    sort_order: row.get(3)?,
+                    created_at: row.get(4)?,
+                })
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+        Ok(rows)
+    }
+
+    pub fn upsert_board(&self, board: &TaskBoard) -> Result<TaskBoard, String> {
+        let mut b = board.clone();
+        if b.id.is_empty() {
+            b.id = Uuid::new_v4().to_string();
+        }
+        if b.created_at.is_empty() {
+            b.created_at = Utc::now().to_rfc3339();
+        }
+        if b.columns.is_empty() {
+            b.columns = default_board_columns();
+        }
+        let cols_json = serde_json::to_string(&b.columns).unwrap_or_else(|_| "[]".to_string());
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO studio_boards (id, name, columns_json, sort_order, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5)
+             ON CONFLICT(id) DO UPDATE SET
+               name = excluded.name,
+               columns_json = excluded.columns_json,
+               sort_order = excluded.sort_order",
+            params![b.id, b.name.trim(), cols_json, b.sort_order, b.created_at],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(b)
+    }
+
+    pub fn delete_board(&self, board_id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM studio_tasks WHERE board_id = ?1", params![board_id])
+            .map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM studio_boards WHERE id = ?1", params![board_id])
+            .map_err(|e| e.to_string())?;
+        Ok(())
+    }
 
     pub fn list_tasks(&self) -> Result<Vec<StudioTask>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, project_id, milestone_id, title, description, status, priority, assignee,
+                "SELECT id, board_id, project_id, milestone_id, title, description, status, priority, assignee,
                         due_date, estimated_hours, tracked_seconds, subtasks_json, github_pr_url, created_at
                  FROM studio_tasks ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
-                let subtasks_str: String = row.get(11)?;
+                let subtasks_str: String = row.get(12)?;
                 let subtasks: Vec<TaskSubtask> =
                     serde_json::from_str(&subtasks_str).unwrap_or_default();
                 Ok(StudioTask {
                     id: row.get(0)?,
-                    project_id: row.get(1)?,
-                    milestone_id: row.get(2)?,
-                    title: row.get(3)?,
-                    description: row.get(4)?,
-                    status: row.get(5)?,
-                    priority: row.get(6)?,
-                    assignee: row.get(7)?,
-                    due_date: row.get(8)?,
-                    estimated_hours: row.get(9)?,
-                    tracked_seconds: row.get(10)?,
+                    board_id: row.get(1)?,
+                    project_id: row.get(2)?,
+                    milestone_id: row.get(3)?,
+                    title: row.get(4)?,
+                    description: row.get(5)?,
+                    status: row.get(6)?,
+                    priority: row.get(7)?,
+                    assignee: row.get(8)?,
+                    due_date: row.get(9)?,
+                    estimated_hours: row.get(10)?,
+                    tracked_seconds: row.get(11)?,
                     subtasks,
-                    github_pr_url: row.get(12)?,
-                    created_at: row.get(13)?,
+                    github_pr_url: row.get(13)?,
+                    created_at: row.get(14)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -858,9 +974,10 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_tasks
-             (id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, github_pr_url, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14)
+             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, github_pr_url, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
              ON CONFLICT(id) DO UPDATE SET
+               board_id = excluded.board_id,
                project_id = excluded.project_id,
                milestone_id = excluded.milestone_id,
                title = excluded.title,
@@ -875,6 +992,7 @@ impl Database {
                github_pr_url = excluded.github_pr_url",
             params![
                 t.id,
+                t.board_id,
                 t.project_id,
                 t.milestone_id,
                 t.title,
@@ -905,14 +1023,14 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, project_id, title, severity, status, repro_steps, expected_behavior,
+                "SELECT id, project_id, title, severity, status, description,
                         assignee, reporter, comments_json, created_at
                  FROM studio_bugs ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
             .query_map([], |row| {
-                let comments_str: String = row.get(9)?;
+                let comments_str: String = row.get(8)?;
                 let comments: Vec<BugComment> =
                     serde_json::from_str(&comments_str).unwrap_or_default();
                 Ok(BugReport {
@@ -921,12 +1039,11 @@ impl Database {
                     title: row.get(2)?,
                     severity: row.get(3)?,
                     status: row.get(4)?,
-                    repro_steps: row.get(5)?,
-                    expected_behavior: row.get(6)?,
-                    assignee: row.get(7)?,
-                    reporter: row.get(8)?,
+                    description: row.get(5)?,
+                    assignee: row.get(6)?,
+                    reporter: row.get(7)?,
                     comments,
-                    created_at: row.get(10)?,
+                    created_at: row.get(9)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -947,15 +1064,14 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_bugs
-             (id, project_id, title, severity, status, repro_steps, expected_behavior, assignee, reporter, comments_json, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
+             (id, project_id, title, severity, status, description, assignee, reporter, comments_json, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                project_id = excluded.project_id,
                title = excluded.title,
                severity = excluded.severity,
                status = excluded.status,
-               repro_steps = excluded.repro_steps,
-               expected_behavior = excluded.expected_behavior,
+               description = excluded.description,
                assignee = excluded.assignee,
                comments_json = excluded.comments_json",
             params![
@@ -964,8 +1080,7 @@ impl Database {
                 b.title,
                 b.severity,
                 b.status,
-                b.repro_steps,
-                b.expected_behavior,
+                b.description,
                 b.assignee,
                 b.reporter,
                 comments_json,
@@ -987,8 +1102,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
-                "SELECT id, project_id, title, body, category, status, upvotes, author, converted_task_id, created_at
-                 FROM studio_feedback ORDER BY upvotes DESC, created_at DESC",
+                "SELECT id, project_id, title, body, category, status, sort_order, author, converted_task_id, created_at
+                 FROM studio_feedback ORDER BY sort_order ASC, created_at DESC",
             )
             .map_err(|e| e.to_string())?;
         let rows = stmt
@@ -1000,7 +1115,7 @@ impl Database {
                     body: row.get(3)?,
                     category: row.get(4)?,
                     status: row.get(5)?,
-                    upvotes: row.get(6)?,
+                    sort_order: row.get(6)?,
                     author: row.get(7)?,
                     converted_task_id: row.get(8)?,
                     created_at: row.get(9)?,
@@ -1023,14 +1138,14 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_feedback
-             (id, project_id, title, body, category, status, upvotes, author, converted_task_id, created_at)
+             (id, project_id, title, body, category, status, sort_order, author, converted_task_id, created_at)
              VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
              ON CONFLICT(id) DO UPDATE SET
                title = excluded.title,
                body = excluded.body,
                category = excluded.category,
                status = excluded.status,
-               upvotes = excluded.upvotes,
+               sort_order = excluded.sort_order,
                converted_task_id = excluded.converted_task_id",
             params![
                 f.id,
@@ -1039,7 +1154,7 @@ impl Database {
                 f.body,
                 f.category,
                 f.status,
-                f.upvotes,
+                f.sort_order,
                 f.author,
                 f.converted_task_id,
                 f.created_at
@@ -1047,6 +1162,18 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         Ok(f)
+    }
+
+    pub fn reorder_feedback(&self, ordered_ids: &[String]) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        for (idx, id) in ordered_ids.iter().enumerate() {
+            conn.execute(
+                "UPDATE studio_feedback SET sort_order = ?1 WHERE id = ?2",
+                params![idx as i64, id],
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        Ok(())
     }
 
     pub fn delete_feedback(&self, feedback_id: &str) -> Result<(), String> {
@@ -1133,4 +1260,29 @@ impl Database {
         .map_err(|e| e.to_string())?;
         Ok(())
     }
+}
+
+pub fn default_board_columns() -> Vec<BoardColumn> {
+    vec![
+        BoardColumn {
+            id: "ideas".to_string(),
+            title: "Ideas".to_string(),
+            color: "#94A3B8".to_string(),
+        },
+        BoardColumn {
+            id: "todo".to_string(),
+            title: "To Do".to_string(),
+            color: "#38BDF8".to_string(),
+        },
+        BoardColumn {
+            id: "in_progress".to_string(),
+            title: "In Progress".to_string(),
+            color: "#7C6AF6".to_string(),
+        },
+        BoardColumn {
+            id: "done".to_string(),
+            title: "Done".to_string(),
+            color: "#22C55E".to_string(),
+        },
+    ]
 }

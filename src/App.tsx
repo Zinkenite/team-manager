@@ -8,25 +8,25 @@ import { ProjectsView } from './views/ProjectsView';
 import { TasksView } from './views/TasksView';
 import { BugsView } from './views/BugsView';
 import { FeedbackView } from './views/FeedbackView';
-import { RoadmapView } from './views/RoadmapView';
 import { TeamView } from './views/TeamView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
 import { api, isTauriRuntime } from './lib/tauri';
 import { checkForAppUpdate, installAppUpdate, type UpdateInfo } from './lib/updater';
 import {
+  DEFAULT_BOARD_COLUMNS,
   deleteCloudRow,
+  fetchCloudBoards,
   fetchCloudBugs,
   fetchCloudFeedback,
-  fetchCloudMilestones,
   fetchCloudProjects,
   fetchCloudTasks,
   fetchTeamPresence,
   fetchTeamRoster,
   getSupabaseClient,
+  pushCloudBoard,
   pushCloudBug,
   pushCloudFeedback,
-  pushCloudMilestone,
   pushCloudProject,
   pushCloudRepo,
   pushCloudTask,
@@ -42,8 +42,8 @@ import type {
   LivePresenceMember,
   ManualEntryInput,
   NavSection,
-  RoadmapMilestone,
   StudioTask,
+  TaskBoard,
   TeamMemberProfile,
   TimeSession,
   TrackerStatus,
@@ -92,10 +92,10 @@ export function App() {
   const [sessions, setSessions] = useState<TimeSession[]>([]);
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
   const [blenderStatus, setBlenderStatus] = useState<BlenderBridgeStatus | null>(null);
+  const [boards, setBoards] = useState<TaskBoard[]>([]);
   const [tasks, setTasks] = useState<StudioTask[]>([]);
   const [bugs, setBugs] = useState<BugReport[]>([]);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
-  const [milestones, setMilestones] = useState<RoadmapMilestone[]>([]);
   const [livePresence, setLivePresence] = useState<LivePresenceMember[]>([]);
   const [roster, setRoster] = useState<TeamMemberProfile[]>([]);
 
@@ -120,17 +120,17 @@ export function App() {
 
   const loadLocal = useCallback(async () => {
     if (!isTauriRuntime()) return;
-    const [st, cfg, projs, sess, log, bl, tsk, bgs, fb, ms] = await Promise.all([
+    const [st, cfg, projs, sess, log, bl, brds, tsk, bgs, fb] = await Promise.all([
       api.getTrackerStatus(),
       api.getAppSettings(),
       api.listProjects(),
       api.listSessions(250),
       api.listActivityLog(50),
       api.getBlenderBridgeStatus(),
+      api.listBoards(),
       api.listTasks(),
       api.listBugs(),
       api.listFeedback(),
-      api.listMilestones(),
     ]);
     setStatus(st);
     setSettings(cfg);
@@ -138,52 +138,55 @@ export function App() {
     setSessions(sess);
     setActivityLog(log);
     setBlenderStatus(bl);
+    setBoards(brds);
     setTasks(tsk);
     setBugs(bgs);
     setFeedback(fb);
-    setMilestones(ms);
   }, []);
 
-  const syncFromTeamCloud = useCallback(async (cfgObj?: AppSettings) => {
-    const activeCfg = cfgObj ?? settings;
-    const resolved = resolveSupabaseConfig(activeCfg.supabaseUrl, activeCfg.supabaseAnonKey);
-    if (!resolved.url || !resolved.anonKey || !activeCfg.userId || !activeCfg.teamId) {
-      setLivePresence([]);
-      setRoster([]);
-      return;
-    }
+  const syncFromTeamCloud = useCallback(
+    async (cfgObj?: AppSettings) => {
+      const activeCfg = cfgObj ?? settings;
+      const resolved = resolveSupabaseConfig(activeCfg.supabaseUrl, activeCfg.supabaseAnonKey);
+      if (!resolved.url || !resolved.anonKey || !activeCfg.userId || !activeCfg.teamId) {
+        setLivePresence([]);
+        setRoster([]);
+        return;
+      }
 
-    const [presence, members, cloudProjs, cloudTasks, cloudBugs, cloudFb, cloudMs] =
-      await Promise.all([
-        fetchTeamPresence(resolved.url, resolved.anonKey, activeCfg.teamId),
-        fetchTeamRoster(resolved.url, resolved.anonKey, activeCfg.teamId),
-        fetchCloudProjects(resolved.url, resolved.anonKey, activeCfg.teamId),
-        fetchCloudTasks(resolved.url, resolved.anonKey, activeCfg.teamId),
-        fetchCloudBugs(resolved.url, resolved.anonKey, activeCfg.teamId),
-        fetchCloudFeedback(resolved.url, resolved.anonKey, activeCfg.teamId),
-        fetchCloudMilestones(resolved.url, resolved.anonKey, activeCfg.teamId),
-      ]);
+      const [presence, members, cloudProjs, cloudBoards, cloudTasks, cloudBugs, cloudFb] =
+        await Promise.all([
+          fetchTeamPresence(resolved.url, resolved.anonKey, activeCfg.teamId),
+          fetchTeamRoster(resolved.url, resolved.anonKey, activeCfg.teamId),
+          fetchCloudProjects(resolved.url, resolved.anonKey, activeCfg.teamId),
+          fetchCloudBoards(resolved.url, resolved.anonKey, activeCfg.teamId),
+          fetchCloudTasks(resolved.url, resolved.anonKey, activeCfg.teamId),
+          fetchCloudBugs(resolved.url, resolved.anonKey, activeCfg.teamId),
+          fetchCloudFeedback(resolved.url, resolved.anonKey, activeCfg.teamId),
+        ]);
 
-    setLivePresence(presence);
-    setRoster(members);
-    setTasks(cloudTasks);
-    setBugs(cloudBugs);
-    setFeedback(cloudFb);
-    setMilestones(cloudMs);
+      setLivePresence(presence);
+      setRoster(members);
+      if (cloudBoards.length > 0) {
+        setBoards(cloudBoards);
+      }
+      setTasks(cloudTasks);
+      setBugs(cloudBugs);
+      setFeedback(cloudFb);
 
-    // Mirror cloud-approved projects & repos into local SQLite so the Rust
-    // Godot/Blender background tracker recognizes every team repo automatically!
-    if (cloudProjs.length > 0 && isTauriRuntime()) {
-      await api.syncCloudProjectsToLocal(cloudProjs);
-      setProjects(await api.listProjects());
-    }
-  }, [settings]);
+      if (cloudProjs.length > 0 && isTauriRuntime()) {
+        await api.syncCloudProjectsToLocal(cloudProjs);
+        setProjects(await api.listProjects());
+      }
+    },
+    [settings]
+  );
 
   useEffect(() => {
     void loadLocal();
   }, [loadLocal]);
 
-  // Global keyboard shortcut: Ctrl+K / Cmd+K for Command Palette
+  // Global keyboard shortcut: Ctrl+K / Cmd+K
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
@@ -258,7 +261,7 @@ export function App() {
     };
   }, []);
 
-  // Full Supabase Realtime sync for presence, tasks, bugs, feedback, projects, milestones
+  // Supabase Realtime team sync
   useEffect(() => {
     if (!isTeamCloudActive) return;
 
@@ -272,6 +275,9 @@ export function App() {
       .on('postgres_changes', { event: '*', schema: 'public', table: 'live_presence' }, () => {
         void syncFromTeamCloud();
       })
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'boards' }, () => {
+        void syncFromTeamCloud();
+      })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => {
         void syncFromTeamCloud();
       })
@@ -279,9 +285,6 @@ export function App() {
         void syncFromTeamCloud();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'feedback_items' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'milestones' }, () => {
         void syncFromTeamCloud();
       })
       .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
@@ -297,7 +300,31 @@ export function App() {
     };
   }, [isTeamCloudActive, sb.url, sb.anonKey, settings.teamId, syncFromTeamCloud]);
 
-  // Unified save/delete handlers (optimistic UI + local SQLite + Supabase cloud sync)
+  // Unified Board / Task / Bug / Feedback handlers
+  const saveBoard = async (board: TaskBoard) => {
+    const toSave = {
+      ...board,
+      columns: board.columns.length > 0 ? board.columns : DEFAULT_BOARD_COLUMNS,
+    };
+    const saved = await api.upsertBoard(toSave);
+    setBoards((prev) => {
+      const exists = prev.some((b) => b.id === saved.id);
+      return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
+    });
+    if (isTeamCloudActive && settings.teamId) {
+      await pushCloudBoard(sb.url, sb.anonKey, settings.teamId, saved);
+    }
+  };
+
+  const removeBoard = async (boardId: string) => {
+    setBoards((prev) => prev.filter((b) => b.id !== boardId));
+    setTasks((prev) => prev.filter((t) => t.boardId !== boardId));
+    await api.deleteBoard(boardId);
+    if (isTeamCloudActive) {
+      await deleteCloudRow(sb.url, sb.anonKey, 'boards', boardId);
+    }
+  };
+
   const saveTask = async (task: StudioTask) => {
     const saved = await api.upsertTask(task);
     setTasks((prev) => {
@@ -340,10 +367,20 @@ export function App() {
     const saved = await api.upsertFeedback(item);
     setFeedback((prev) => {
       const exists = prev.some((f) => f.id === saved.id);
-      return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [saved, ...prev];
+      return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
     });
     if (isTeamCloudActive && settings.teamId) {
       await pushCloudFeedback(sb.url, sb.anonKey, settings.teamId, saved);
+    }
+  };
+
+  const reorderFeedbackItems = async (reordered: FeedbackItem[]) => {
+    setFeedback(reordered);
+    await api.reorderFeedback(reordered.map((f) => f.id));
+    if (isTeamCloudActive && settings.teamId) {
+      await Promise.all(
+        reordered.map((f) => pushCloudFeedback(sb.url, sb.anonKey, settings.teamId!, f))
+      );
     }
   };
 
@@ -352,25 +389,6 @@ export function App() {
     await api.deleteFeedback(id);
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'feedback_items', id);
-    }
-  };
-
-  const saveMilestone = async (ms: RoadmapMilestone) => {
-    const saved = await api.upsertMilestone(ms);
-    setMilestones((prev) => {
-      const exists = prev.some((m) => m.id === saved.id);
-      return exists ? prev.map((m) => (m.id === saved.id ? saved : m)) : [saved, ...prev];
-    });
-    if (isTeamCloudActive && settings.teamId) {
-      await pushCloudMilestone(sb.url, sb.anonKey, settings.teamId, saved);
-    }
-  };
-
-  const removeMilestone = async (id: string) => {
-    setMilestones((prev) => prev.filter((m) => m.id !== id));
-    await api.deleteMilestone(id);
-    if (isTeamCloudActive) {
-      await deleteCloudRow(sb.url, sb.anonKey, 'milestones', id);
     }
   };
 
@@ -456,13 +474,20 @@ export function App() {
   };
 
   const handleConvertFeedbackToTask = async (item: FeedbackItem) => {
+    const targetBoard = boards[0];
+    const targetCol =
+      targetBoard?.columns.find((c) => c.id === 'todo')?.id ??
+      targetBoard?.columns[0]?.id ??
+      'todo';
+
     const created = await api.upsertTask({
       id: '',
+      boardId: targetBoard?.id ?? null,
       projectId: item.projectId,
       milestoneId: null,
       title: item.title,
       description: `Converted from Gameplay Feedback (${item.category}):\n\n${item.body}`,
-      status: 'todo',
+      status: targetCol,
       priority: 'medium',
       assignee: 'Unassigned',
       dueDate: null,
@@ -559,10 +584,13 @@ export function App() {
 
           {section === 'tasks' && (
             <TasksView
+              boards={boards}
               tasks={tasks}
               projects={projects}
               roster={roster}
               currentUserName={currentUserName}
+              onSaveBoard={saveBoard}
+              onDeleteBoard={removeBoard}
               onSaveTask={saveTask}
               onDeleteTask={removeTask}
             />
@@ -584,17 +612,9 @@ export function App() {
               projects={projects}
               currentUserName={currentUserName}
               onSaveItem={saveFeedback}
+              onReorderItems={reorderFeedbackItems}
               onDeleteItem={removeFeedback}
               onConvertToTask={handleConvertFeedbackToTask}
-            />
-          )}
-
-          {section === 'roadmap' && (
-            <RoadmapView
-              milestones={milestones}
-              projects={projects}
-              onSaveMilestone={saveMilestone}
-              onDeleteMilestone={removeMilestone}
             />
           )}
 

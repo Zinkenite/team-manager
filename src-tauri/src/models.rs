@@ -211,13 +211,32 @@ pub struct TaskSubtask {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct BoardColumn {
+    pub id: String,
+    pub title: String,
+    pub color: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskBoard {
+    pub id: String,
+    pub name: String,
+    pub columns: Vec<BoardColumn>,
+    pub sort_order: i64,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct StudioTask {
     pub id: String,
+    pub board_id: Option<String>,
     pub project_id: Option<String>,
     pub milestone_id: Option<String>,
     pub title: String,
     pub description: String,
-    pub status: String,   // backlog | todo | in_progress | review | done
+    pub status: String,   // column id (e.g. ideas | todo | in_progress | done | custom)
     pub priority: String, // urgent | high | medium | low
     pub assignee: String,
     pub due_date: Option<String>,
@@ -245,8 +264,7 @@ pub struct BugReport {
     pub title: String,
     pub severity: String, // critical | high | medium | low
     pub status: String,   // open | triaged | in_progress | fixed | closed
-    pub repro_steps: String,
-    pub expected_behavior: String,
+    pub description: String,
     pub assignee: String,
     pub reporter: String,
     pub comments: Vec<BugComment>,
@@ -262,7 +280,7 @@ pub struct FeedbackItem {
     pub body: String,
     pub category: String, // gameplay | art | audio | ux | performance | other
     pub status: String,   // open | under_review | accepted | converted | declined
-    pub upvotes: i64,
+    pub sort_order: i64,
     pub author: String,
     pub converted_task_id: Option<String>,
     pub created_at: String,

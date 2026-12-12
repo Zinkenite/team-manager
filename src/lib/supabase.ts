@@ -9,6 +9,7 @@ import type {
   LivePresenceMember,
   RoadmapMilestone,
   StudioTask,
+  TaskBoard,
   TeamMemberProfile,
 } from '../types';
 
@@ -391,6 +392,53 @@ export async function pushCloudRepo(
   });
 }
 
+export const DEFAULT_BOARD_COLUMNS = [
+  { id: 'ideas', title: 'Ideas', color: '#94A3B8' },
+  { id: 'todo', title: 'To Do', color: '#38BDF8' },
+  { id: 'in_progress', title: 'In Progress', color: '#7C6AF6' },
+  { id: 'done', title: 'Done', color: '#22C55E' },
+];
+
+export async function fetchCloudBoards(
+  url: string,
+  anonKey: string,
+  teamId: string
+): Promise<TaskBoard[]> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) return [];
+  const { data, error } = await client
+    .from('boards')
+    .select('*')
+    .eq('team_id', teamId)
+    .order('sort_order', { ascending: true });
+  if (error || !data) return [];
+
+  return data.map((row) => ({
+    id: String(row.id),
+    name: String(row.name),
+    columns: Array.isArray(row.columns) ? row.columns : DEFAULT_BOARD_COLUMNS,
+    sortOrder: Number(row.sort_order ?? 0),
+    createdAt: String(row.created_at),
+  }));
+}
+
+export async function pushCloudBoard(
+  url: string,
+  anonKey: string,
+  teamId: string,
+  board: TaskBoard
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) return;
+  await client.from('boards').upsert({
+    id: board.id,
+    team_id: teamId,
+    name: board.name,
+    columns: board.columns,
+    sort_order: board.sortOrder,
+  });
+}
+
 export async function fetchCloudTasks(
   url: string,
   anonKey: string,
@@ -407,11 +455,12 @@ export async function fetchCloudTasks(
 
   return data.map((row) => ({
     id: String(row.id),
+    boardId: row.board_id ? String(row.board_id) : null,
     projectId: row.project_id ? String(row.project_id) : null,
     milestoneId: row.milestone_id ? String(row.milestone_id) : null,
     title: String(row.title),
     description: String(row.description ?? ''),
-    status: (row.status as StudioTask['status']) ?? 'todo',
+    status: String(row.status ?? 'todo'),
     priority: (row.priority as StudioTask['priority']) ?? 'medium',
     assignee: String(row.assignee_name ?? 'Unassigned'),
     dueDate: row.due_date ? String(row.due_date) : null,
@@ -434,6 +483,7 @@ export async function pushCloudTask(
   await client.from('tasks').upsert({
     id: task.id,
     team_id: teamId,
+    board_id: task.boardId || null,
     project_id: task.projectId || null,
     milestone_id: task.milestoneId || null,
     title: task.title,
@@ -453,7 +503,7 @@ export async function pushCloudTask(
 export async function deleteCloudRow(
   url: string,
   anonKey: string,
-  table: 'tasks' | 'bugs' | 'feedback_items' | 'milestones' | 'projects' | 'project_repos',
+  table: 'boards' | 'tasks' | 'bugs' | 'feedback_items' | 'milestones' | 'projects' | 'project_repos',
   id: string
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
@@ -481,8 +531,7 @@ export async function fetchCloudBugs(
     title: String(row.title),
     severity: (row.severity as BugReport['severity']) ?? 'medium',
     status: (row.status as BugReport['status']) ?? 'open',
-    reproSteps: String(row.repro_steps ?? ''),
-    expectedBehavior: String(row.expected_behavior ?? ''),
+    description: String(row.description || row.repro_steps || ''),
     assignee: String(row.assignee_name ?? 'Unassigned'),
     reporter: String(row.reporter_name ?? 'Team Member'),
     comments: Array.isArray(row.comments_json) ? row.comments_json : [],
@@ -505,8 +554,8 @@ export async function pushCloudBug(
     title: bug.title,
     severity: bug.severity,
     status: bug.status,
-    repro_steps: bug.reproSteps,
-    expected_behavior: bug.expectedBehavior,
+    description: bug.description,
+    repro_steps: bug.description,
     assignee_name: bug.assignee,
     reporter_name: bug.reporter,
     comments_json: bug.comments,
@@ -525,7 +574,7 @@ export async function fetchCloudFeedback(
     .from('feedback_items')
     .select('*')
     .eq('team_id', teamId)
-    .order('upvotes', { ascending: false });
+    .order('sort_order', { ascending: true });
   if (error || !data) return [];
 
   return data.map((row) => ({
@@ -535,7 +584,7 @@ export async function fetchCloudFeedback(
     body: String(row.body ?? ''),
     category: (row.category as FeedbackItem['category']) ?? 'gameplay',
     status: (row.status as FeedbackItem['status']) ?? 'open',
-    upvotes: Number(row.upvotes ?? 1),
+    sortOrder: Number(row.sort_order ?? 0),
     author: String(row.author_name ?? 'Team Member'),
     convertedTaskId: row.converted_task_id ? String(row.converted_task_id) : null,
     createdAt: String(row.created_at),
@@ -558,7 +607,7 @@ export async function pushCloudFeedback(
     body: item.body,
     category: item.category,
     status: item.status,
-    upvotes: item.upvotes,
+    sort_order: item.sortOrder,
     author_name: item.author,
     converted_task_id: item.convertedTaskId || null,
   });

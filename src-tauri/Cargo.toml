@@ -1,6 +1,6 @@
 [package]
 name = "runetrack"
-version = "0.2.0"
+version = "0.3.0"
 description = "Runetrack — Standalone game development team management and automatic activity tracker"
 authors = ["Runetrack"]
 edition = "2021"

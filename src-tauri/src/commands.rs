@@ -10,7 +10,7 @@ use crate::git_identity::{inspect_git_repo, normalize_git_url};
 use crate::models::{
     ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload,
     BlenderBridgeStatus, BugReport, FeedbackItem, GitRepoInspection, ManualEntryInput,
-    RoadmapMilestone, StudioTask, TimeSession, TrackerStatus,
+    RoadmapMilestone, StudioTask, TaskBoard, TimeSession, TrackerStatus,
 };
 use crate::sync::SyncService;
 use crate::tracker::TrackerEngine;
@@ -258,6 +258,21 @@ pub async fn send_discord_test(
 // ----------------------------------------------------------------------------
 
 #[tauri::command]
+pub fn list_boards(db: State<'_, Arc<Database>>) -> Result<Vec<TaskBoard>, String> {
+    db.list_boards()
+}
+
+#[tauri::command]
+pub fn upsert_board(board: TaskBoard, db: State<'_, Arc<Database>>) -> Result<TaskBoard, String> {
+    db.upsert_board(&board)
+}
+
+#[tauri::command]
+pub fn delete_board(board_id: String, db: State<'_, Arc<Database>>) -> Result<(), String> {
+    db.delete_board(&board_id)
+}
+
+#[tauri::command]
 pub fn list_tasks(db: State<'_, Arc<Database>>) -> Result<Vec<StudioTask>, String> {
     db.list_tasks()
 }
@@ -298,6 +313,14 @@ pub fn upsert_feedback(
     db: State<'_, Arc<Database>>,
 ) -> Result<FeedbackItem, String> {
     db.upsert_feedback(&item)
+}
+
+#[tauri::command]
+pub fn reorder_feedback(
+    ordered_ids: Vec<String>,
+    db: State<'_, Arc<Database>>,
+) -> Result<(), String> {
+    db.reorder_feedback(&ordered_ids)
 }
 
 #[tauri::command]

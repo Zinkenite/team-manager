@@ -137,13 +137,28 @@ export interface TaskSubtask {
   done: boolean;
 }
 
+export interface BoardColumn {
+  id: string;
+  title: string;
+  color: string;
+}
+
+export interface TaskBoard {
+  id: string;
+  name: string;
+  columns: BoardColumn[];
+  sortOrder: number;
+  createdAt: string;
+}
+
 export interface StudioTask {
   id: string;
+  boardId: string | null;
   projectId: string | null;
   milestoneId: string | null;
   title: string;
   description: string;
-  status: 'backlog' | 'todo' | 'in_progress' | 'review' | 'done';
+  status: string; // Column ID within its board (default: ideas | todo | in_progress | done)
   priority: 'urgent' | 'high' | 'medium' | 'low';
   assignee: string;
   dueDate: string | null;
@@ -167,8 +182,7 @@ export interface BugReport {
   title: string;
   severity: 'critical' | 'high' | 'medium' | 'low';
   status: 'open' | 'triaged' | 'in_progress' | 'fixed' | 'closed';
-  reproSteps: string;
-  expectedBehavior: string;
+  description: string;
   assignee: string;
   reporter: string;
   comments: BugComment[];
@@ -182,7 +196,7 @@ export interface FeedbackItem {
   body: string;
   category: 'gameplay' | 'art' | 'audio' | 'ux' | 'performance' | 'other';
   status: 'open' | 'under_review' | 'accepted' | 'converted' | 'declined';
-  upvotes: number;
+  sortOrder: number;
   author: string;
   convertedTaskId: string | null;
   createdAt: string;
@@ -242,7 +256,6 @@ export type NavSection =
   | 'tasks'
   | 'bugs'
   | 'feedback'
-  | 'roadmap'
   | 'team'
   | 'reports'
   | 'settings';

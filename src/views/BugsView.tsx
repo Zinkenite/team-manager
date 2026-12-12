@@ -47,8 +47,7 @@ export function BugsView({
       title,
       severity: quickSeverity,
       status: 'open',
-      reproSteps: '',
-      expectedBehavior: '',
+      description: '',
       assignee: 'Unassigned',
       reporter: currentUserName,
       comments: [],
@@ -165,7 +164,7 @@ export function BugsView({
           )}
         </div>
 
-        {/* Inline-Editable Detail & Thread */}
+        {/* Clean Single Description + Threaded Discussion */}
         <div className="lg:col-span-3 rounded-xl bg-[#12151E] border border-[#202433] p-5 flex flex-col justify-between min-h-[440px]">
           {selected ? (
             <div className="space-y-4">
@@ -215,41 +214,22 @@ export function BugsView({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] uppercase tracking-wider text-[#6F768E] mb-1">
-                    Reproduction Steps (auto-saves)
-                  </label>
-                  <textarea
-                    key={selected.id + '-repro'}
-                    rows={3}
-                    defaultValue={selected.reproSteps}
-                    onBlur={(e) => {
-                      if (e.target.value !== selected.reproSteps) {
-                        void onSaveBug({ ...selected, reproSteps: e.target.value });
-                      }
-                    }}
-                    placeholder="1. Cast spell near wall..."
-                    className="w-full rounded-lg bg-[#0D0F16] border border-[#1E2231] p-2.5 text-xs text-[#CED3E6] placeholder-[#565D75] focus:outline-none focus:border-[#7C6AF6]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] uppercase tracking-wider text-[#6F768E] mb-1">
-                    Expected Behavior (auto-saves)
-                  </label>
-                  <textarea
-                    key={selected.id + '-exp'}
-                    rows={3}
-                    defaultValue={selected.expectedBehavior}
-                    onBlur={(e) => {
-                      if (e.target.value !== selected.expectedBehavior) {
-                        void onSaveBug({ ...selected, expectedBehavior: e.target.value });
-                      }
-                    }}
-                    placeholder="Player should stop cleanly at collision boundary..."
-                    className="w-full rounded-lg bg-[#0D0F16] border border-[#1E2231] p-2.5 text-xs text-[#CED3E6] placeholder-[#565D75] focus:outline-none focus:border-[#7C6AF6]"
-                  />
-                </div>
+              <div>
+                <label className="block text-[11px] uppercase tracking-wider text-[#6F768E] mb-1.5">
+                  Description
+                </label>
+                <textarea
+                  key={selected.id + '-desc'}
+                  rows={5}
+                  defaultValue={selected.description}
+                  onBlur={(e) => {
+                    if (e.target.value !== selected.description) {
+                      void onSaveBug({ ...selected, description: e.target.value });
+                    }
+                  }}
+                  placeholder="Describe the bug, what happened, or paste error logs..."
+                  className="w-full rounded-lg bg-[#0D0F16] border border-[#1E2231] p-3 text-xs text-[#CED3E6] placeholder-[#565D75] focus:outline-none focus:border-[#7C6AF6]"
+                />
               </div>
 
               {/* Thread */}

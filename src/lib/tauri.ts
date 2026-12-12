@@ -14,6 +14,7 @@ import type {
   ManualEntryInput,
   RoadmapMilestone,
   StudioTask,
+  TaskBoard,
   TimeSession,
   TrackerStatus,
 } from '../types';
@@ -91,6 +92,10 @@ export const api = {
     invoke<void>('send_discord_test', { title, message }),
 
   // Studio Collaboration
+  listBoards: () => invoke<TaskBoard[]>('list_boards'),
+  upsertBoard: (board: TaskBoard) => invoke<TaskBoard>('upsert_board', { board }),
+  deleteBoard: (boardId: string) => invoke<void>('delete_board', { boardId }),
+
   listTasks: () => invoke<StudioTask[]>('list_tasks'),
   upsertTask: (task: StudioTask) => invoke<StudioTask>('upsert_task', { task }),
   deleteTask: (taskId: string) => invoke<void>('delete_task', { taskId }),
@@ -101,6 +106,7 @@ export const api = {
 
   listFeedback: () => invoke<FeedbackItem[]>('list_feedback'),
   upsertFeedback: (item: FeedbackItem) => invoke<FeedbackItem>('upsert_feedback', { item }),
+  reorderFeedback: (orderedIds: string[]) => invoke<void>('reorder_feedback', { orderedIds }),
   deleteFeedback: (feedbackId: string) => invoke<void>('delete_feedback', { feedbackId }),
 
   listMilestones: () => invoke<RoadmapMilestone[]>('list_milestones'),

@@ -7,7 +7,6 @@ import {
   CloudOff,
   FolderGit2,
   LayoutDashboard,
-  Map,
   MessageSquarePlus,
   Pause,
   Play,
@@ -52,7 +51,6 @@ const NAV_GROUPS: Array<{
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },
       { id: 'feedback', label: 'Feedback', icon: MessageSquarePlus, badgeKey: 'feedback' },
-      { id: 'roadmap', label: 'Roadmap', icon: Map },
     ],
   },
   {

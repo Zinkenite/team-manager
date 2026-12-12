@@ -170,7 +170,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#9B8CFF]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#A99BFF]">v0.2.0</span>
+              Automatic Updates · <span className="font-mono text-[#A99BFF]">v0.3.0</span>
             </div>
             <div className="text-xs text-[#7E859A]">
               {availableUpdate
