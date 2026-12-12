@@ -358,7 +358,7 @@ mod tests {
 
     #[test]
     fn parses_godot_path_flag() {
-        let tmp = std::env::temp_dir().join(format!("runetrack_godot_test_{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("hacktrack_godot_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&tmp).unwrap();
         std::fs::write(tmp.join("project.godot"), "[application]\nconfig/name=\"Wizard\"\n").unwrap();
 

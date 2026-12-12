@@ -157,7 +157,7 @@ impl SyncService {
         }
 
         let payload = json!({
-            "username": "Runetrack",
+            "username": "HackTrack",
             "embeds": [{
                 "title": title,
                 "description": message,

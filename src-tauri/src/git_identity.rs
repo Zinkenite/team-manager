@@ -233,7 +233,7 @@ mod tests {
 
     #[test]
     fn parses_git_config_from_temp_repo() {
-        let tmp = std::env::temp_dir().join(format!("runetrack_git_test_{}", uuid::Uuid::new_v4()));
+        let tmp = std::env::temp_dir().join(format!("hacktrack_git_test_{}", uuid::Uuid::new_v4()));
         let nested = tmp.join("scenes").join("wizard");
         let dot_git = tmp.join(".git");
         fs::create_dir_all(&nested).unwrap();

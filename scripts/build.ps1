@@ -1,4 +1,4 @@
-# Builds Runetrack production Windows executable and NSIS/MSI installers.
+# Builds HackTrack production Windows executable and NSIS/MSI installers.
 $ErrorActionPreference = "Stop"
 $vc = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.39.33519"
 $sdk = "C:\Program Files (x86)\Windows Kits\10"

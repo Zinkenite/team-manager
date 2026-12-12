@@ -1,12 +1,12 @@
 [package]
-name = "runetrack"
-version = "0.3.0"
-description = "Runetrack — Standalone game development team management and automatic activity tracker"
-authors = ["Runetrack"]
+name = "hacktrack"
+version = "0.3.1"
+description = "HackTrack — Standalone game development team management and automatic activity tracker"
+authors = ["HackTrack"]
 edition = "2021"
 
 [lib]
-name = "runetrack_lib"
+name = "hacktrack_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]

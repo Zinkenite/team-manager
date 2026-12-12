@@ -1,4 +1,4 @@
--- Runetrack Studio Schema for Supabase (PostgreSQL 15+)
+-- HackTrack Studio Schema for Supabase (PostgreSQL 15+)
 -- Run this in Supabase SQL Editor or via `supabase db push`.
 
 create extension if not exists "pgcrypto";

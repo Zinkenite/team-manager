@@ -1,17 +1,17 @@
 """
-Runetrack Blender Bridge Add-on
+HackTrack Blender Bridge Add-on
 Lightweight, privacy-first reporter that sends only the active .blend file path
-and Blender process PID to the local Runetrack desktop app over localhost IPC.
+and Blender process PID to the local HackTrack desktop app over localhost IPC.
 No screenshots, no keystrokes, no telemetry leave your machine from this add-on.
 """
 
 bl_info = {
-    "name": "Runetrack Activity Bridge",
-    "author": "Runetrack",
+    "name": "HackTrack Activity Bridge",
+    "author": "HackTrack",
     "version": (0, 1, 0),
     "blender": (3, 6, 0),
     "location": "Background Service",
-    "description": "Reports the currently open .blend file to the local Runetrack desktop app via authenticated localhost IPC.",
+    "description": "Reports the currently open .blend file to the local HackTrack desktop app via authenticated localhost IPC.",
     "category": "System",
 }
 
@@ -29,8 +29,8 @@ _is_registered = False
 def _get_ipc_config_path() -> str:
     local_app_data = os.environ.get("LOCALAPPDATA")
     if local_app_data:
-        return os.path.join(local_app_data, "Runetrack", "ipc.json")
-    return os.path.join(os.path.expanduser("~"), ".runetrack", "ipc.json")
+        return os.path.join(local_app_data, "HackTrack", "ipc.json")
+    return os.path.join(os.path.expanduser("~"), ".hacktrack", "ipc.json")
 
 
 def _send_payload_async(payload: dict) -> None:
@@ -53,7 +53,7 @@ def _send_payload_async(payload: dict) -> None:
             with socket.create_connection(("127.0.0.1", port), timeout=1.0) as sock:
                 sock.sendall(raw)
         except Exception:
-            # Never disturb the Blender user if Runetrack is closed or restarting.
+            # Never disturb the Blender user if HackTrack is closed or restarting.
             pass
 
     thread = threading.Thread(target=_worker, daemon=True)

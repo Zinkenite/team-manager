@@ -69,12 +69,12 @@ export function encodeInviteToken(payload: DecodedInviteToken): string {
     t: payload.teamName.trim(),
   });
   const encoded = btoa(unescape(encodeURIComponent(compact)));
-  return `RT1:${encoded}`;
+  return `HT1:${encoded}`;
 }
 
 export function decodeInviteToken(raw: string): DecodedInviteToken | null {
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('RT1:')) return null;
+  if (!trimmed.startsWith('HT1:') && !trimmed.startsWith('RT1:')) return null;
   try {
     const json = decodeURIComponent(escape(atob(trimmed.slice(4))));
     const parsed = JSON.parse(json) as { u?: string; k?: string; c?: string; t?: string };

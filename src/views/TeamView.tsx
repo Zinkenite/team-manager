@@ -49,7 +49,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
   const [copiedToken, setCopiedToken] = useState(false);
   const [mode, setMode] = useState<'join' | 'create'>('join');
 
-  // Join form (paste ONE invite token RT1:... or RUNE-XXXX-XXXX)
+  // Join form (paste ONE invite token HT1:... or HACK-XXXX-XXXX)
   const [joinInput, setJoinInput] = useState('');
   const [email, setEmail] = useState(settings.userEmail ?? '');
   const [password, setPassword] = useState('');
@@ -136,7 +136,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
 
       if (!targetUrl || !targetKey) {
         throw new Error(
-          'Paste a full 1-click Invite Token (RT1:...) from your team lead, or configure Supabase first.'
+          'Paste a full 1-click Invite Token (HT1:...) from your team lead, or configure Supabase first.'
         );
       }
       if (!code) throw new Error('Enter an invite token or invite code.');
@@ -327,14 +327,14 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
             <form onSubmit={handleJoinTeam} className="space-y-3.5">
               <div>
                 <label className="block text-[11px] text-[#8E96B0] mb-1">
-                  Paste 1-Click Invite Token (<span className="font-mono">RT1:...</span>) or Invite Code
+                  Paste 1-Click Invite Token (<span className="font-mono">HT1:...</span>) or Invite Code
                 </label>
                 <input
                   type="text"
                   required
                   value={joinInput}
                   onChange={(e) => setJoinInput(e.target.value)}
-                  placeholder="RT1:eyJ1IjoiaHR0cHM6Ly8uLi4ifQ==  or  RUNE-7K4M-9X2P"
+                  placeholder="HT1:eyJ1IjoiaHR0cHM6Ly8uLi4ifQ==  or  HACK-7K4M-9X2P"
                   className="w-full rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#7C6AF6]"
                 />
                 {decodedPreview && (

@@ -87,7 +87,7 @@ export function exportSessionsToCsv(sessions: TimeSession[]): void {
   );
 
   const csv = [header.join(','), ...rows].join('\n');
-  triggerDownload(csv, `runetrack-report-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
+  triggerDownload(csv, `hacktrack-report-${new Date().toISOString().slice(0, 10)}.csv`, 'text/csv');
 }
 
 export function exportSessionsToJson(sessions: TimeSession[]): void {
@@ -105,7 +105,7 @@ export function exportSessionsToJson(sessions: TimeSession[]): void {
   );
   triggerDownload(
     json,
-    `runetrack-report-${new Date().toISOString().slice(0, 10)}.json`,
+    `hacktrack-report-${new Date().toISOString().slice(0, 10)}.json`,
     'application/json'
   );
 }

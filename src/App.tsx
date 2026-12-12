@@ -209,7 +209,7 @@ export function App() {
           setUpdateDismissed(false);
           if (manual) showToast(`Update v${found.version} available!`);
         } else if (manual) {
-          showToast('You are on the latest version of Runetrack.');
+          showToast('You are on the latest version of HackTrack.');
         }
       } finally {
         setCheckingUpdate(false);
@@ -271,7 +271,7 @@ export function App() {
     if (!client) return;
 
     const channel = client
-      .channel(`runetrack-team-${settings.teamId}`)
+      .channel(`hacktrack-team-${settings.teamId}`)
       .on('postgres_changes', { event: '*', schema: 'public', table: 'live_presence' }, () => {
         void syncFromTeamCloud();
       })

@@ -1,4 +1,4 @@
-# Runetrack — Game Development Studio Tracker
+# HackTrack — Game Development Studio Tracker
 
 Standalone Windows desktop application built with **Rust, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and Supabase** for indie game development teams using **Godot** and **Blender**.
 

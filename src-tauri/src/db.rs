@@ -20,9 +20,9 @@ impl Database {
     pub fn open() -> Result<Self, String> {
         let data_dir = dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Runetrack");
+            .join("HackTrack");
         std::fs::create_dir_all(&data_dir).map_err(|e| format!("Failed creating data dir: {e}"))?;
-        let db_path = data_dir.join("runetrack.db");
+        let db_path = data_dir.join("hacktrack.db");
 
         let conn = Connection::open(&db_path).map_err(|e| format!("Failed opening SQLite: {e}"))?;
         conn.execute_batch(

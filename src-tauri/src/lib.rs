@@ -22,10 +22,10 @@ use crate::tray::{setup_tray, show_main_window};
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let _ = tracing_subscriber::fmt()
-        .with_env_filter("runetrack=info")
+        .with_env_filter("hacktrack=info")
         .try_init();
 
-    let db = Arc::new(Database::open().expect("Failed initializing Runetrack SQLite database"));
+    let db = Arc::new(Database::open().expect("Failed initializing HackTrack SQLite database"));
     let blender = BlenderBridge::new().expect("Failed initializing Blender IPC bridge");
     let tracker = TrackerEngine::new(Arc::clone(&db), Arc::clone(&blender));
     let sync = SyncService::new(Arc::clone(&db), Arc::clone(&tracker));
@@ -124,5 +124,5 @@ pub fn run() {
             commands::delete_milestone,
         ])
         .run(tauri::generate_context!())
-        .expect("error while running Runetrack");
+        .expect("error while running HackTrack");
 }

@@ -105,7 +105,7 @@ export function Sidebar({
           </div>
           <div className="min-w-0">
             <div className="text-[13px] font-semibold tracking-tight text-white truncate">
-              Runetrack
+              HackTrack
             </div>
             <div className="text-[11px] text-[#7E859A] truncate">
               {settings.teamName || 'Local Studio Mode'}

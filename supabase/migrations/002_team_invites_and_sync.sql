@@ -8,7 +8,7 @@ alter table public.teams
 -- Backfill any existing teams without an invite_code
 update public.teams
 set invite_code = upper(
-  'RUNE-' || substr(md5(id::text || random()::text), 1, 4) || '-' || substr(md5(random()::text || id::text), 5, 4)
+  'HACK-' || substr(md5(id::text || random()::text), 1, 4) || '-' || substr(md5(random()::text || id::text), 5, 4)
 )
 where invite_code is null;
 
@@ -49,7 +49,7 @@ begin
 exception when duplicate_object then null;
 end $$;
 
--- 4. Helper to generate clean invite codes like RUNE-7K4M-9X2P
+-- 4. Helper to generate clean invite codes like HACK-7K4M-9X2P
 create or replace function public.generate_invite_code()
 returns text
 language plpgsql
@@ -64,7 +64,7 @@ begin
     part1 := part1 || substr(chars, floor(random() * length(chars) + 1)::int, 1);
     part2 := part2 || substr(chars, floor(random() * length(chars) + 1)::int, 1);
   end loop;
-  return 'RUNE-' || part1 || '-' || part2;
+  return 'HACK-' || part1 || '-' || part2;
 end;
 $$;
 

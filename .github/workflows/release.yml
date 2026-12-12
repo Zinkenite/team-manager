@@ -1,4 +1,4 @@
-name: Release Runetrack
+name: Release HackTrack
 
 on:
   push:
@@ -47,7 +47,7 @@ jobs:
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
         with:
           tagName: v__VERSION__
-          releaseName: 'Runetrack v__VERSION__'
-          releaseBody: 'Automated Windows release of Runetrack. Existing installations update automatically in-app.'
+          releaseName: 'HackTrack v__VERSION__'
+          releaseBody: 'Automated Windows release of HackTrack. Existing installations update automatically in-app.'
           releaseDraft: false
           prerelease: false

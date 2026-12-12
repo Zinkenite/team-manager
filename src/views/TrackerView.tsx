@@ -94,7 +94,7 @@ export function TrackerView({
       const installedPath = await api.installBlenderAddon(version);
       await onRefreshBlender();
       setBlenderNotice(
-        `Installed to ${installedPath}. Enable "Runetrack Activity Bridge" in Blender Preferences → Add-ons.`
+        `Installed to ${installedPath}. Enable "HackTrack Activity Bridge" in Blender Preferences → Add-ons.`
       );
     } catch (err) {
       setBlenderNotice(`Install error: ${String(err)}`);
@@ -108,7 +108,7 @@ export function TrackerView({
       if (!folder) return;
       const exported = await api.exportBlenderBridgeToFolder(folder);
       setBlenderNotice(
-        `Exported bridge module to ${exported}. Import runetrack_bridge and call register()/unregister() inside your Team Tools add-on.`
+        `Exported bridge module to ${exported}. Import hacktrack_bridge and call register()/unregister() inside your Team Tools add-on.`
       );
     } catch (err) {
       setBlenderNotice(`Export error: ${String(err)}`);

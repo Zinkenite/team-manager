@@ -1,4 +1,4 @@
-# Launches Runetrack in Tauri dev mode with Node (fnm), Rust (cargo), and MSVC configured.
+# Launches HackTrack in Tauri dev mode with Node (fnm), Rust (cargo), and MSVC configured.
 $ErrorActionPreference = "Stop"
 $vc = "C:\Program Files\Microsoft Visual Studio\2022\Community\VC\Tools\MSVC\14.39.33519"
 $sdk = "C:\Program Files (x86)\Windows Kits\10"

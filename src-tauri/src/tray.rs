@@ -7,10 +7,10 @@ use tauri::{AppHandle, Manager};
 use crate::models::{TrackerStateKind, TrackerStatus};
 use crate::tracker::TrackerEngine;
 
-const TRAY_ID: &str = "runetrack-tray";
+const TRAY_ID: &str = "hacktrack-tray";
 
 pub fn setup_tray(app: &AppHandle, tracker: Arc<TrackerEngine>) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, "show", "Open Runetrack", true, None::<&str>)?;
+    let show_item = MenuItem::with_id(app, "show", "Open HackTrack", true, None::<&str>)?;
     let toggle_item = MenuItem::with_id(
         app,
         "toggle_pause",
@@ -22,13 +22,13 @@ pub fn setup_tray(app: &AppHandle, tracker: Arc<TrackerEngine>) -> tauri::Result
         true,
         None::<&str>,
     )?;
-    let quit_item = MenuItem::with_id(app, "quit", "Quit Runetrack", true, None::<&str>)?;
+    let quit_item = MenuItem::with_id(app, "quit", "Quit HackTrack", true, None::<&str>)?;
 
     let menu = Menu::with_items(app, &[&show_item, &toggle_item, &quit_item])?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .menu(&menu)
-        .tooltip("Runetrack — Standing by")
+        .tooltip("HackTrack — Standing by")
         .show_menu_on_left_click(false)
         .on_menu_event(move |app_handle, event| match event.id.as_ref() {
             "show" => {
@@ -83,13 +83,13 @@ pub fn update_tray_status(app: &AppHandle, status: &TrackerStatus) {
             let proj = status.active_project_name.as_deref().unwrap_or("Project");
             let app_name = status.active_app.as_deref().unwrap_or("App");
             let mins = status.active_session_seconds / 60;
-            format!("Runetrack — Tracking {proj} ({app_name}) · {mins}m")
+            format!("HackTrack — Tracking {proj} ({app_name}) · {mins}m")
         }
-        TrackerStateKind::Paused => "Runetrack — Tracking Paused".to_string(),
-        TrackerStateKind::Idle => "Runetrack — Idle (5m+)".to_string(),
-        TrackerStateKind::Unverified => "Runetrack — Unverified Project (Not Credited)".to_string(),
-        TrackerStateKind::ExcludedPersonal => "Runetrack — Personal Repo Excluded".to_string(),
-        TrackerStateKind::Inactive => "Runetrack — Standing by".to_string(),
+        TrackerStateKind::Paused => "HackTrack — Tracking Paused".to_string(),
+        TrackerStateKind::Idle => "HackTrack — Idle (5m+)".to_string(),
+        TrackerStateKind::Unverified => "HackTrack — Unverified Project (Not Credited)".to_string(),
+        TrackerStateKind::ExcludedPersonal => "HackTrack — Personal Repo Excluded".to_string(),
+        TrackerStateKind::Inactive => "HackTrack — Standing by".to_string(),
     };
 
     let _ = tray.set_tooltip(Some(&tooltip));

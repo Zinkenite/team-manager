@@ -23,7 +23,7 @@ export function UpdateBanner({
       <div className="flex items-center gap-2.5 min-w-0">
         <Sparkles className="w-4 h-4 text-[#A89AFF] shrink-0" />
         <span className="font-medium text-white shrink-0">
-          Runetrack v{update.version} is available
+          HackTrack v{update.version} is available
         </span>
         <span className="text-[#B8B2E0] truncate hidden sm:inline">
           {update.body.split('\n')[0]}

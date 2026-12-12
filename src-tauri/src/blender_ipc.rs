@@ -10,7 +10,7 @@ use tokio::net::TcpListener;
 
 use crate::models::{BlenderBridgeStatus, BlenderInstallTarget};
 
-const BLENDER_ADDON_SOURCE: &str = include_str!("../../resources/blender_addon/runetrack_bridge.py");
+const BLENDER_ADDON_SOURCE: &str = include_str!("../../resources/blender_addon/hacktrack_bridge.py");
 const INSTANCE_STALE_SECONDS: u64 = 20;
 
 #[derive(Debug, Clone)]
@@ -61,7 +61,7 @@ impl BlenderBridge {
 
         let dir = dirs::data_local_dir()
             .unwrap_or_else(|| PathBuf::from("."))
-            .join("Runetrack");
+            .join("HackTrack");
         std::fs::create_dir_all(&dir).map_err(|e| format!("Failed creating IPC dir: {e}"))?;
         let config_path = dir.join("ipc.json");
 
@@ -186,7 +186,7 @@ impl BlenderBridge {
             }
 
             let addons_dir = path.join("scripts").join("addons");
-            let addon_path = addons_dir.join("runetrack_bridge.py");
+            let addon_path = addons_dir.join("hacktrack_bridge.py");
             targets.push(BlenderInstallTarget {
                 version,
                 addons_dir: addons_dir.to_string_lossy().to_string(),
@@ -209,7 +209,7 @@ impl BlenderBridge {
         }
     }
 
-    /// Installs the standalone `runetrack_bridge.py` add-on into the chosen Blender version directory.
+    /// Installs the standalone `hacktrack_bridge.py` add-on into the chosen Blender version directory.
     pub fn install_to_blender_version(&self, version: &str) -> Result<String, String> {
         let roaming = dirs::config_dir()
             .ok_or_else(|| "Could not resolve AppData Roaming directory".to_string())?;
@@ -221,19 +221,19 @@ impl BlenderBridge {
             .join("addons");
         std::fs::create_dir_all(&addons_dir)
             .map_err(|e| format!("Failed creating Blender addons folder: {e}"))?;
-        let target_file = addons_dir.join("runetrack_bridge.py");
+        let target_file = addons_dir.join("hacktrack_bridge.py");
         std::fs::write(&target_file, BLENDER_ADDON_SOURCE)
             .map_err(|e| format!("Failed writing Blender add-on: {e}"))?;
         Ok(target_file.to_string_lossy().to_string())
     }
 
-    /// Exports `runetrack_bridge.py` into an existing Blender add-on folder (such as a studio
+    /// Exports `hacktrack_bridge.py` into an existing Blender add-on folder (such as a studio
     /// Team Tools add-on package) so it can be imported and wired into `register()`/`unregister()`.
     pub fn export_bridge_module_to_dir(&self, target_dir: &Path) -> Result<String, String> {
         if !target_dir.exists() || !target_dir.is_dir() {
             return Err("Selected directory does not exist".to_string());
         }
-        let target_file = target_dir.join("runetrack_bridge.py");
+        let target_file = target_dir.join("hacktrack_bridge.py");
         std::fs::write(&target_file, BLENDER_ADDON_SOURCE)
             .map_err(|e| format!("Failed writing bridge module: {e}"))?;
         Ok(target_file.to_string_lossy().to_string())

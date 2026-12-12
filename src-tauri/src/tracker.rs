@@ -225,7 +225,7 @@ impl TrackerEngine {
             let Some(instance) = self.blender.get_instance_for_pid(fg.pid) else {
                 return EvaluatedActivity::Unverified {
                     app_name: "blender".to_string(),
-                    reason: "Blender is focused — install & enable the Runetrack Bridge add-on to verify the open .blend file".to_string(),
+                    reason: "Blender is focused — install & enable the HackTrack Bridge add-on to verify the open .blend file".to_string(),
                 };
             };
 

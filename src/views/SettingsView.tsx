@@ -134,7 +134,7 @@ export function SettingsView({
         weeklyTargetHours,
       });
       await api.sendDiscordTest(
-        'Runetrack Connected',
+        'HackTrack Connected',
         'Studio tracking notifications are active for your game development team.'
       );
       setNotice('Test notification delivered to Discord!');
@@ -170,11 +170,11 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#9B8CFF]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#A99BFF]">v0.3.0</span>
+              Automatic Updates · <span className="font-mono text-[#A99BFF]">v0.3.1</span>
             </div>
             <div className="text-xs text-[#7E859A]">
               {availableUpdate
-                ? `Runetrack v${availableUpdate.version} is ready to install`
+                ? `HackTrack v${availableUpdate.version} is ready to install`
                 : 'Checks GitHub Releases automatically on launch and updates in-place'}
             </div>
           </div>
@@ -408,19 +408,19 @@ export function SettingsView({
         </div>
         <p className="text-xs text-[#949CB3] leading-relaxed">
           Use &ldquo;Export Bridge Module to Team Tools Add-on Folder&rdquo; in Live Tracker to drop{' '}
-          <code className="font-mono text-[#C7C0FF]">runetrack_bridge.py</code> directly into your
+          <code className="font-mono text-[#C7C0FF]">hacktrack_bridge.py</code> directly into your
           existing Blender add-on package, then add 2 lines to your{' '}
           <code className="font-mono text-[#C7C0FF]">__init__.py</code>:
         </p>
         <pre className="rounded-lg bg-[#0B0D13] border border-[#1F2333] p-3 text-[11px] font-mono text-[#C8CEE6] overflow-x-auto">
-{`from . import runetrack_bridge
+{`from . import hacktrack_bridge
 
 def register():
     ...
-    runetrack_bridge.register()
+    hacktrack_bridge.register()
 
 def unregister():
-    runetrack_bridge.unregister()
+    hacktrack_bridge.unregister()
     ...`}
         </pre>
       </div>
@@ -429,7 +429,7 @@ def unregister():
       <div className="rounded-xl bg-[#10141B] border border-emerald-500/20 p-4 flex items-start gap-3">
         <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
         <div className="text-xs text-[#9EA6BE] leading-relaxed">
-          <strong className="text-white">Privacy &amp; Transparency Guarantee:</strong> Runetrack
+          <strong className="text-white">Privacy &amp; Transparency Guarantee:</strong> HackTrack
           never captures screenshots, keystrokes, clipboard data, or personal repository names.
           Automatic tracking only credits hours when Godot or Blender is focused, input idle time is
           under 5 minutes, and the open project matches an approved Git repository identity.
