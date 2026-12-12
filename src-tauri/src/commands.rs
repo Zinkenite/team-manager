@@ -11,8 +11,8 @@ use crate::git_ops;
 use crate::models::{
     ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload,
     BlenderBridgeStatus, BugReport, FeedbackItem, GitCommitEntry, GitRepoInspection,
-    GitRepoStatus, ManualEntryInput, RoadmapMilestone, StudioTask, TaskBoard, TimeSession,
-    TrackerStatus,
+    GitRepoStatus, LocalGitIdentity, ManualEntryInput, RoadmapMilestone, StudioTask, TaskBoard,
+    TimeSession, TrackerStatus,
 };
 use crate::sync::SyncService;
 use crate::tracker::TrackerEngine;
@@ -468,4 +468,11 @@ pub async fn git_clone_repo(
 #[tauri::command]
 pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
     git_ops::open_folder(&path)
+}
+
+#[tauri::command]
+pub async fn get_local_git_identity() -> Result<LocalGitIdentity, String> {
+    tauri::async_runtime::spawn_blocking(git_ops::get_local_git_identity)
+        .await
+        .map_err(|e| format!("Task join error: {e}"))
 }

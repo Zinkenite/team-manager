@@ -290,6 +290,7 @@ impl Database {
             team_id: get("team_id"),
             team_name: get("team_name"),
             access_token: get("access_token"),
+            refresh_token: get("refresh_token"),
             discord_webhook_url: get("discord_webhook_url").unwrap_or_default(),
             github_repo: get("github_repo").unwrap_or_default(),
             weekly_target_hours: get("weekly_target_hours")
@@ -304,12 +305,37 @@ impl Database {
         self.set_setting("user_id", &auth.user_id)?;
         self.set_setting("user_email", &auth.email)?;
         self.set_setting("user_display_name", &auth.display_name)?;
-        self.set_setting("access_token", &auth.access_token)?;
-        if let Some(ref tid) = auth.team_id {
-            self.set_setting("team_id", tid)?;
+        if !auth.access_token.is_empty() {
+            self.set_setting("access_token", &auth.access_token)?;
         }
-        if let Some(ref tname) = auth.team_name {
-            self.set_setting("team_name", tname)?;
+        if let Some(ref rt) = auth.refresh_token {
+            if !rt.is_empty() {
+                self.set_setting("refresh_token", rt)?;
+            }
+        }
+        match auth.team_id {
+            Some(ref tid) if !tid.is_empty() => self.set_setting("team_id", tid)?,
+            _ => {
+                let _ = self.delete_setting("team_id");
+            }
+        }
+        match auth.team_name {
+            Some(ref tname) if !tname.is_empty() => self.set_setting("team_name", tname)?,
+            _ => {
+                let _ = self.delete_setting("team_name");
+            }
+        }
+        Ok(())
+    }
+
+    pub fn update_tokens(&self, access_token: &str, refresh_token: Option<&str>) -> Result<(), String> {
+        if !access_token.is_empty() {
+            self.set_setting("access_token", access_token)?;
+        }
+        if let Some(rt) = refresh_token {
+            if !rt.is_empty() {
+                self.set_setting("refresh_token", rt)?;
+            }
         }
         Ok(())
     }
@@ -320,6 +346,7 @@ impl Database {
             "user_email",
             "user_display_name",
             "access_token",
+            "refresh_token",
             "team_id",
             "team_name",
         ] {

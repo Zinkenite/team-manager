@@ -11,8 +11,11 @@ export function matchCommitToUserId(
   const email = commit.authorEmail.trim().toLowerCase();
   const name = commit.authorName.trim().toLowerCase();
 
-  // 1. Exact email match against roster
+  // 1. Exact Git email match against roster (highest accuracy!)
   for (const m of roster) {
+    if (m.gitEmail && email && m.gitEmail.trim().toLowerCase() === email) {
+      return m.userId;
+    }
     if (m.email && email && m.email.trim().toLowerCase() === email) {
       return m.userId;
     }
@@ -21,12 +24,14 @@ export function matchCommitToUserId(
     return currentUser.userId;
   }
 
-  // 2. Display name match (case-insensitive) or email prefix match
+  // 2. Git author name / display name / email prefix match
   const emailPrefix = email.split('@')[0] || '';
   for (const m of roster) {
+    const mGitName = (m.gitName || '').trim().toLowerCase();
     const mName = m.displayName.trim().toLowerCase();
     const mEmailPrefix = (m.email || '').trim().toLowerCase().split('@')[0] || '';
     if (
+      (mGitName && name === mGitName) ||
       (mName && (name === mName || emailPrefix === mName)) ||
       (mEmailPrefix && (name === mEmailPrefix || emailPrefix === mEmailPrefix))
     ) {

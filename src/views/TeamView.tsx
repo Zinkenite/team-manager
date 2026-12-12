@@ -8,6 +8,7 @@ import {
   GitBranch,
   KeyRound,
   LogIn,
+  LogOut,
   Plus,
   Settings2,
   Shield,
@@ -25,40 +26,55 @@ import type {
 import { Modal } from '../components/Modal';
 import {
   createProjectWithRepos,
-  decodeInviteToken,
-  encodeInviteToken,
+  deleteCloudTeamProject,
   fetchTeamInviteCode,
   joinTeamByInviteCode,
   kickProjectMember,
+  leaveProject,
   regenerateTeamInviteCode,
   resolveSupabaseConfig,
+  sendPasswordReset,
   signInSupabase,
   signUpSupabase,
 } from '../lib/supabase';
-import { api } from '../lib/tauri';
+import { api, isTauriRuntime } from '../lib/tauri';
 
 interface DraftRepo {
   normalizedUrl: string;
   rawUrl: string;
   label: string;
+  localRoot?: string;
 }
 
 interface TeamViewProps {
   settings: AppSettings;
   projects: ApprovedProject[];
   roster: TeamMemberProfile[];
+  forcedMode?: 'create' | 'join' | null;
+  onCancelForcedMode?: () => void;
   onProjectConnected: () => Promise<void>;
+  onProjectLeftOrDeleted: () => Promise<void>;
   onAddRepo: (projectId: string, rawUrl: string, label: string) => Promise<string>;
   onRemoveRepo: (repoId: string) => Promise<void>;
   onEnsurePrimaryProject: () => Promise<string>;
   onToast: (message: string) => void;
 }
 
+/** Extracts a HACK-XXXX-XXXX code even if someone pastes a full Discord invite sentence. */
+function extractInviteCode(raw: string): string {
+  const match = raw.toUpperCase().match(/HACK-[A-Z0-9]{4}-[A-Z0-9]{4}/);
+  if (match) return match[0];
+  return raw.trim().toUpperCase();
+}
+
 export function TeamView({
   settings,
   projects,
   roster,
+  forcedMode = null,
+  onCancelForcedMode,
   onProjectConnected,
+  onProjectLeftOrDeleted,
   onAddRepo,
   onRemoveRepo,
   onEnsurePrimaryProject,
@@ -69,9 +85,10 @@ export function TeamView({
   const [email, setEmail] = useState(settings.userEmail ?? '');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState(settings.userDisplayName ?? '');
+  const [resetSent, setResetSent] = useState<string | null>(null);
 
-  // Project create / join state (when signed in, no project yet)
-  const [mode, setMode] = useState<'create' | 'join'>('create');
+  // Project create / join state
+  const [mode, setMode] = useState<'create' | 'join'>(forcedMode ?? 'create');
   const [joinInput, setJoinInput] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
   const [draftRepos, setDraftRepos] = useState<DraftRepo[]>([]);
@@ -79,11 +96,14 @@ export function TeamView({
 
   // Active project state
   const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedDiscord, setCopiedDiscord] = useState(false);
   const [addRepoUrl, setAddRepoUrl] = useState('');
   const [kickTarget, setKickTarget] = useState<TeamMemberProfile | null>(null);
   const [kicking, setKicking] = useState(false);
+  const [leaveModalOpen, setLeaveModalOpen] = useState(false);
+  const [deleteProjModalOpen, setDeleteProjModalOpen] = useState(false);
+  const [deleteProjConfirm, setDeleteProjConfirm] = useState('');
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -92,8 +112,25 @@ export function TeamView({
 
   const myMembership = roster.find((m) => m.userId === settings.userId);
   const isOwner = !myMembership || myMembership.role === 'owner' || myMembership.role === 'admin';
+  const isStrictOwner = !myMembership || myMembership.role === 'owner';
 
   const allTrackedRepos = projects.flatMap((p) => p.repos);
+
+  useEffect(() => {
+    if (forcedMode) setMode(forcedMode);
+  }, [forcedMode]);
+
+  // Prefill Display Name on Sign Up from local git config user.name
+  useEffect(() => {
+    if (!settings.userId && authIsSignup && !displayName && isTauriRuntime()) {
+      api
+        .getLocalGitIdentity()
+        .then((id) => {
+          if (id.name) setDisplayName(id.name);
+        })
+        .catch(() => {});
+    }
+  }, [settings.userId, authIsSignup, displayName]);
 
   useEffect(() => {
     if (settings.teamId && cfg.url && cfg.anonKey) {
@@ -103,14 +140,13 @@ export function TeamView({
     }
   }, [settings.teamId, cfg.url, cfg.anonKey]);
 
-  const decodedPreview = decodeInviteToken(joinInput);
-
   // ============================================================================
-  // Auth Handler (State 1: Not Signed In)
+  // Auth Handlers (State 1: Not Signed In)
   // ============================================================================
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
+    setResetSent(null);
     setBusy(true);
     try {
       await api.updateAppSettings({
@@ -132,9 +168,11 @@ export function TeamView({
             displayName.trim() || email.split('@')[0]
           );
           if (res.needsEmailConfirm || !res.session) {
-            throw new Error(
-              'Account created! Confirm your email (or disable Confirm Email in Supabase Auth), then sign in.'
+            setErrorMsg(
+              'Check your email to confirm your account, then sign in below.'
             );
+            setAuthIsSignup(false);
+            return;
           }
           auth = res.session;
         } catch (err) {
@@ -164,8 +202,26 @@ export function TeamView({
     }
   };
 
+  const handleForgotPassword = async () => {
+    setErrorMsg(null);
+    setResetSent(null);
+    if (!email.trim()) {
+      setErrorMsg('Enter your email address first, then click Forgot password.');
+      return;
+    }
+    setBusy(true);
+    try {
+      await sendPasswordReset(cfg.url, cfg.anonKey, email.trim());
+      setResetSent(`Password reset link sent to ${email.trim()}.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
   // ============================================================================
-  // Project Create / Join Handlers (State 2: Signed In, No Project)
+  // Project Create / Join Handlers
   // ============================================================================
   const handleScanDraftRepo = async () => {
     setErrorMsg(null);
@@ -191,6 +247,7 @@ export function TeamView({
           normalizedUrl: info.normalizedUrl!,
           rawUrl: info.rawUrl!,
           label: info.suggestedName,
+          localRoot: info.repoRoot,
         },
       ]);
       if (!newProjectName.trim()) {
@@ -232,11 +289,19 @@ export function TeamView({
         draftRepos
       );
 
+      // Remember any scanned local folders immediately so the GitHub tab works right away!
+      for (const r of draftRepos) {
+        if (r.localRoot) {
+          await api.setLocalRepoPath(r.normalizedUrl, r.localRoot).catch(() => {});
+        }
+      }
+
       await api.saveAuthSession({
         userId: settings.userId!,
         email: settings.userEmail ?? '',
         displayName: settings.userDisplayName ?? 'Owner',
         accessToken: settings.accessToken ?? '',
+        refreshToken: settings.refreshToken ?? null,
         teamId: created.teamId,
         teamName: created.teamName,
       });
@@ -268,6 +333,7 @@ export function TeamView({
       setNewProjectName('');
       setDraftRepos([]);
       await onProjectConnected();
+      onCancelForcedMode?.();
       onToast(`Project "${created.teamName}" is live!`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -281,20 +347,17 @@ export function TeamView({
     setErrorMsg(null);
     setBusy(true);
     try {
-      const decoded = decodeInviteToken(joinInput);
-      const targetUrl = decoded ? decoded.supabaseUrl : cfg.url;
-      const targetKey = decoded ? decoded.supabaseAnonKey : cfg.anonKey;
-      const code = decoded ? decoded.inviteCode : joinInput.trim().toUpperCase();
+      const code = extractInviteCode(joinInput);
+      if (!code) throw new Error('Enter a project invite code (e.g. HACK-7K4M-9X2P).');
 
-      if (!code) throw new Error('Enter a project invite code or invite token.');
-
-      const joined = await joinTeamByInviteCode(targetUrl, targetKey, code);
+      const joined = await joinTeamByInviteCode(cfg.url, cfg.anonKey, code);
 
       await api.saveAuthSession({
         userId: settings.userId!,
         email: settings.userEmail ?? '',
         displayName: settings.userDisplayName ?? 'Member',
         accessToken: settings.accessToken ?? '',
+        refreshToken: settings.refreshToken ?? null,
         teamId: joined.teamId,
         teamName: joined.teamName,
       });
@@ -302,6 +365,7 @@ export function TeamView({
       setInviteCode(joined.inviteCode);
       setJoinInput('');
       await onProjectConnected();
+      onCancelForcedMode?.();
       onToast(`Joined "${joined.teamName}"! Tracked repos synced automatically.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
@@ -319,12 +383,14 @@ export function TeamView({
       const folder = await api.pickFolder('Select a local Git repository folder to track');
       if (!folder) return;
       const info = await api.inspectLocalGitFolder(folder);
-      if (!info.rawUrl) {
+      if (!info.rawUrl || !info.normalizedUrl) {
         setErrorMsg(`No remote origin URL found in ${info.repoRoot}.`);
         return;
       }
       const projId = await onEnsurePrimaryProject();
       const norm = await onAddRepo(projId, info.rawUrl, info.suggestedName);
+      // Also save local folder path immediately so the GitHub tab connects without asking again
+      await api.setLocalRepoPath(norm, info.repoRoot).catch(() => {});
       onToast(`Now tracking "${norm}" for all project members.`);
     } catch (err) {
       setErrorMsg(String(err));
@@ -364,6 +430,41 @@ export function TeamView({
     }
   };
 
+  const handleConfirmLeave = async () => {
+    if (!settings.teamId) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await leaveProject(cfg.url, cfg.anonKey, settings.teamId);
+      setLeaveModalOpen(false);
+      await onProjectLeftOrDeleted();
+      onToast(`Left "${settings.teamName}".`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setLeaveModalOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleConfirmDeleteProject = async () => {
+    if (!settings.teamId) return;
+    setBusy(true);
+    setErrorMsg(null);
+    try {
+      await deleteCloudTeamProject(cfg.url, cfg.anonKey, settings.teamId);
+      setDeleteProjModalOpen(false);
+      setDeleteProjConfirm('');
+      await onProjectLeftOrDeleted();
+      onToast(`Deleted project "${settings.teamName}".`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setDeleteProjModalOpen(false);
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const handleCopyInviteCode = async () => {
     if (!inviteCode) return;
     await navigator.clipboard.writeText(inviteCode);
@@ -372,18 +473,13 @@ export function TeamView({
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleCopyInviteToken = async () => {
-    if (!inviteCode || !cfg.url || !cfg.anonKey) return;
-    const token = encodeInviteToken({
-      supabaseUrl: cfg.url,
-      supabaseAnonKey: cfg.anonKey,
-      inviteCode,
-      teamName: settings.teamName || 'HackTrack Project',
-    });
-    await navigator.clipboard.writeText(token);
-    setCopiedToken(true);
-    onToast('Copied 1-click Invite Token!');
-    setTimeout(() => setCopiedToken(false), 2500);
+  const handleCopyDiscordInvite = async () => {
+    if (!inviteCode) return;
+    const msg = `Join **${settings.teamName || 'our project'}** in HackTrack with invite code: \`${inviteCode}\``;
+    await navigator.clipboard.writeText(msg);
+    setCopiedDiscord(true);
+    onToast('Copied Discord invite message!');
+    setTimeout(() => setCopiedDiscord(false), 2200);
   };
 
   const handleRotateCode = async () => {
@@ -398,7 +494,7 @@ export function TeamView({
   };
 
   // ============================================================================
-  // STATE 1: NOT SIGNED IN — Centered Sign In screen only (no Create/Join clutter)
+  // STATE 1: NOT SIGNED IN — Centered Sign In / Create Account
   // ============================================================================
   if (!settings.userId) {
     return (
@@ -415,7 +511,7 @@ export function TeamView({
               </h1>
               <p className="text-xs text-[#779384]">
                 {authIsSignup
-                  ? 'Sign up to create or join a project'
+                  ? 'Sign up to create or join a game dev project'
                   : 'Sign in to access your project, boards, and team sync'}
               </p>
             </div>
@@ -423,6 +519,11 @@ export function TeamView({
             {errorMsg && (
               <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
                 {errorMsg}
+              </div>
+            )}
+            {resetSent && (
+              <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-3 py-2 text-xs text-emerald-300">
+                {resetSent}
               </div>
             )}
 
@@ -436,7 +537,7 @@ export function TeamView({
                     value={displayName}
                     onChange={(e) => setDisplayName(e.target.value)}
                     placeholder="Your name"
-                    className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                    className="w-full h-9 rounded-lg ht-input px-3 text-xs text-white"
                   />
                 </div>
               )}
@@ -448,18 +549,30 @@ export function TeamView({
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   placeholder="you@example.com"
-                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                  className="w-full h-9 rounded-lg ht-input px-3 text-xs text-white"
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-[#7F9B8C] mb-1">Password</label>
+                <div className="flex items-center justify-between mb-1">
+                  <label className="text-[11px] text-[#7F9B8C]">Password</label>
+                  {!authIsSignup && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleForgotPassword()}
+                      className="text-[11px] text-[#6E8A7B] hover:text-[#34D399] cursor-pointer"
+                    >
+                      Forgot password?
+                    </button>
+                  )}
+                </div>
                 <input
                   type="password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   placeholder="••••••••"
-                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                  className="w-full h-9 rounded-lg ht-input px-3 text-xs text-white"
                 />
               </div>
             </div>
@@ -467,7 +580,7 @@ export function TeamView({
             <button
               type="submit"
               disabled={busy}
-              className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              className="w-full h-9 flex items-center justify-center gap-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               <LogIn className="w-3.5 h-3.5" />
               {busy
@@ -485,6 +598,7 @@ export function TeamView({
                 onClick={() => {
                   setAuthIsSignup((v) => !v);
                   setErrorMsg(null);
+                  setResetSent(null);
                 }}
                 className="text-xs text-[#779384] hover:text-[#A7F3D0] cursor-pointer"
               >
@@ -500,11 +614,11 @@ export function TeamView({
   }
 
   // ============================================================================
-  // STATE 2: SIGNED IN, NO PROJECT YET — Clean Create Project / Join Project
+  // STATE 2: CREATE / JOIN PROJECT (No project yet OR adding a new project)
   // ============================================================================
-  if (!settings.teamId) {
+  if (!settings.teamId || forcedMode) {
     return (
-      <div className="max-w-2xl mx-auto space-y-5 pt-4">
+      <div className="max-w-2xl mx-auto space-y-4 pt-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-white">
@@ -512,34 +626,51 @@ export function TeamView({
             </h1>
             <p className="text-xs text-[#779384] mt-0.5">
               {mode === 'create'
-                ? 'Set up your project and choose which Git repos to track for your team.'
-                : 'Enter an invite code from your project owner — tracked repos sync automatically.'}
+                ? 'Set up your project and pick your Git repo — tracking and GitHub connect automatically.'
+                : 'Paste the short invite code from your project owner (HACK-XXXX-XXXX).'}
             </p>
           </div>
 
-          <div className="flex rounded-lg bg-[#0C120F] border border-[#21362B] p-0.5">
-            <button
-              onClick={() => {
-                setMode('create');
-                setErrorMsg(null);
-              }}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
-                mode === 'create' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
-              }`}
-            >
-              Create Project
-            </button>
-            <button
-              onClick={() => {
-                setMode('join');
-                setErrorMsg(null);
-              }}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
-                mode === 'join' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
-              }`}
-            >
-              Join Project
-            </button>
+          <div className="flex items-center gap-2">
+            {forcedMode && onCancelForcedMode && (
+              <button
+                type="button"
+                onClick={onCancelForcedMode}
+                className="h-8 px-3 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] cursor-pointer"
+              >
+                Back
+              </button>
+            )}
+            <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('create');
+                  setErrorMsg(null);
+                }}
+                className={`h-7 px-3 rounded-md text-xs cursor-pointer transition-colors ${
+                  mode === 'create'
+                    ? 'ht-seg-active'
+                    : 'text-[#7F9B8C] hover:text-white border border-transparent'
+                }`}
+              >
+                Create Project
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMode('join');
+                  setErrorMsg(null);
+                }}
+                className={`h-7 px-3 rounded-md text-xs cursor-pointer transition-colors ${
+                  mode === 'join'
+                    ? 'ht-seg-active'
+                    : 'text-[#7F9B8C] hover:text-white border border-transparent'
+                }`}
+              >
+                Join Project
+              </button>
+            </div>
           </div>
         </div>
 
@@ -560,7 +691,7 @@ export function TeamView({
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
                   placeholder="e.g. Wizard 1v1"
-                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                  className="w-full h-9 rounded-lg ht-input px-3 text-xs text-white"
                 />
               </div>
 
@@ -572,13 +703,13 @@ export function TeamView({
                       Repositories to Track (Godot &amp; Blender)
                     </div>
                     <div className="text-[11px] text-[#698576]">
-                      Teammates won&apos;t need to set these — they sync automatically on join.
+                      Teammates inherit these automatically on join. Scanning a local folder also links the GitHub tab.
                     </div>
                   </div>
                   <button
                     type="button"
                     onClick={handleScanDraftRepo}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] shrink-0 cursor-pointer"
+                    className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] shrink-0 cursor-pointer"
                   >
                     <FolderSearch className="w-3.5 h-3.5" />
                     Scan Local Folder
@@ -590,7 +721,7 @@ export function TeamView({
                     {draftRepos.map((r) => (
                       <div
                         key={r.normalizedUrl}
-                        className="flex items-center justify-between rounded bg-[#101814] border border-[#1F3228] px-3 py-1.5 text-xs"
+                        className="flex items-center justify-between rounded-lg bg-[#101814] border border-[#1F3228] px-3 py-1.5 text-xs"
                       >
                         <div className="flex items-center gap-2 min-w-0">
                           <GitBranch className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
@@ -626,12 +757,12 @@ export function TeamView({
                       }
                     }}
                     placeholder="Or paste GitHub repo URL (https://github.com/org/repo.git)..."
-                    className="flex-1 rounded-md bg-[#080C0A] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
+                    className="flex-1 h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
                   />
                   <button
                     type="button"
                     onClick={handleAddDraftRepoUrl}
-                    className="flex items-center gap-1 px-3 py-1.5 rounded-md bg-[#1A2B22] hover:bg-[#233A2E] text-xs text-white cursor-pointer"
+                    className="h-8 flex items-center gap-1 px-3 rounded-lg bg-[#1A2B22] hover:bg-[#233A2E] border border-[#263E31] text-xs text-white cursor-pointer"
                   >
                     <Plus className="w-3.5 h-3.5" /> Add
                   </button>
@@ -641,7 +772,7 @@ export function TeamView({
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+                className="w-full h-9 flex items-center justify-center gap-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {busy ? 'Creating Project...' : 'Create Project'}
@@ -651,28 +782,25 @@ export function TeamView({
             <form onSubmit={handleJoinProject} className="space-y-4">
               <div>
                 <label className="block text-[11px] text-[#7F9B8C] mb-1">
-                  Project Invite Code (<span className="font-mono">HACK-XXXX-XXXX</span>) or Invite Token
+                  Project Invite Code
                 </label>
                 <input
                   type="text"
                   required
                   value={joinInput}
                   onChange={(e) => setJoinInput(e.target.value)}
-                  placeholder="HACK-7K4M-9X2P  or  HT1:..."
-                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#10B981]"
+                  placeholder="HACK-7K4M-9X2P"
+                  className="w-full h-9 rounded-lg ht-input px-3 text-xs font-mono text-white tracking-wide"
                 />
-                {decodedPreview && (
-                  <div className="mt-1.5 text-[11px] text-emerald-300 flex items-center gap-1.5">
-                    <Check className="w-3.5 h-3.5" />
-                    Joining <strong>{decodedPreview.teamName}</strong> — tracked repos sync automatically.
-                  </div>
-                )}
+                <p className="text-[11px] text-[#668273] mt-1.5">
+                  Paste the invite code (or the whole Discord invite message) from your teammate.
+                </p>
               </div>
 
               <button
                 type="submit"
                 disabled={busy}
-                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+                className="w-full h-9 flex items-center justify-center gap-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 {busy ? 'Joining Project...' : 'Join Project'}
@@ -685,10 +813,10 @@ export function TeamView({
   }
 
   // ============================================================================
-  // STATE 3: ACTIVE PROJECT — Connected Banner, Members (+ Owner Kick), Owner Project Settings
+  // STATE 3: ACTIVE PROJECT — Clean Invite Code, Members, Owner Repos, Leave/Delete
   // ============================================================================
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {errorMsg && (
         <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
           {errorMsg}
@@ -698,19 +826,19 @@ export function TeamView({
       {/* Active Project Connected Status Card */}
       <div className="rounded-xl bg-[#101814] border border-[#264234] overflow-hidden pixel-surface">
         <div className="h-[3px] w-full pixel-gradient-bar" />
-        <div className="p-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2.5 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                Connected to Project
+        <div className="p-4 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                <CheckCircle2 className="w-3 h-3" />
+                Active Project
               </span>
               <span className="inline-flex items-center gap-1 text-[10px] uppercase px-2 py-0.5 rounded bg-[#1A2B22] text-[#A7F3D0] font-mono">
                 <Shield className="w-3 h-3 text-[#34D399]" />
                 {isOwner ? 'Owner' : 'Member'}
               </span>
               <span className="text-[11px] text-[#708C7D]">
-                · Auto-tracking {allTrackedRepos.length} repo{allTrackedRepos.length === 1 ? '' : 's'}
+                · Tracking {allTrackedRepos.length} repo{allTrackedRepos.length === 1 ? '' : 's'}
               </span>
             </div>
 
@@ -732,20 +860,27 @@ export function TeamView({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
-              onClick={handleCopyInviteToken}
+              onClick={handleCopyInviteCode}
               disabled={!inviteCode}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
-              {copiedToken ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedToken ? 'Copied Invite!' : 'Copy Invite Token'}
+              {copiedCode ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+              {copiedCode ? 'Copied Code!' : 'Copy Invite Code'}
+            </button>
+            <button
+              onClick={handleCopyDiscordInvite}
+              disabled={!inviteCode}
+              className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2C493A] disabled:opacity-40 text-xs text-[#CFE2D8] cursor-pointer"
+            >
+              {copiedDiscord ? 'Copied Message!' : 'Copy Discord Invite'}
             </button>
             {isOwner && (
               <button
                 onClick={handleRotateCode}
-                title="Rotate invite code"
-                className="px-3 py-2 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2C493A] text-xs text-[#B8D0C3] cursor-pointer"
+                title="Generate a new invite code (invalidates old code)"
+                className="h-8 px-3 rounded-lg bg-[#14201A] hover:bg-[#1E3127] border border-[#243B2F] text-xs text-[#9BB5A7] hover:text-white cursor-pointer"
               >
                 Rotate
               </button>
@@ -754,7 +889,7 @@ export function TeamView({
         </div>
 
         {!isOwner && allTrackedRepos.length > 0 && (
-          <div className="px-5 py-3 border-t border-[#1C2E24] bg-[#0C130F] flex flex-wrap items-center gap-2 text-xs">
+          <div className="px-4 py-2.5 border-t border-[#1C2E24] bg-[#0C130F] flex flex-wrap items-center gap-2 text-xs">
             <span className="text-[#708C7D] text-[11px]">Auto-tracked repos:</span>
             {allTrackedRepos.map((r) => (
               <span
@@ -771,7 +906,7 @@ export function TeamView({
 
       {/* Project Members (with Owner Kick button) */}
       <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface">
-        <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
+        <div className="px-4 py-3 border-b border-[#1D2F25] flex items-center justify-between">
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-[#34D399]" />
             <h2 className="text-sm font-semibold text-white">
@@ -798,7 +933,7 @@ export function TeamView({
             return (
               <div
                 key={member.userId}
-                className="px-5 py-3.5 flex items-center justify-between gap-4"
+                className="px-4 py-2.5 flex items-center justify-between gap-4"
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-8 h-8 rounded-md bg-[#1D3026] border border-[#2D4B3B] flex items-center justify-center text-xs font-mono font-semibold text-[#A7F3D0] shrink-0">
@@ -818,15 +953,12 @@ export function TeamView({
                   </div>
                 </div>
                 <div className="flex items-center gap-3 shrink-0 text-xs">
-                  <span className="capitalize text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
-                    {member.availability}
-                  </span>
                   <span className="font-mono text-[#A8C3B5]">{member.weeklyTargetHours}h / wk</span>
                   {canKick && (
                     <button
                       onClick={() => setKickTarget(member)}
                       title={`Remove ${member.displayName} from project`}
-                      className="flex items-center gap-1 px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] cursor-pointer"
+                      className="h-7 flex items-center gap-1 px-2 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] cursor-pointer"
                     >
                       <UserMinus className="w-3 h-3" /> Kick
                     </button>
@@ -838,93 +970,107 @@ export function TeamView({
         </div>
       </div>
 
-      {/* Owner-Only Project Settings */}
+      {/* Owner-Only Tracked Git Repositories */}
       {isOwner && (
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-5 pixel-surface">
-          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1C2E24]">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4 space-y-3 pixel-surface">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2.5 border-b border-[#1C2E24]">
             <div className="flex items-center gap-2">
               <Settings2 className="w-4 h-4 text-[#34D399]" />
-              <h2 className="text-sm font-semibold text-white">Project Settings</h2>
+              <h2 className="text-sm font-semibold text-white">
+                Tracked Git Repositories ({allTrackedRepos.length})
+              </h2>
               <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#6EE7B7] font-mono">
                 Owner Only
               </span>
             </div>
+            <button
+              onClick={handleScanRepoIntoActiveProject}
+              className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] cursor-pointer"
+            >
+              <FolderSearch className="w-3.5 h-3.5" />
+              Scan Local Folder
+            </button>
           </div>
 
-          <div className="space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div>
-                <div className="text-xs font-medium text-white flex items-center gap-1.5">
-                  <FolderGit2 className="w-3.5 h-3.5 text-[#34D399]" />
-                  Tracked Git Repositories ({allTrackedRepos.length})
-                </div>
-                <p className="text-[11px] text-[#698576] mt-0.5">
-                  Godot and Blender work inside these repositories is automatically credited for everyone in this project.
-                </p>
-              </div>
-              <button
-                onClick={handleScanRepoIntoActiveProject}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] cursor-pointer"
-              >
-                <FolderSearch className="w-3.5 h-3.5" />
-                Scan Local Folder
-              </button>
-            </div>
-
-            {allTrackedRepos.length > 0 && (
-              <div className="space-y-2">
-                {allTrackedRepos.map((repo) => (
-                  <div
-                    key={repo.id}
-                    className="flex items-center justify-between rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3.5 py-2"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <GitBranch className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                      <div className="min-w-0">
-                        <div className="text-xs font-mono text-[#DDECE4] truncate">
-                          {repo.normalizedUrl}
-                        </div>
-                        <div className="text-[11px] text-[#607C6D] truncate">{repo.rawUrl}</div>
+          {allTrackedRepos.length > 0 && (
+            <div className="space-y-1.5">
+              {allTrackedRepos.map((repo) => (
+                <div
+                  key={repo.id}
+                  className="flex items-center justify-between rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3 py-2"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <GitBranch className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-mono text-[#DDECE4] truncate">
+                        {repo.normalizedUrl}
                       </div>
+                      <div className="text-[11px] text-[#607C6D] truncate">{repo.rawUrl}</div>
                     </div>
-                    <button
-                      onClick={() => onRemoveRepo(repo.id)}
-                      className="p-1 text-[#5A7667] hover:text-rose-400 cursor-pointer"
-                      title="Remove tracked repository"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
                   </div>
-                ))}
-              </div>
-            )}
-
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={addRepoUrl}
-                onChange={(e) => setAddRepoUrl(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    void handleBindRepoUrlIntoActiveProject();
-                  }
-                }}
-                placeholder="Add Git URL (https://github.com/org/repo.git) and press Enter..."
-                className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
-              />
-              <button
-                type="button"
-                onClick={handleBindRepoUrlIntoActiveProject}
-                disabled={!addRepoUrl.trim()}
-                className="px-3.5 py-1.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
-              >
-                Add Repo
-              </button>
+                  <button
+                    onClick={() => onRemoveRepo(repo.id)}
+                    className="p-1 text-[#5A7667] hover:text-rose-400 cursor-pointer"
+                    title="Remove tracked repository"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
             </div>
+          )}
+
+          <div className="flex gap-2">
+            <input
+              type="text"
+              value={addRepoUrl}
+              onChange={(e) => setAddRepoUrl(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  void handleBindRepoUrlIntoActiveProject();
+                }
+              }}
+              placeholder="Add Git URL (https://github.com/org/repo.git) and press Enter..."
+              className="flex-1 h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
+            />
+            <button
+              type="button"
+              onClick={handleBindRepoUrlIntoActiveProject}
+              disabled={!addRepoUrl.trim()}
+              className="h-8 px-3.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] border border-[#2C4A3A] disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+            >
+              Add Repo
+            </button>
           </div>
         </div>
       )}
+
+      {/* Danger / Membership Zone: Leave Project (Member) or Delete Project (Owner) */}
+      <div className="flex items-center justify-end gap-2 pt-1">
+        {!isStrictOwner ? (
+          <button
+            type="button"
+            onClick={() => setLeaveModalOpen(true)}
+            className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" />
+            Leave Project
+          </button>
+        ) : (
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteProjConfirm('');
+              setDeleteProjModalOpen(true);
+            }}
+            className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+            Delete Project
+          </button>
+        )}
+      </div>
 
       {/* Kick Member Confirmation Modal */}
       <Modal
@@ -938,14 +1084,13 @@ export function TeamView({
             <p className="text-xs text-[#C4DACF] leading-relaxed">
               Are you sure you want to remove{' '}
               <strong className="text-white">{kickTarget.displayName}</strong> ({kickTarget.email})
-              from <strong className="text-white">{settings.teamName}</strong>? They will lose
-              access to this project&apos;s boards, channels, and synced repositories.
+              from <strong className="text-white">{settings.teamName}</strong>?
             </p>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setKickTarget(null)}
-                className="px-3.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
+                className="h-8 px-3.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
               >
                 Cancel
               </button>
@@ -953,13 +1098,89 @@ export function TeamView({
                 type="button"
                 disabled={kicking}
                 onClick={() => void handleConfirmKick()}
-                className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+                className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
               >
                 {kicking ? 'Removing...' : 'Remove Member'}
               </button>
             </div>
           </div>
         )}
+      </Modal>
+
+      {/* Leave Project Modal */}
+      <Modal
+        open={leaveModalOpen}
+        title="Leave Project"
+        onClose={() => setLeaveModalOpen(false)}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[#C4DACF] leading-relaxed">
+            Leave <strong className="text-white">{settings.teamName}</strong>? You can rejoin later
+            with an invite code.
+          </p>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setLeaveModalOpen(false)}
+              className="h-8 px-3.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => void handleConfirmLeave()}
+              className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+            >
+              {busy ? 'Leaving...' : 'Leave Project'}
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Delete Project Modal (Owner Only) */}
+      <Modal
+        open={deleteProjModalOpen}
+        title="Delete Project Permanently"
+        onClose={() => setDeleteProjModalOpen(false)}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[#C4DACF] leading-relaxed">
+            This permanently deletes <strong className="text-white">{settings.teamName}</strong> and
+            all of its boards, tasks, bugs, feedback, and tracked repositories for every member.
+          </p>
+          <div>
+            <label className="block text-[11px] text-[#7F9B8C] mb-1">
+              Type <span className="font-mono text-rose-300">{settings.teamName}</span> to confirm
+            </label>
+            <input
+              type="text"
+              value={deleteProjConfirm}
+              onChange={(e) => setDeleteProjConfirm(e.target.value)}
+              placeholder={settings.teamName || ''}
+              className="w-full h-9 rounded-lg ht-input px-3 text-xs font-mono text-white"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeleteProjModalOpen(false)}
+              className="h-8 px-3.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleteProjConfirm.trim() !== (settings.teamName || '').trim() || busy}
+              onClick={() => void handleConfirmDeleteProject()}
+              className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+            >
+              {busy ? 'Deleting...' : 'Delete Project'}
+            </button>
+          </div>
+        </div>
       </Modal>
     </div>
   );

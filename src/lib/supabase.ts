@@ -4,14 +4,12 @@ import type {
   AuthSessionPayload,
   BugReport,
   FeedbackItem,
-  GitHubCommitItem,
-  GitHubPullRequestItem,
   LivePresenceMember,
-  RoadmapMilestone,
   StudioTask,
   TaskBoard,
   TeamMemberProfile,
   TeamTimeEntry,
+  UserProjectMembership,
 } from '../types';
 
 let cachedClient: SupabaseClient | null = null;
@@ -52,49 +50,7 @@ export function getSupabaseClient(url: string, anonKey: string): SupabaseClient 
 }
 
 // ============================================================================
-// 1-Click Team Invite Token (HT1:<base64url>)
-// Encodes Supabase URL + Anon Key + Invite Code + Team Name into ONE pasteable string
-// so teammates never have to look up API keys or configure settings manually.
-// ============================================================================
-
-export interface DecodedInviteToken {
-  supabaseUrl: string;
-  supabaseAnonKey: string;
-  inviteCode: string;
-  teamName: string;
-}
-
-export function encodeInviteToken(payload: DecodedInviteToken): string {
-  const compact = JSON.stringify({
-    u: payload.supabaseUrl.trim(),
-    k: payload.supabaseAnonKey.trim(),
-    c: payload.inviteCode.trim().toUpperCase(),
-    t: payload.teamName.trim(),
-  });
-  const encoded = btoa(unescape(encodeURIComponent(compact)));
-  return `HT1:${encoded}`;
-}
-
-export function decodeInviteToken(raw: string): DecodedInviteToken | null {
-  const trimmed = raw.trim();
-  if (!trimmed.startsWith('HT1:')) return null;
-  try {
-    const json = decodeURIComponent(escape(atob(trimmed.slice(4))));
-    const parsed = JSON.parse(json) as { u?: string; k?: string; c?: string; t?: string };
-    if (!parsed.u || !parsed.k || !parsed.c) return null;
-    return {
-      supabaseUrl: parsed.u,
-      supabaseAnonKey: parsed.k,
-      inviteCode: parsed.c.toUpperCase(),
-      teamName: parsed.t || 'Studio Team',
-    };
-  } catch {
-    return null;
-  }
-}
-
-// ============================================================================
-// Authentication & Team Onboarding RPCs
+// Authentication & Project Onboarding RPCs
 // ============================================================================
 
 export async function signInSupabase(
@@ -131,9 +87,21 @@ export async function signInSupabase(
     email: data.user.email ?? email,
     displayName,
     accessToken: data.session.access_token,
+    refreshToken: data.session.refresh_token,
     teamId: (membership?.team_id as string | undefined) ?? null,
     teamName,
   };
+}
+
+export async function sendPasswordReset(
+  url: string,
+  anonKey: string,
+  email: string
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase is not configured.');
+  const { error } = await client.auth.resetPasswordForEmail(email.trim());
+  if (error) throw new Error(error.message);
 }
 
 export async function signUpSupabase(
@@ -164,6 +132,7 @@ export async function signUpSupabase(
       email: data.user.email ?? email,
       displayName: displayName.trim() || email.split('@')[0],
       accessToken: data.session.access_token,
+      refreshToken: data.session.refresh_token,
       teamId: null,
       teamName: null,
     },
@@ -263,37 +232,129 @@ export async function joinTeamByInviteCode(
   };
 }
 
+export async function fetchUserProjects(
+  url: string,
+  anonKey: string,
+  userId: string
+): Promise<UserProjectMembership[]> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client || !userId) return [];
+
+  const { data, error } = await client
+    .from('team_members')
+    .select('team_id, role, teams(name)')
+    .eq('user_id', userId)
+    .order('joined_at', { ascending: false });
+
+  if (error || !data) return [];
+
+  return data
+    .filter((row) => Boolean(row.team_id))
+    .map((row) => {
+      const teamObj = row.teams as { name?: string } | { name?: string }[] | null | undefined;
+      const teamName = Array.isArray(teamObj)
+        ? teamObj[0]?.name ?? 'Project'
+        : teamObj?.name ?? 'Project';
+      return {
+        teamId: String(row.team_id),
+        teamName,
+        role: (row.role as 'owner' | 'admin' | 'member') ?? 'member',
+      };
+    });
+}
+
 export async function fetchUserPrimaryProject(
   url: string,
   anonKey: string,
   userId: string
-): Promise<{ teamId: string; teamName: string; accessToken?: string } | null> {
+): Promise<{
+  teamId: string;
+  teamName: string;
+  accessToken?: string;
+  refreshToken?: string;
+} | null> {
   const client = getSupabaseClient(url, anonKey);
   if (!client || !userId) return null;
 
   const { data: sessData } = await client.auth.getSession();
   const token = sessData.session?.access_token;
+  const refreshToken = sessData.session?.refresh_token;
 
-  const { data: membership, error } = await client
-    .from('team_members')
-    .select('team_id, teams(name)')
-    .eq('user_id', userId)
-    .order('joined_at', { ascending: false })
-    .limit(1)
-    .maybeSingle();
-
-  if (error || !membership?.team_id) return null;
-
-  const teamObj = membership.teams as { name?: string } | { name?: string }[] | null | undefined;
-  const teamName = Array.isArray(teamObj)
-    ? teamObj[0]?.name ?? 'Project'
-    : teamObj?.name ?? 'Project';
+  const projects = await fetchUserProjects(url, anonKey, userId);
+  if (projects.length === 0) return null;
 
   return {
-    teamId: String(membership.team_id),
-    teamName,
+    teamId: projects[0].teamId,
+    teamName: projects[0].teamName,
     accessToken: token,
+    refreshToken,
   };
+}
+
+export async function leaveProject(
+  url: string,
+  anonKey: string,
+  teamId: string
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase not configured');
+  const { error } = await client.rpc('leave_project', { p_team_id: teamId });
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteCloudTeamProject(
+  url: string,
+  anonKey: string,
+  teamId: string
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase not configured');
+  const { error } = await client.rpc('delete_project', { p_team_id: teamId });
+  if (error) throw new Error(error.message);
+}
+
+export async function updateCloudProfile(
+  url: string,
+  anonKey: string,
+  userId: string,
+  updates: { displayName?: string; gitEmail?: string; gitName?: string }
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client || !userId) return;
+
+  const payload: Record<string, string> = {};
+  if (updates.displayName !== undefined) payload.display_name = updates.displayName.trim();
+  if (updates.gitEmail !== undefined) payload.git_email = updates.gitEmail.trim();
+  if (updates.gitName !== undefined) payload.git_name = updates.gitName.trim();
+  if (Object.keys(payload).length === 0) return;
+
+  const { error } = await client.from('profiles').update(payload).eq('id', userId);
+  // Graceful fallback if migration 006 hasn't been run yet (only update display_name)
+  if (error && updates.displayName !== undefined) {
+    await client
+      .from('profiles')
+      .update({ display_name: updates.displayName.trim() })
+      .eq('id', userId);
+  }
+  if (updates.displayName !== undefined) {
+    await client.auth.updateUser({ data: { display_name: updates.displayName.trim() } }).catch(() => {});
+  }
+}
+
+export async function updateCloudWeeklyTarget(
+  url: string,
+  anonKey: string,
+  teamId: string,
+  userId: string,
+  weeklyTargetHours: number
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client || !teamId || !userId) return;
+  await client
+    .from('team_members')
+    .update({ weekly_target_hours: weeklyTargetHours })
+    .eq('team_id', teamId)
+    .eq('user_id', userId);
 }
 
 export async function fetchTeamInviteCode(
@@ -390,23 +451,50 @@ export async function fetchTeamRoster(
   const client = getSupabaseClient(url, anonKey);
   if (!client || !teamId) return [];
 
-  const { data, error } = await client
+  // Try with git_email / git_name (migration 006); gracefully fall back if 006 not yet applied
+  let data: Array<Record<string, unknown>> | null = null;
+  const first = await client
     .from('team_members')
-    .select('role, weekly_target_hours, profiles(id, display_name, email, availability)')
+    .select('role, weekly_target_hours, profiles(id, display_name, email, availability, git_email, git_name)')
     .eq('team_id', teamId);
 
-  if (error || !data) return [];
+  if (!first.error && first.data) {
+    data = first.data as Array<Record<string, unknown>>;
+  } else {
+    const fallback = await client
+      .from('team_members')
+      .select('role, weekly_target_hours, profiles(id, display_name, email, availability)')
+      .eq('team_id', teamId);
+    if (fallback.error || !fallback.data) return [];
+    data = fallback.data as Array<Record<string, unknown>>;
+  }
 
   return data.map((row) => {
     const profileRaw = row.profiles as
-      | { id: string; display_name: string; email: string; availability: string }
-      | { id: string; display_name: string; email: string; availability: string }[]
+      | {
+          id: string;
+          display_name: string;
+          email: string;
+          availability: string;
+          git_email?: string;
+          git_name?: string;
+        }
+      | Array<{
+          id: string;
+          display_name: string;
+          email: string;
+          availability: string;
+          git_email?: string;
+          git_name?: string;
+        }>
       | null;
     const p = Array.isArray(profileRaw) ? profileRaw[0] : profileRaw;
     return {
       userId: p?.id ?? '',
       displayName: p?.display_name ?? 'Member',
       email: p?.email ?? '',
+      gitEmail: p?.git_email ?? '',
+      gitName: p?.git_name ?? '',
       role: (row.role as 'owner' | 'admin' | 'member') ?? 'member',
       availability:
         (p?.availability as 'available' | 'busy' | 'away' | 'offline') ?? 'available',
@@ -712,112 +800,6 @@ export async function pushCloudFeedback(
     author_name: item.author,
     converted_task_id: item.convertedTaskId || null,
   });
-}
-
-export async function fetchCloudMilestones(
-  url: string,
-  anonKey: string,
-  teamId: string
-): Promise<RoadmapMilestone[]> {
-  const client = getSupabaseClient(url, anonKey);
-  if (!client) return [];
-  const { data, error } = await client
-    .from('milestones')
-    .select('*')
-    .eq('team_id', teamId)
-    .order('target_date', { ascending: true });
-  if (error || !data) return [];
-
-  return data.map((row) => ({
-    id: String(row.id),
-    projectId: row.project_id ? String(row.project_id) : null,
-    title: String(row.title),
-    description: String(row.description ?? ''),
-    status: (row.status as RoadmapMilestone['status']) ?? 'planned',
-    startDate: row.start_date ? String(row.start_date) : null,
-    targetDate: row.target_date ? String(row.target_date) : null,
-    progress: Number(row.progress ?? 0),
-    createdAt: String(row.created_at),
-  }));
-}
-
-export async function pushCloudMilestone(
-  url: string,
-  anonKey: string,
-  teamId: string,
-  ms: RoadmapMilestone
-): Promise<void> {
-  const client = getSupabaseClient(url, anonKey);
-  if (!client) return;
-  await client.from('milestones').upsert({
-    id: ms.id,
-    team_id: teamId,
-    project_id: ms.projectId || null,
-    title: ms.title,
-    description: ms.description,
-    status: ms.status,
-    start_date: ms.startDate || null,
-    target_date: ms.targetDate || null,
-    progress: ms.progress,
-  });
-}
-
-// ============================================================================
-// GitHub Activity Feed
-// ============================================================================
-
-export async function fetchGitHubActivity(repoSlug: string): Promise<{
-  commits: GitHubCommitItem[];
-  pulls: GitHubPullRequestItem[];
-}> {
-  const cleaned = repoSlug
-    .trim()
-    .replace(/^https?:\/\/github\.com\//i, '')
-    .replace(/\.git$/i, '')
-    .replace(/^\/+|\/+$/g, '');
-
-  if (!cleaned.includes('/')) {
-    return { commits: [], pulls: [] };
-  }
-
-  const [commitsResp, pullsResp] = await Promise.all([
-    fetch(`https://api.github.com/repos/${cleaned}/commits?per_page=8`),
-    fetch(`https://api.github.com/repos/${cleaned}/pulls?state=all&per_page=6`),
-  ]);
-
-  const commits: GitHubCommitItem[] = commitsResp.ok
-    ? ((await commitsResp.json()) as Array<{
-        sha: string;
-        html_url: string;
-        commit: { message: string; author?: { name?: string; date?: string } };
-      }>).map((c) => ({
-        sha: c.sha.slice(0, 7),
-        message: c.commit.message.split('\n')[0],
-        author: c.commit.author?.name ?? 'Unknown',
-        date: c.commit.author?.date ?? '',
-        url: c.html_url,
-      }))
-    : [];
-
-  const pulls: GitHubPullRequestItem[] = pullsResp.ok
-    ? ((await pullsResp.json()) as Array<{
-        number: number;
-        title: string;
-        state: string;
-        html_url: string;
-        updated_at: string;
-        user?: { login?: string };
-      }>).map((pr) => ({
-        number: pr.number,
-        title: pr.title,
-        state: pr.state,
-        author: pr.user?.login ?? 'Unknown',
-        updatedAt: pr.updated_at,
-        url: pr.html_url,
-      }))
-    : [];
-
-  return { commits, pulls };
 }
 
 // ============================================================================

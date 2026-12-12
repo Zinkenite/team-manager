@@ -145,6 +145,7 @@ pub fn run() {
             commands::git_abort_merge,
             commands::git_clone_repo,
             commands::open_folder_in_explorer,
+            commands::get_local_git_identity,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HackTrack");

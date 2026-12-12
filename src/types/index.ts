@@ -130,6 +130,7 @@ export interface AppSettings {
   teamId: string | null;
   teamName: string | null;
   accessToken: string | null;
+  refreshToken?: string | null;
   discordWebhookUrl: string;
   githubRepo: string;
   weeklyTargetHours: number;
@@ -142,8 +143,20 @@ export interface AuthSessionPayload {
   email: string;
   displayName: string;
   accessToken: string;
+  refreshToken?: string | null;
   teamId: string | null;
   teamName: string | null;
+}
+
+export interface UserProjectMembership {
+  teamId: string;
+  teamName: string;
+  role: 'owner' | 'admin' | 'member';
+}
+
+export interface LocalGitIdentity {
+  name: string | null;
+  email: string | null;
 }
 
 export interface TaskSubtask {
@@ -242,6 +255,8 @@ export interface TeamMemberProfile {
   userId: string;
   displayName: string;
   email: string;
+  gitEmail?: string;
+  gitName?: string;
   role: 'owner' | 'admin' | 'member';
   availability: 'available' | 'busy' | 'away' | 'offline';
   weeklyTargetHours: number;
@@ -302,7 +317,6 @@ export interface GitCommitEntry {
 export type NavSection =
   | 'tracker'
   | 'dashboard'
-  | 'projects'
   | 'tasks'
   | 'bugs'
   | 'feedback'

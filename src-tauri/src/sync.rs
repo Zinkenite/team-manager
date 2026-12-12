@@ -3,11 +3,18 @@ use std::time::Duration;
 
 use chrono::Utc;
 use reqwest::Client;
+use serde::Deserialize;
 use serde_json::json;
 
 use crate::db::Database;
 use crate::models::TrackerStateKind;
 use crate::tracker::TrackerEngine;
+
+#[derive(Debug, Deserialize)]
+struct SupabaseTokenResponse {
+    access_token: String,
+    refresh_token: Option<String>,
+}
 
 pub struct SyncService {
     db: Arc<Database>,
@@ -44,13 +51,47 @@ impl SyncService {
         });
     }
 
+    /// Refreshes an expired Supabase JWT directly from Rust so background tray sync works 24/7
+    /// even when the desktop window has been closed for hours or days.
+    async fn refresh_jwt(
+        &self,
+        url: &str,
+        anon_key: &str,
+        refresh_token: &str,
+    ) -> Result<String, String> {
+        let endpoint = format!("{url}/auth/v1/token?grant_type=refresh_token");
+        let resp = self
+            .http
+            .post(&endpoint)
+            .header("apikey", anon_key)
+            .header("Content-Type", "application/json")
+            .json(&json!({ "refresh_token": refresh_token }))
+            .send()
+            .await
+            .map_err(|e| format!("JWT refresh network error: {e}"))?;
+
+        if !resp.status().is_success() {
+            return Err(format!("JWT refresh failed with HTTP {}", resp.status()));
+        }
+
+        let parsed: SupabaseTokenResponse = resp
+            .json()
+            .await
+            .map_err(|e| format!("Invalid JWT refresh response: {e}"))?;
+
+        self.db
+            .update_tokens(&parsed.access_token, parsed.refresh_token.as_deref())?;
+        Ok(parsed.access_token)
+    }
+
     pub async fn sync_once(&self) -> Result<usize, String> {
         let settings = self.db.get_app_settings()?;
         let url = settings.supabase_url.trim().trim_end_matches('/').to_string();
         let anon_key = settings.supabase_anon_key.trim().to_string();
-        let Some(access_token) = settings.access_token.filter(|t| !t.is_empty()) else {
+        let Some(mut access_token) = settings.access_token.filter(|t| !t.is_empty()) else {
             return Ok(0);
         };
+        let refresh_token = settings.refresh_token.filter(|t| !t.is_empty());
         let Some(user_id) = settings.user_id.filter(|u| !u.is_empty()) else {
             return Ok(0);
         };
@@ -78,7 +119,7 @@ impl SyncService {
         });
 
         let presence_endpoint = format!("{url}/rest/v1/live_presence");
-        let _ = self
+        let pres_resp = self
             .http
             .post(&presence_endpoint)
             .header("apikey", &anon_key)
@@ -87,6 +128,26 @@ impl SyncService {
             .json(&presence_payload)
             .send()
             .await;
+
+        // If JWT expired (HTTP 401), refresh it right here and retry presence
+        if let Ok(ref r) = pres_resp {
+            if r.status() == reqwest::StatusCode::UNAUTHORIZED {
+                if let Some(ref rt) = refresh_token {
+                    if let Ok(fresh_token) = self.refresh_jwt(&url, &anon_key, rt).await {
+                        access_token = fresh_token;
+                        let _ = self
+                            .http
+                            .post(&presence_endpoint)
+                            .header("apikey", &anon_key)
+                            .header("Authorization", format!("Bearer {access_token}"))
+                            .header("Prefer", "resolution=merge-duplicates")
+                            .json(&presence_payload)
+                            .send()
+                            .await;
+                    }
+                }
+            }
+        }
 
         // 2. Push unsynced time sessions from SQLite outbox to Supabase
         let unsynced = self.db.list_unsynced_sessions()?;
@@ -112,7 +173,7 @@ impl SyncService {
                 "task_id": sess.task_id,
             });
 
-            let resp = self
+            let mut resp = self
                 .http
                 .post(&endpoint)
                 .header("apikey", &anon_key)
@@ -121,6 +182,26 @@ impl SyncService {
                 .json(&payload)
                 .send()
                 .await;
+
+            // Automatic 401 JWT refresh + single retry
+            if let Ok(ref r) = resp {
+                if r.status() == reqwest::StatusCode::UNAUTHORIZED {
+                    if let Some(ref rt) = refresh_token {
+                        if let Ok(fresh_token) = self.refresh_jwt(&url, &anon_key, rt).await {
+                            access_token = fresh_token;
+                            resp = self
+                                .http
+                                .post(&endpoint)
+                                .header("apikey", &anon_key)
+                                .header("Authorization", format!("Bearer {access_token}"))
+                                .header("Prefer", "resolution=merge-duplicates")
+                                .json(&payload)
+                                .send()
+                                .await;
+                        }
+                    }
+                }
+            }
 
             match resp {
                 Ok(r) if r.status().is_success() => {

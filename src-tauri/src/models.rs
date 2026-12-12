@@ -183,6 +183,8 @@ pub struct AppSettings {
     pub team_id: Option<String>,
     pub team_name: Option<String>,
     pub access_token: Option<String>,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
     pub discord_webhook_url: String,
     pub github_repo: String,
     pub weekly_target_hours: f64,
@@ -197,8 +199,17 @@ pub struct AuthSessionPayload {
     pub email: String,
     pub display_name: String,
     pub access_token: String,
+    #[serde(default)]
+    pub refresh_token: Option<String>,
     pub team_id: Option<String>,
     pub team_name: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LocalGitIdentity {
+    pub name: Option<String>,
+    pub email: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

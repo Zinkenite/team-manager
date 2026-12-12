@@ -13,6 +13,7 @@ import {
   Play,
   Settings,
   Square,
+  Timer,
 } from 'lucide-react';
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
 import type { ContextMenuState } from './ContextMenu';
@@ -24,6 +25,7 @@ interface SidebarProps {
   status: TrackerStatus;
   manualActive: boolean;
   manualElapsedSeconds: number;
+  onStartManual: () => void;
   onStopManual: () => void;
   onTogglePause: () => void;
   settings: AppSettings;
@@ -46,20 +48,14 @@ const NAV_GROUPS: Array<{
   }>;
 }> = [
   {
-    label: 'Overview',
+    label: 'Studio',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'tracker', label: 'Live Tracker', icon: Activity },
-      { id: 'reports', label: 'Reports', icon: BarChart3 },
-    ],
-  },
-  {
-    label: 'Project Channels',
-    items: [
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },
       { id: 'feedback', label: 'Feedback', icon: MessageSquarePlus, badgeKey: 'feedback' },
       { id: 'github', label: 'GitHub', icon: GitBranch, badgeKey: 'github' },
+      { id: 'reports', label: 'Reports', icon: BarChart3 },
     ],
   },
   {
@@ -77,6 +73,7 @@ export function Sidebar({
   status,
   manualActive,
   manualElapsedSeconds,
+  onStartManual,
   onStopManual,
   onTogglePause,
   settings,
@@ -122,8 +119,8 @@ export function Sidebar({
   const isSyncedCloud = Boolean(settings.userId && settings.teamId);
 
   return (
-    <aside className="w-[236px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-full">
-      {/* Live Tracker / Manual Session Pill */}
+    <aside className="w-[232px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-full">
+      {/* Ambient Live Tracker & 1-Click Manual Session Card */}
       <div className="p-3 border-b border-[#1A2B22]">
         <div
           onContextMenu={(e) => {
@@ -136,7 +133,7 @@ export function Sidebar({
               items: [
                 {
                   id: 'open-tracker',
-                  label: 'Open Live Tracker',
+                  label: 'Open Activity & Diagnostics',
                   icon: <Activity className="w-3.5 h-3.5" />,
                   onSelect: () => onNavigate('tracker'),
                 },
@@ -149,59 +146,88 @@ export function Sidebar({
                       onSelect: onStopManual,
                     }
                   : {
-                      id: 'toggle-pause',
-                      label: status.isPaused ? 'Resume Tracking' : 'Pause Tracking',
-                      icon: status.isPaused ? (
-                        <Play className="w-3.5 h-3.5" />
-                      ) : (
-                        <Pause className="w-3.5 h-3.5" />
-                      ),
-                      onSelect: onTogglePause,
+                      id: 'start-manual',
+                      label: 'Start Manual Session',
+                      icon: <Timer className="w-3.5 h-3.5" />,
+                      onSelect: onStartManual,
                     },
+                {
+                  id: 'toggle-pause',
+                  label: status.isPaused ? 'Resume Auto-Tracking' : 'Pause Auto-Tracking',
+                  icon: status.isPaused ? (
+                    <Play className="w-3.5 h-3.5" />
+                  ) : (
+                    <Pause className="w-3.5 h-3.5" />
+                  ),
+                  dividerBefore: true,
+                  onSelect: onTogglePause,
+                },
               ],
             });
           }}
           className={`rounded-lg border p-2.5 transition-colors pixel-surface ${
-            isTrackingAnything
-              ? 'bg-[#102018] border-[#254A37]'
-              : 'bg-[#121C17] border-[#21362B]'
+            active === 'tracker'
+              ? 'bg-[#13241B] border-[#2E5643]'
+              : isTrackingAnything
+                ? 'bg-[#102018] border-[#254A37]'
+                : 'bg-[#121C17] border-[#21362B]'
           }`}
         >
           <div className="flex items-center justify-between gap-2">
             <button
               type="button"
               onClick={() => onNavigate('tracker')}
-              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
+              title="Open Live Tracker & Activity History"
+              className="flex items-center gap-2 min-w-0 text-left cursor-pointer group"
             >
               <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
-              <span className="text-xs font-medium text-[#DFEDE5] truncate">{statusLabel}</span>
+              <span className="text-xs font-medium text-[#DFEDE5] group-hover:text-white truncate">
+                {statusLabel}
+              </span>
             </button>
 
-            {manualActive ? (
-              <button
-                type="button"
-                onClick={onStopManual}
-                title="End Manual Session"
-                className="p-1 rounded-md bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 transition-colors shrink-0 cursor-pointer"
-              >
-                <Square className="w-3 h-3" />
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={onTogglePause}
-                title={status.isPaused ? 'Resume tracking' : 'Pause tracking'}
-                className="p-1 rounded-md bg-[#1B2D24] hover:bg-[#274033] text-[#AAC4B6] hover:text-white transition-colors shrink-0 cursor-pointer"
-              >
-                {status.isPaused ? (
-                  <Play className="w-3.5 h-3.5" />
-                ) : (
-                  <Pause className="w-3.5 h-3.5" />
-                )}
-              </button>
-            )}
+            <div className="flex items-center gap-1 shrink-0">
+              {manualActive ? (
+                <button
+                  type="button"
+                  onClick={onStopManual}
+                  title="End Manual Session"
+                  className="p-1 rounded-md bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 transition-colors cursor-pointer"
+                >
+                  <Square className="w-3 h-3" />
+                </button>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={onStartManual}
+                    title="Start Manual Session (meetings, planning, offline)"
+                    className="px-1.5 py-0.5 rounded-md bg-[#16281F] hover:bg-[#1F3A2D] border border-[#274737] text-[10px] font-medium text-[#9EE8C8] hover:text-white transition-colors cursor-pointer"
+                  >
+                    + Manual
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onTogglePause}
+                    title={status.isPaused ? 'Resume tracking' : 'Pause tracking'}
+                    className="p-1 rounded-md bg-[#1B2D24] hover:bg-[#274033] text-[#AAC4B6] hover:text-white transition-colors cursor-pointer"
+                  >
+                    {status.isPaused ? (
+                      <Play className="w-3 h-3" />
+                    ) : (
+                      <Pause className="w-3 h-3" />
+                    )}
+                  </button>
+                </>
+              )}
+            </div>
           </div>
-          <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#708C7D]">
+
+          <button
+            type="button"
+            onClick={() => onNavigate('tracker')}
+            className="w-full mt-1.5 flex items-center justify-between text-[11px] text-[#708C7D] hover:text-[#A8C3B5] cursor-pointer"
+          >
             <span className="capitalize truncate">{subLabel}</span>
             <span
               className={`font-mono tabular-nums ${
@@ -210,7 +236,7 @@ export function Sidebar({
             >
               {timerDisplay}
             </span>
-          </div>
+          </button>
         </div>
       </div>
 

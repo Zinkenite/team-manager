@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -7,7 +7,6 @@ import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
 import { StillWorkingPopup } from './components/StillWorkingPopup';
 import { TrackerView } from './views/TrackerView';
 import { DashboardView } from './views/DashboardView';
-import { ProjectsView } from './views/ProjectsView';
 import { TasksView } from './views/TasksView';
 import { BugsView } from './views/BugsView';
 import { FeedbackView } from './views/FeedbackView';
@@ -29,6 +28,7 @@ import {
   fetchTeamPresence,
   fetchTeamRoster,
   fetchUserPrimaryProject,
+  fetchUserProjects,
   getSupabaseClient,
   pushCloudBoard,
   pushCloudBug,
@@ -37,6 +37,7 @@ import {
   pushCloudRepo,
   pushCloudTask,
   resolveSupabaseConfig,
+  updateCloudProfile,
 } from './lib/supabase';
 import type {
   ActivityLogEntry,
@@ -55,6 +56,7 @@ import type {
   TeamTimeEntry,
   TimeSession,
   TrackerStatus,
+  UserProjectMembership,
 } from './types';
 
 const DEFAULT_STATUS: TrackerStatus = {
@@ -85,6 +87,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   teamId: null,
   teamName: null,
   accessToken: null,
+  refreshToken: null,
   discordWebhookUrl: '',
   githubRepo: '',
   weeklyTargetHours: 20,
@@ -97,7 +100,13 @@ export function App() {
   const [bootLoaded, setBootLoaded] = useState(false);
   const [status, setStatus] = useState<TrackerStatus>(DEFAULT_STATUS);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
+  const settingsRef = useRef<AppSettings>(DEFAULT_SETTINGS);
+  settingsRef.current = settings;
+
   const [projects, setProjects] = useState<ApprovedProject[]>([]);
+  const [userProjects, setUserProjects] = useState<UserProjectMembership[]>([]);
+  const [forcedProjectMode, setForcedProjectMode] = useState<'create' | 'join' | null>(null);
+
   const [sessions, setSessions] = useState<TimeSession[]>([]);
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
   const [blenderStatus, setBlenderStatus] = useState<BlenderBridgeStatus | null>(null);
@@ -151,17 +160,13 @@ export function App() {
       return;
     }
     try {
-      const [st, cfg, projs, sess, log, bl, brds, tsk, bgs, fb] = await Promise.all([
+      const [st, cfg, projs, sess, log, bl] = await Promise.all([
         api.getTrackerStatus(),
         api.getAppSettings(),
         api.listProjects(),
         api.listSessions(250),
         api.listActivityLog(50),
         api.getBlenderBridgeStatus(),
-        api.listBoards(),
-        api.listTasks(),
-        api.listBugs(),
-        api.listFeedback(),
       ]);
       setStatus(st);
       setSettings(cfg);
@@ -169,25 +174,27 @@ export function App() {
       setSessions(sess);
       setActivityLog(log);
       setBlenderStatus(bl);
-      setBoards(brds);
-      setTasks(tsk);
-      setBugs(bgs);
-      setFeedback(fb);
 
-      // If user is signed in but teamId is missing locally, recover their existing project from Supabase
-      if (cfg.userId && !cfg.teamId) {
+      // If user is signed in, recover their projects list and auto-restore active project if missing
+      if (cfg.userId) {
         const resolved = resolveSupabaseConfig(cfg.supabaseUrl, cfg.supabaseAnonKey);
-        const found = await fetchUserPrimaryProject(resolved.url, resolved.anonKey, cfg.userId);
-        if (found) {
-          await api.saveAuthSession({
-            userId: cfg.userId,
-            email: cfg.userEmail ?? '',
-            displayName: cfg.userDisplayName ?? 'Developer',
-            accessToken: found.accessToken || cfg.accessToken || '',
-            teamId: found.teamId,
-            teamName: found.teamName,
-          });
-          setSettings(await api.getAppSettings());
+        const allUserProjs = await fetchUserProjects(resolved.url, resolved.anonKey, cfg.userId);
+        setUserProjects(allUserProjs);
+
+        if (!cfg.teamId) {
+          const found = await fetchUserPrimaryProject(resolved.url, resolved.anonKey, cfg.userId);
+          if (found) {
+            await api.saveAuthSession({
+              userId: cfg.userId,
+              email: cfg.userEmail ?? '',
+              displayName: cfg.userDisplayName ?? 'Developer',
+              accessToken: found.accessToken || cfg.accessToken || '',
+              refreshToken: found.refreshToken || cfg.refreshToken || null,
+              teamId: found.teamId,
+              teamName: found.teamName,
+            });
+            setSettings(await api.getAppSettings());
+          }
         }
       }
     } finally {
@@ -197,12 +204,41 @@ export function App() {
 
   const syncFromTeamCloud = useCallback(
     async (cfgObj?: AppSettings) => {
-      const activeCfg = cfgObj ?? settings;
+      const activeCfg = cfgObj ?? settingsRef.current;
       const resolved = resolveSupabaseConfig(activeCfg.supabaseUrl, activeCfg.supabaseAnonKey);
-      if (!resolved.url || !resolved.anonKey || !activeCfg.userId || !activeCfg.teamId) {
+      if (!resolved.url || !resolved.anonKey || !activeCfg.userId) {
         setLivePresence([]);
         setRoster([]);
         setCloudTimeEntries([]);
+        setUserProjects([]);
+        return;
+      }
+
+      const myProjs = await fetchUserProjects(resolved.url, resolved.anonKey, activeCfg.userId);
+      setUserProjects(myProjs);
+
+      if (!activeCfg.teamId) {
+        setLivePresence([]);
+        setRoster([]);
+        setCloudTimeEntries([]);
+        return;
+      }
+
+      // Ensure user is still a member of this project (detect kick / deleted project!)
+      if (myProjs.length > 0 && !myProjs.some((p) => p.teamId === activeCfg.teamId)) {
+        const nextProj = myProjs[0];
+        await api.saveAuthSession({
+          userId: activeCfg.userId,
+          email: activeCfg.userEmail ?? '',
+          displayName: activeCfg.userDisplayName ?? 'Developer',
+          accessToken: activeCfg.accessToken ?? '',
+          refreshToken: activeCfg.refreshToken ?? null,
+          teamId: nextProj.teamId,
+          teamName: nextProj.teamName,
+        });
+        const updated = await api.getAppSettings();
+        setSettings(updated);
+        showToast(`Switched to "${nextProj.teamName}"`);
         return;
       }
 
@@ -229,9 +265,7 @@ export function App() {
       setLivePresence(presence);
       setRoster(members);
       setCloudTimeEntries(cloudEntries);
-      if (cloudBoards.length > 0) {
-        setBoards(cloudBoards);
-      }
+      setBoards(cloudBoards);
       setTasks(cloudTasks);
       setBugs(cloudBugs);
       setFeedback(cloudFb);
@@ -241,12 +275,79 @@ export function App() {
         setProjects(await api.listProjects());
       }
     },
-    [settings]
+    [showToast]
   );
 
   useEffect(() => {
     void loadLocal();
   }, [loadLocal]);
+
+  // Keep Rust SQLite JWT tokens fresh whenever Supabase auto-refreshes the session (fixes 1h expiry bug!)
+  useEffect(() => {
+    if (!isTauriRuntime() || !sb.url || !sb.anonKey) return;
+    const client = getSupabaseClient(sb.url, sb.anonKey);
+    if (!client) return;
+
+    const persistFreshTokens = async (accessToken?: string, refreshToken?: string) => {
+      const curr = settingsRef.current;
+      if (!curr.userId || !accessToken) return;
+      if (curr.accessToken === accessToken && (!refreshToken || curr.refreshToken === refreshToken)) {
+        return;
+      }
+      await api
+        .saveAuthSession({
+          userId: curr.userId,
+          email: curr.userEmail ?? '',
+          displayName: curr.userDisplayName ?? 'Developer',
+          accessToken,
+          refreshToken: refreshToken ?? curr.refreshToken ?? null,
+          teamId: curr.teamId,
+          teamName: curr.teamName,
+        })
+        .catch(() => {});
+      setSettings((prev) => ({
+        ...prev,
+        accessToken,
+        refreshToken: refreshToken ?? prev.refreshToken,
+      }));
+    };
+
+    // Sync immediately on mount if supabase-js already refreshed in localStorage
+    client.auth
+      .getSession()
+      .then(({ data }) => {
+        if (data.session) {
+          void persistFreshTokens(data.session.access_token, data.session.refresh_token);
+        }
+      })
+      .catch(() => {});
+
+    const { data: sub } = client.auth.onAuthStateChange((_event, sess) => {
+      if (sess?.access_token) {
+        void persistFreshTokens(sess.access_token, sess.refresh_token);
+      }
+    });
+
+    return () => {
+      sub.subscription.unsubscribe();
+    };
+  }, [sb.url, sb.anonKey, settings.userId]);
+
+  // Auto-detect local Git identity (email/name) and sync to Supabase profile once signed in
+  useEffect(() => {
+    if (!isTauriRuntime() || !settings.userId || !sb.url || !sb.anonKey) return;
+    api
+      .getLocalGitIdentity()
+      .then((gitId) => {
+        if (gitId.email || gitId.name) {
+          void updateCloudProfile(sb.url, sb.anonKey, settings.userId!, {
+            gitEmail: gitId.email ?? undefined,
+            gitName: gitId.name ?? undefined,
+          });
+        }
+      })
+      .catch(() => {});
+  }, [settings.userId, sb.url, sb.anonKey]);
 
   // Global keyboard shortcut: Ctrl+K / Cmd+K
   useEffect(() => {
@@ -323,172 +424,244 @@ export function App() {
     };
   }, []);
 
-  // Supabase Realtime team sync
+  // Surgical, team-filtered Supabase Realtime subscriptions (zero DB thrashing + instant kick detection!)
   useEffect(() => {
-    if (!isTeamCloudActive) return;
+    if (!isTeamCloudActive || !settings.teamId || !settings.userId) return;
 
+    const teamId = settings.teamId;
+    const userId = settings.userId;
     void syncFromTeamCloud();
 
     const client = getSupabaseClient(sb.url, sb.anonKey);
     if (!client) return;
 
+    const teamFilter = `team_id=eq.${teamId}`;
     const channel = client
-      .channel(`hacktrack-team-${settings.teamId}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'live_presence' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'boards' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'tasks' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'bugs' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'feedback_items' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'projects' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'project_repos' }, () => {
-        void syncFromTeamCloud();
-      })
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'time_entries' }, () => {
-        void syncFromTeamCloud();
-      })
+      .channel(`hacktrack-team-${teamId}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'live_presence', filter: teamFilter },
+        () => {
+          void fetchTeamPresence(sb.url, sb.anonKey, teamId).then(setLivePresence);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'boards', filter: teamFilter },
+        () => {
+          void fetchCloudBoards(sb.url, sb.anonKey, teamId).then(setBoards);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'tasks', filter: teamFilter },
+        () => {
+          void fetchCloudTasks(sb.url, sb.anonKey, teamId).then(setTasks);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'bugs', filter: teamFilter },
+        () => {
+          void fetchCloudBugs(sb.url, sb.anonKey, teamId).then(setBugs);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'feedback_items', filter: teamFilter },
+        () => {
+          void fetchCloudFeedback(sb.url, sb.anonKey, teamId).then(setFeedback);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'time_entries', filter: teamFilter },
+        () => {
+          void fetchCloudTimeEntries(sb.url, sb.anonKey, teamId).then(setCloudTimeEntries);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'projects', filter: teamFilter },
+        () => {
+          void fetchCloudProjects(sb.url, sb.anonKey, teamId).then(async (cloudProjs) => {
+            if (cloudProjs.length > 0 && isTauriRuntime()) {
+              await api.syncCloudProjectsToLocal(cloudProjs);
+              setProjects(await api.listProjects());
+            }
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'project_repos' },
+        () => {
+          void fetchCloudProjects(sb.url, sb.anonKey, teamId).then(async (cloudProjs) => {
+            if (cloudProjs.length > 0 && isTauriRuntime()) {
+              await api.syncCloudProjectsToLocal(cloudProjs);
+              setProjects(await api.listProjects());
+            }
+          });
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'team_members', filter: teamFilter },
+        async () => {
+          const [nextRoster, nextMyProjs] = await Promise.all([
+            fetchTeamRoster(sb.url, sb.anonKey, teamId),
+            fetchUserProjects(sb.url, sb.anonKey, userId),
+          ]);
+          setRoster(nextRoster);
+          setUserProjects(nextMyProjs);
+
+          // Live kick detection: if current user is no longer in this project, eject cleanly
+          if (!nextMyProjs.some((p) => p.teamId === teamId)) {
+            const curr = settingsRef.current;
+            const fallback = nextMyProjs[0] ?? null;
+            await api.saveAuthSession({
+              userId: curr.userId!,
+              email: curr.userEmail ?? '',
+              displayName: curr.userDisplayName ?? 'Developer',
+              accessToken: curr.accessToken ?? '',
+              refreshToken: curr.refreshToken ?? null,
+              teamId: fallback?.teamId ?? null,
+              teamName: fallback?.teamName ?? null,
+            });
+            setSettings(await api.getAppSettings());
+            showToast(
+              fallback
+                ? `You were removed from the project. Switched to "${fallback.teamName}".`
+                : 'You are no longer a member of that project.'
+            );
+          }
+        }
+      )
       .subscribe();
 
     return () => {
       client.removeChannel(channel);
     };
-  }, [isTeamCloudActive, sb.url, sb.anonKey, settings.teamId, syncFromTeamCloud]);
+  }, [isTeamCloudActive, sb.url, sb.anonKey, settings.teamId, settings.userId, syncFromTeamCloud, showToast]);
 
-  // Unified Board / Task / Bug / Feedback handlers
+  // ============================================================================
+  // Single-Source-of-Truth Team Channel Handlers (Supabase direct + optimistic UI)
+  // ============================================================================
   const saveBoard = async (board: TaskBoard) => {
-    const toSave = {
+    const saved: TaskBoard = {
       ...board,
+      id: board.id || crypto.randomUUID(),
       columns: board.columns.length > 0 ? board.columns : DEFAULT_BOARD_COLUMNS,
+      createdAt: board.createdAt || new Date().toISOString(),
     };
-    const saved = await api.upsertBoard(toSave);
     setBoards((prev) => {
       const exists = prev.some((b) => b.id === saved.id);
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
     });
     if (isTeamCloudActive && settings.teamId) {
       await pushCloudBoard(sb.url, sb.anonKey, settings.teamId, saved);
+    } else {
+      await api.upsertBoard(saved);
     }
   };
 
   const removeBoard = async (boardId: string) => {
     setBoards((prev) => prev.filter((b) => b.id !== boardId));
     setTasks((prev) => prev.filter((t) => t.boardId !== boardId));
-    await api.deleteBoard(boardId);
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'boards', boardId);
+    } else {
+      await api.deleteBoard(boardId);
     }
   };
 
   const saveTask = async (task: StudioTask) => {
-    const saved = await api.upsertTask(task);
+    const saved: StudioTask = {
+      ...task,
+      id: task.id || crypto.randomUUID(),
+      createdAt: task.createdAt || new Date().toISOString(),
+    };
     setTasks((prev) => {
       const exists = prev.some((t) => t.id === saved.id);
       return exists ? prev.map((t) => (t.id === saved.id ? saved : t)) : [saved, ...prev];
     });
     if (isTeamCloudActive && settings.teamId) {
       await pushCloudTask(sb.url, sb.anonKey, settings.teamId, saved);
+    } else {
+      await api.upsertTask(saved);
     }
   };
 
   const removeTask = async (id: string) => {
     setTasks((prev) => prev.filter((t) => t.id !== id));
-    await api.deleteTask(id);
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'tasks', id);
+    } else {
+      await api.deleteTask(id);
     }
   };
 
   const saveBug = async (bug: BugReport) => {
-    const saved = await api.upsertBug(bug);
+    const saved: BugReport = {
+      ...bug,
+      id: bug.id || crypto.randomUUID(),
+      createdAt: bug.createdAt || new Date().toISOString(),
+    };
     setBugs((prev) => {
       const exists = prev.some((b) => b.id === saved.id);
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [saved, ...prev];
     });
     if (isTeamCloudActive && settings.teamId) {
       await pushCloudBug(sb.url, sb.anonKey, settings.teamId, saved);
+    } else {
+      await api.upsertBug(saved);
     }
   };
 
   const removeBug = async (id: string) => {
     setBugs((prev) => prev.filter((b) => b.id !== id));
-    await api.deleteBug(id);
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'bugs', id);
+    } else {
+      await api.deleteBug(id);
     }
   };
 
   const saveFeedback = async (item: FeedbackItem) => {
-    const saved = await api.upsertFeedback(item);
+    const saved: FeedbackItem = {
+      ...item,
+      id: item.id || crypto.randomUUID(),
+      createdAt: item.createdAt || new Date().toISOString(),
+    };
     setFeedback((prev) => {
       const exists = prev.some((f) => f.id === saved.id);
       return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
     });
     if (isTeamCloudActive && settings.teamId) {
       await pushCloudFeedback(sb.url, sb.anonKey, settings.teamId, saved);
+    } else {
+      await api.upsertFeedback(saved);
     }
   };
 
   const reorderFeedbackItems = async (reordered: FeedbackItem[]) => {
     setFeedback(reordered);
-    await api.reorderFeedback(reordered.map((f) => f.id));
     if (isTeamCloudActive && settings.teamId) {
       await Promise.all(
         reordered.map((f) => pushCloudFeedback(sb.url, sb.anonKey, settings.teamId!, f))
       );
+    } else {
+      await api.reorderFeedback(reordered.map((f) => f.id));
     }
   };
 
   const removeFeedback = async (id: string) => {
     setFeedback((prev) => prev.filter((f) => f.id !== id));
-    await api.deleteFeedback(id);
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'feedback_items', id);
+    } else {
+      await api.deleteFeedback(id);
     }
-  };
-
-  const handleCreateProject = async (args: {
-    name: string;
-    color: string;
-    weeklyTargetHours: number;
-    description: string;
-  }) => {
-    const created = await api.createProject(args);
-    if (isTeamCloudActive && settings.teamId) {
-      await pushCloudProject(sb.url, sb.anonKey, settings.teamId, created);
-    }
-    setProjects(await api.listProjects());
-  };
-
-  const handleRenameProject = async (project: ApprovedProject, newName: string) => {
-    await api.updateProject({
-      projectId: project.id,
-      name: newName,
-      weeklyTargetHours: project.weeklyTargetHours,
-      description: project.description,
-    });
-    if (isTeamCloudActive && settings.teamId) {
-      await pushCloudProject(sb.url, sb.anonKey, settings.teamId, { ...project, name: newName });
-    }
-    setProjects(await api.listProjects());
-  };
-
-  const handleDeleteProject = async (projectId: string) => {
-    await api.deleteProject(projectId);
-    if (isTeamCloudActive) {
-      await deleteCloudRow(sb.url, sb.anonKey, 'projects', projectId);
-    }
-    setProjects(await api.listProjects());
   };
 
   const handleAddRepo = async (projectId: string, rawUrl: string, label: string) => {
@@ -506,6 +679,62 @@ export function App() {
       await deleteCloudRow(sb.url, sb.anonKey, 'project_repos', repoId);
     }
     setProjects(await api.listProjects());
+  };
+
+  // Multi-Project Switching / Leave / Delete handlers
+  const handleSwitchProject = async (proj: UserProjectMembership) => {
+    if (!settings.userId) return;
+    setForcedProjectMode(null);
+    await api.saveAuthSession({
+      userId: settings.userId,
+      email: settings.userEmail ?? '',
+      displayName: settings.userDisplayName ?? 'Developer',
+      accessToken: settings.accessToken ?? '',
+      refreshToken: settings.refreshToken ?? null,
+      teamId: proj.teamId,
+      teamName: proj.teamName,
+    });
+    const fresh = await api.getAppSettings();
+    setSettings(fresh);
+    setBoards([]);
+    setTasks([]);
+    setBugs([]);
+    setFeedback([]);
+    setRoster([]);
+    setLivePresence([]);
+    setCloudTimeEntries([]);
+    await syncFromTeamCloud(fresh);
+    setSection('dashboard');
+    showToast(`Switched to "${proj.teamName}"`);
+  };
+
+  const handleProjectLeftOrDeleted = async () => {
+    if (!settings.userId) return;
+    const remaining = await fetchUserProjects(sb.url, sb.anonKey, settings.userId);
+    setUserProjects(remaining);
+    const next = remaining[0] ?? null;
+
+    await api.saveAuthSession({
+      userId: settings.userId,
+      email: settings.userEmail ?? '',
+      displayName: settings.userDisplayName ?? 'Developer',
+      accessToken: settings.accessToken ?? '',
+      refreshToken: settings.refreshToken ?? null,
+      teamId: next?.teamId ?? null,
+      teamName: next?.teamName ?? null,
+    });
+    const fresh = await api.getAppSettings();
+    setSettings(fresh);
+    setBoards([]);
+    setTasks([]);
+    setBugs([]);
+    setFeedback([]);
+    setRoster([]);
+    setLivePresence([]);
+    setCloudTimeEntries([]);
+    if (next) {
+      await syncFromTeamCloud(fresh);
+    }
   };
 
   const handleTogglePause = async () => {
@@ -599,8 +828,8 @@ export function App() {
       targetBoard?.columns[0]?.id ??
       'todo';
 
-    const created = await api.upsertTask({
-      id: '',
+    const created: StudioTask = {
+      id: crypto.randomUUID(),
       boardId: targetBoard?.id ?? null,
       projectId: item.projectId,
       milestoneId: null,
@@ -614,26 +843,40 @@ export function App() {
       trackedSeconds: 0,
       subtasks: [],
       githubPrUrl: '',
-      createdAt: '',
-    });
+      createdAt: new Date().toISOString(),
+    };
     const updatedFeedback: FeedbackItem = {
       ...item,
       status: 'converted',
       convertedTaskId: created.id,
     };
-    await api.upsertFeedback(updatedFeedback);
-    if (isTeamCloudActive && settings.teamId) {
-      await Promise.all([
-        pushCloudTask(sb.url, sb.anonKey, settings.teamId, created),
-        pushCloudFeedback(sb.url, sb.anonKey, settings.teamId, updatedFeedback),
-      ]);
-    }
-    setTasks((prev) => [created, ...prev]);
-    setFeedback((prev) => prev.map((f) => (f.id === item.id ? updatedFeedback : f)));
+
+    await Promise.all([saveTask(created), saveFeedback(updatedFeedback)]);
     showToast(`Converted "${item.title}" to a task`);
   };
 
+  const handleCompleteLinkedItem = async (kind: 'task' | 'bug', id: string) => {
+    if (kind === 'task') {
+      const task = tasks.find((t) => t.id === id);
+      if (!task) return;
+      const board = boards.find((b) => b.id === task.boardId) ?? boards[0];
+      const doneCol =
+        board?.columns.find((c) => c.id === 'done' || /done|complete/i.test(c.title))?.id ?? 'done';
+      await saveTask({ ...task, status: doneCol });
+      showToast(`Marked task "${task.title}" as Done!`);
+    } else {
+      const bug = bugs.find((b) => b.id === id);
+      if (!bug) return;
+      await saveBug({ ...bug, status: 'fixed' });
+      showToast(`Marked bug "${bug.title}" as Fixed!`);
+    }
+  };
+
   const currentUserName = settings.userDisplayName || 'Studio Dev';
+  const myProfile = useMemo(
+    () => roster.find((m) => m.userId === settings.userId) ?? null,
+    [roster, settings.userId]
+  );
 
   const allTrackedRepos = useMemo(() => projects.flatMap((p) => p.repos), [projects]);
   const activeRepoUrl = useMemo(() => {
@@ -700,7 +943,7 @@ export function App() {
     };
   }, [activeRepoUrl, refreshGitData]);
 
-  // Auto-refresh Git status when switching to GitHub/Dashboard/Reports (with fetch on GitHub tab)
+  // Auto-refresh Git status when switching to GitHub/Dashboard/Reports
   useEffect(() => {
     if (!repoLocalPath) return;
     if (section === 'github') {
@@ -754,6 +997,21 @@ export function App() {
 
   const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
 
+  const ensurePrimaryProject = async () => {
+    if (projects.length > 0) return projects[0].id;
+    const created = await api.createProject({
+      name: settings.teamName || 'My Project',
+      color: '#10B981',
+      weeklyTargetHours: 20,
+      description: '',
+    });
+    if (isTeamCloudActive && settings.teamId) {
+      await pushCloudProject(sb.url, sb.anonKey, settings.teamId, created);
+    }
+    setProjects(await api.listProjects());
+    return created.id;
+  };
+
   return (
     <div
       onContextMenu={(e) => {
@@ -765,6 +1023,33 @@ export function App() {
     >
       <TitleBar
         projectName={settings.teamName}
+        activeTeamId={settings.teamId}
+        userProjects={userProjects}
+        onSwitchProject={isReadyWorkspace ? (p) => void handleSwitchProject(p) : undefined}
+        onStartCreateProject={
+          isReadyWorkspace
+            ? () => {
+                setForcedProjectMode('create');
+                setSection('team');
+              }
+            : undefined
+        }
+        onStartJoinProject={
+          isReadyWorkspace
+            ? () => {
+                setForcedProjectMode('join');
+                setSection('team');
+              }
+            : undefined
+        }
+        onOpenProjectSettings={
+          isReadyWorkspace
+            ? () => {
+                setForcedProjectMode(null);
+                setSection('team');
+              }
+            : undefined
+        }
         onOpenPalette={isReadyWorkspace ? () => setPaletteOpen(true) : undefined}
       />
 
@@ -815,22 +1100,10 @@ export function App() {
                 setSettings(fresh);
                 await syncFromTeamCloud(fresh);
               }}
+              onProjectLeftOrDeleted={handleProjectLeftOrDeleted}
               onAddRepo={handleAddRepo}
               onRemoveRepo={handleRemoveRepo}
-              onEnsurePrimaryProject={async () => {
-                if (projects.length > 0) return projects[0].id;
-                const created = await api.createProject({
-                  name: settings.teamName || 'My Project',
-                  color: '#10B981',
-                  weeklyTargetHours: 20,
-                  description: '',
-                });
-                if (isTeamCloudActive && settings.teamId) {
-                  await pushCloudProject(sb.url, sb.anonKey, settings.teamId, created);
-                }
-                setProjects(await api.listProjects());
-                return created.id;
-              }}
+              onEnsurePrimaryProject={ensurePrimaryProject}
               onToast={showToast}
             />
           </div>
@@ -839,17 +1112,21 @@ export function App() {
         <div className="flex flex-1 min-h-0 overflow-hidden">
           <Sidebar
             active={section}
-            onNavigate={setSection}
+            onNavigate={(next) => {
+              setForcedProjectMode(null);
+              setSection(next);
+            }}
             status={status}
             manualActive={manualActive}
             manualElapsedSeconds={manualElapsedSeconds}
+            onStartManual={handleStartManualSession}
             onStopManual={() => void handleStopManualSession()}
             onTogglePause={handleTogglePause}
             settings={settings}
             counts={{
               tasks: tasks.filter((t) => t.status !== 'done').length,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
-              feedback: feedback.filter((f) => f.status === 'open').length,
+              feedback: feedback.filter((f) => !f.convertedTaskId).length,
               github: (gitStatus?.changes.length ?? 0) + (gitStatus?.behind ?? 0),
             }}
             onOpenContextMenu={setContextMenu}
@@ -857,178 +1134,162 @@ export function App() {
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
             <main className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg">
-          {section === 'tracker' && (
-            <TrackerView
-              status={status}
-              projects={projects}
-              sessions={sessions}
-              activityLog={activityLog}
-              blenderStatus={blenderStatus}
-              manualActive={manualActive}
-              manualElapsedSeconds={manualElapsedSeconds}
-              manualNextCheckInSeconds={Math.max(
-                0,
-                MANUAL_CHECKIN_INTERVAL_SECS - manualSecondsSinceCheckIn
+              {section === 'tracker' && (
+                <TrackerView
+                  status={status}
+                  projects={projects}
+                  sessions={sessions}
+                  activityLog={activityLog}
+                  blenderStatus={blenderStatus}
+                  manualActive={manualActive}
+                  manualElapsedSeconds={manualElapsedSeconds}
+                  manualNextCheckInSeconds={Math.max(
+                    0,
+                    MANUAL_CHECKIN_INTERVAL_SECS - manualSecondsSinceCheckIn
+                  )}
+                  onStartManual={handleStartManualSession}
+                  onStopManual={handleStopManualSession}
+                  onTogglePause={handleTogglePause}
+                  onDeleteSession={handleDeleteSession}
+                  onSyncNow={handleSyncNow}
+                  onGoToProjects={() => setSection('team')}
+                  gitCommits={gitCommits}
+                  roster={roster}
+                  currentUser={{
+                    userId: settings.userId,
+                    email: settings.userEmail,
+                    displayName: settings.userDisplayName,
+                  }}
+                  onOpenContextMenu={setContextMenu}
+                />
               )}
-              onStartManual={handleStartManualSession}
-              onStopManual={handleStopManualSession}
-              onTogglePause={handleTogglePause}
-              onDeleteSession={handleDeleteSession}
-              onSyncNow={handleSyncNow}
-              onGoToProjects={() => setSection('team')}
-              gitCommits={gitCommits}
-              roster={roster}
-              currentUser={{
-                userId: settings.userId,
-                email: settings.userEmail,
-                displayName: settings.userDisplayName,
-              }}
-              onOpenContextMenu={setContextMenu}
-            />
-          )}
 
-          {section === 'dashboard' && (
-            <DashboardView
-              status={status}
-              settings={settings}
-              teamEntries={mergedTeamEntries}
-              tasks={tasks}
-              bugs={bugs}
-              roster={roster}
-              livePresence={livePresence}
-              manualActive={manualActive}
-              manualElapsedSeconds={manualElapsedSeconds}
-              gitStatus={gitStatus}
-              gitCommits={gitCommits}
-              onNavigate={setSection}
-            />
-          )}
+              {section === 'dashboard' && (
+                <DashboardView
+                  status={status}
+                  settings={settings}
+                  teamEntries={mergedTeamEntries}
+                  tasks={tasks}
+                  bugs={bugs}
+                  roster={roster}
+                  livePresence={livePresence}
+                  manualActive={manualActive}
+                  manualElapsedSeconds={manualElapsedSeconds}
+                  trackedRepos={allTrackedRepos}
+                  gitStatus={gitStatus}
+                  gitCommits={gitCommits}
+                  onNavigate={setSection}
+                />
+              )}
 
-          {section === 'projects' && (
-            <ProjectsView
-              projects={projects}
-              onCreateProject={handleCreateProject}
-              onRenameProject={handleRenameProject}
-              onDeleteProject={handleDeleteProject}
-              onAddRepo={handleAddRepo}
-              onRemoveRepo={handleRemoveRepo}
-            />
-          )}
+              {section === 'tasks' && (
+                <TasksView
+                  boards={boards}
+                  tasks={tasks}
+                  projects={projects}
+                  roster={roster}
+                  currentUserName={currentUserName}
+                  onSaveBoard={saveBoard}
+                  onDeleteBoard={removeBoard}
+                  onSaveTask={saveTask}
+                  onDeleteTask={removeTask}
+                  onOpenContextMenu={setContextMenu}
+                />
+              )}
 
-          {section === 'tasks' && (
-            <TasksView
-              boards={boards}
-              tasks={tasks}
-              projects={projects}
-              roster={roster}
-              currentUserName={currentUserName}
-              onSaveBoard={saveBoard}
-              onDeleteBoard={removeBoard}
-              onSaveTask={saveTask}
-              onDeleteTask={removeTask}
-              onOpenContextMenu={setContextMenu}
-            />
-          )}
+              {section === 'bugs' && (
+                <BugsView
+                  bugs={bugs}
+                  projects={projects}
+                  roster={roster}
+                  currentUserName={currentUserName}
+                  onSaveBug={saveBug}
+                  onDeleteBug={removeBug}
+                  onOpenContextMenu={setContextMenu}
+                />
+              )}
 
-          {section === 'bugs' && (
-            <BugsView
-              bugs={bugs}
-              projects={projects}
-              roster={roster}
-              currentUserName={currentUserName}
-              onSaveBug={saveBug}
-              onDeleteBug={removeBug}
-              onOpenContextMenu={setContextMenu}
-            />
-          )}
+              {section === 'feedback' && (
+                <FeedbackView
+                  items={feedback}
+                  projects={projects}
+                  currentUserName={currentUserName}
+                  onSaveItem={saveFeedback}
+                  onReorderItems={reorderFeedbackItems}
+                  onDeleteItem={removeFeedback}
+                  onConvertToTask={handleConvertFeedbackToTask}
+                  onOpenContextMenu={setContextMenu}
+                />
+              )}
 
-          {section === 'feedback' && (
-            <FeedbackView
-              items={feedback}
-              projects={projects}
-              currentUserName={currentUserName}
-              onSaveItem={saveFeedback}
-              onReorderItems={reorderFeedbackItems}
-              onDeleteItem={removeFeedback}
-              onConvertToTask={handleConvertFeedbackToTask}
-              onOpenContextMenu={setContextMenu}
-            />
-          )}
+              {section === 'github' && (
+                <GitHubView
+                  repos={allTrackedRepos}
+                  tasks={tasks}
+                  bugs={bugs}
+                  selectedRepoUrl={activeRepoUrl}
+                  onSelectRepoUrl={setSelectedRepoUrl}
+                  localPath={repoLocalPath}
+                  gitStatus={gitStatus}
+                  commits={gitCommits}
+                  loading={gitLoading}
+                  error={gitError}
+                  onLocalPathSet={handleSetLocalRepoPath}
+                  onRefresh={(doFetch) => refreshGitData(Boolean(doFetch))}
+                  onCompleteLinkedItem={handleCompleteLinkedItem}
+                  onToast={showToast}
+                  onOpenContextMenu={setContextMenu}
+                />
+              )}
 
-          {section === 'github' && (
-            <GitHubView
-              repos={allTrackedRepos}
-              selectedRepoUrl={activeRepoUrl}
-              onSelectRepoUrl={setSelectedRepoUrl}
-              localPath={repoLocalPath}
-              gitStatus={gitStatus}
-              commits={gitCommits}
-              loading={gitLoading}
-              error={gitError}
-              onLocalPathSet={handleSetLocalRepoPath}
-              onRefresh={(doFetch) => refreshGitData(Boolean(doFetch))}
-              onToast={showToast}
-              onOpenContextMenu={setContextMenu}
-            />
-          )}
+              {section === 'team' && (
+                <TeamView
+                  settings={settings}
+                  projects={projects}
+                  roster={roster}
+                  forcedMode={forcedProjectMode}
+                  onCancelForcedMode={() => setForcedProjectMode(null)}
+                  onProjectConnected={async () => {
+                    const fresh = await api.getAppSettings();
+                    setSettings(fresh);
+                    await syncFromTeamCloud(fresh);
+                  }}
+                  onProjectLeftOrDeleted={handleProjectLeftOrDeleted}
+                  onAddRepo={handleAddRepo}
+                  onRemoveRepo={handleRemoveRepo}
+                  onEnsurePrimaryProject={ensurePrimaryProject}
+                  onToast={showToast}
+                />
+              )}
 
-          {section === 'team' && (
-            <TeamView
-              settings={settings}
-              projects={projects}
-              roster={roster}
-              onProjectConnected={async () => {
-                const fresh = await api.getAppSettings();
-                setSettings(fresh);
-                await syncFromTeamCloud(fresh);
-              }}
-              onAddRepo={handleAddRepo}
-              onRemoveRepo={handleRemoveRepo}
-              onEnsurePrimaryProject={async () => {
-                if (projects.length > 0) return projects[0].id;
-                const created = await api.createProject({
-                  name: settings.teamName || 'My Project',
-                  color: '#10B981',
-                  weeklyTargetHours: 20,
-                  description: '',
-                });
-                if (isTeamCloudActive && settings.teamId) {
-                  await pushCloudProject(sb.url, sb.anonKey, settings.teamId, created);
-                }
-                setProjects(await api.listProjects());
-                return created.id;
-              }}
-              onToast={showToast}
-            />
-          )}
+              {section === 'reports' && (
+                <ReportsView
+                  teamEntries={mergedTeamEntries}
+                  roster={roster}
+                  currentUserId={settings.userId}
+                  currentUserEmail={settings.userEmail}
+                  currentUserDisplayName={settings.userDisplayName}
+                  defaultWeeklyTarget={settings.weeklyTargetHours || 20}
+                  gitCommits={gitCommits}
+                />
+              )}
 
-          {section === 'reports' && (
-            <ReportsView
-              teamEntries={mergedTeamEntries}
-              roster={roster}
-              currentUserId={settings.userId}
-              currentUserEmail={settings.userEmail}
-              currentUserDisplayName={settings.userDisplayName}
-              defaultWeeklyTarget={settings.weeklyTargetHours || 20}
-              gitCommits={gitCommits}
-            />
-          )}
-
-          {section === 'settings' && (
-            <SettingsView
-              settings={settings}
-              blenderConnectedInstances={blenderStatus?.connectedInstances ?? 0}
-              onRefreshSettings={async () => {
-                const fresh = await api.getAppSettings();
-                setSettings(fresh);
-                await syncFromTeamCloud(fresh);
-              }}
-              availableUpdate={availableUpdate}
-              checkingUpdate={checkingUpdate}
-              onCheckUpdates={() => runUpdateCheck(true)}
-              onInstallUpdate={handleInstallUpdate}
-            />
-          )}
+              {section === 'settings' && (
+                <SettingsView
+                  settings={settings}
+                  myProfile={myProfile}
+                  blenderConnectedInstances={blenderStatus?.connectedInstances ?? 0}
+                  onRefreshSettings={async () => {
+                    const fresh = await api.getAppSettings();
+                    setSettings(fresh);
+                    await syncFromTeamCloud(fresh);
+                  }}
+                  availableUpdate={availableUpdate}
+                  checkingUpdate={checkingUpdate}
+                  onCheckUpdates={() => runUpdateCheck(true)}
+                  onInstallUpdate={handleInstallUpdate}
+                />
+              )}
             </main>
           </div>
         </div>
@@ -1037,7 +1298,10 @@ export function App() {
       <CommandPalette
         open={paletteOpen}
         onClose={() => setPaletteOpen(false)}
-        onNavigate={setSection}
+        onNavigate={(next) => {
+          setForcedProjectMode(null);
+          setSection(next);
+        }}
         onTogglePause={handleTogglePause}
         onCheckUpdates={() => void runUpdateCheck(true)}
         isPaused={status.isPaused}

@@ -1,9 +1,10 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   Bell,
   CheckCircle2,
   Code2,
+  GitBranch,
   LogOut,
   Power,
   RefreshCw,
@@ -12,14 +13,20 @@ import {
   Trash2,
   User,
 } from 'lucide-react';
-import type { AppSettings } from '../types';
+import type { AppSettings, TeamMemberProfile } from '../types';
 import type { UpdateInfo } from '../lib/updater';
 import { Modal } from '../components/Modal';
-import { api } from '../lib/tauri';
-import { deleteOwnAccount, resolveSupabaseConfig } from '../lib/supabase';
+import { api, isTauriRuntime } from '../lib/tauri';
+import {
+  deleteOwnAccount,
+  resolveSupabaseConfig,
+  updateCloudProfile,
+  updateCloudWeeklyTarget,
+} from '../lib/supabase';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  myProfile?: TeamMemberProfile | null;
   blenderConnectedInstances: number;
   onRefreshSettings: () => Promise<void>;
   availableUpdate: UpdateInfo | null;
@@ -30,6 +37,7 @@ interface SettingsViewProps {
 
 export function SettingsView({
   settings,
+  myProfile,
   blenderConnectedInstances,
   onRefreshSettings,
   availableUpdate,
@@ -37,6 +45,8 @@ export function SettingsView({
   onCheckUpdates,
   onInstallUpdate,
 }: SettingsViewProps) {
+  const [displayName, setDisplayName] = useState(settings.userDisplayName || '');
+  const [gitEmail, setGitEmail] = useState(myProfile?.gitEmail || '');
   const [discordWebhookUrl, setDiscordWebhookUrl] = useState(settings.discordWebhookUrl);
   const [weeklyTargetHours, setWeeklyTargetHours] = useState(settings.weeklyTargetHours || 20);
   const [notice, setNotice] = useState<string | null>(null);
@@ -47,20 +57,68 @@ export function SettingsView({
 
   const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
 
-  const handleSaveSettings = async (e: React.FormEvent) => {
+  useEffect(() => {
+    setDisplayName(settings.userDisplayName || '');
+  }, [settings.userDisplayName]);
+
+  useEffect(() => {
+    if (myProfile?.gitEmail) {
+      setGitEmail(myProfile.gitEmail);
+    } else if (isTauriRuntime()) {
+      api
+        .getLocalGitIdentity()
+        .then((id) => {
+          if (id.email) setGitEmail((prev) => prev || id.email || '');
+        })
+        .catch(() => {});
+    }
+  }, [myProfile?.gitEmail]);
+
+  const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
-    setErrMsg(null);
     setNotice(null);
+    setErrMsg(null);
     try {
+      const cleanName = displayName.trim() || settings.userDisplayName || 'Developer';
+      const targetHrs = Number(weeklyTargetHours) || 20;
+
       await api.updateAppSettings({
         supabaseUrl: cfg.url,
         supabaseAnonKey: cfg.anonKey,
         discordWebhookUrl,
         githubRepo: settings.githubRepo,
-        weeklyTargetHours,
+        weeklyTargetHours: targetHrs,
       });
+
+      if (settings.userId) {
+        await api.saveAuthSession({
+          userId: settings.userId,
+          email: settings.userEmail ?? '',
+          displayName: cleanName,
+          accessToken: settings.accessToken ?? '',
+          refreshToken: settings.refreshToken ?? null,
+          teamId: settings.teamId,
+          teamName: settings.teamName,
+        });
+
+        await updateCloudProfile(cfg.url, cfg.anonKey, settings.userId, {
+          displayName: cleanName,
+          gitEmail: gitEmail.trim(),
+        });
+
+        if (settings.teamId) {
+          await updateCloudWeeklyTarget(
+            cfg.url,
+            cfg.anonKey,
+            settings.teamId,
+            settings.userId,
+            targetHrs
+          );
+        }
+      }
+
       await onRefreshSettings();
-      setNotice('Preferences saved.');
+      setNotice('Profile and preferences saved & synced to your team.');
     } catch (err) {
       setErrMsg(String(err));
     }
@@ -79,7 +137,7 @@ export function SettingsView({
   const handleSignOut = async () => {
     await api.clearAuthSession();
     await onRefreshSettings();
-    setNotice('Signed out of project account.');
+    setNotice('Signed out of HackTrack.');
   };
 
   const handleDeleteAccount = async () => {
@@ -116,7 +174,7 @@ export function SettingsView({
         'HackTrack Connected',
         'Studio tracking notifications are active for your project.'
       );
-      setNotice('Test notification delivered to Discord!');
+      setNotice('Sent test notification to Discord.');
     } catch (err) {
       setErrMsg(String(err));
     }
@@ -127,42 +185,41 @@ export function SettingsView({
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">App Settings</h1>
         <p className="text-xs text-[#779384] mt-0.5">
-          Startup behavior, automatic updates, personal weekly target, and Discord notifications
+          Profile, weekly target, Git identity, auto-updates, and desktop startup
         </p>
       </div>
 
       {notice && (
-        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-4 py-2.5 text-xs text-emerald-300 flex items-center gap-2">
+        <div className="rounded-lg bg-emerald-500/10 border border-emerald-500/30 px-4 py-2 text-xs text-emerald-300 flex items-center gap-2">
           <CheckCircle2 className="w-4 h-4 shrink-0" />
           <span>{notice}</span>
         </div>
       )}
       {errMsg && (
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2 text-xs text-rose-300">
           {errMsg}
         </div>
       )}
 
       {/* Account Card */}
       <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-4 pixel-surface">
-        <div className="flex items-center gap-3">
-          <User className="w-4 h-4 text-[#34D399]" />
-          <div>
-            <div className="text-sm font-medium text-white">
+        <div className="flex items-center gap-3 min-w-0">
+          <User className="w-4 h-4 text-[#34D399] shrink-0" />
+          <div className="min-w-0">
+            <div className="text-sm font-medium text-white truncate">
               {settings.userDisplayName || 'Not signed in'}
             </div>
-            <div className="text-xs text-[#708C7D]">
-              {settings.userId
-                ? `${settings.userEmail ?? ''} · ${settings.teamName ? `In project "${settings.teamName}"` : 'No project joined'}`
-                : 'Sign in or create an account from the Project tab.'}
+            <div className="text-xs text-[#708C7D] truncate">
+              {settings.userEmail ?? ''} ·{' '}
+              {settings.teamName ? `Active project: "${settings.teamName}"` : 'No project joined'}
             </div>
           </div>
         </div>
         {settings.userId && (
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={handleSignOut}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] border border-[#2A4637] text-[#CEE1D7] text-xs cursor-pointer"
+              className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] border border-[#2A4637] text-[#CEE1D7] text-xs cursor-pointer"
             >
               <LogOut className="w-3.5 h-3.5" /> Sign Out
             </button>
@@ -171,7 +228,7 @@ export function SettingsView({
                 setDeleteConfirmText('');
                 setDeleteModalOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs cursor-pointer"
+              className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs cursor-pointer"
             >
               <Trash2 className="w-3.5 h-3.5" /> Delete Account
             </button>
@@ -185,7 +242,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.6.6</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.7.0</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -198,7 +255,7 @@ export function SettingsView({
           {availableUpdate ? (
             <button
               onClick={onInstallUpdate}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              className="h-8 flex items-center gap-1.5 px-3.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
               Update to v{availableUpdate.version}
@@ -207,7 +264,7 @@ export function SettingsView({
             <button
               onClick={onCheckUpdates}
               disabled={checkingUpdate}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2A4637] text-xs text-[#CEE1D7] cursor-pointer"
+              className="h-8 flex items-center gap-1.5 px-3.5 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2A4637] text-xs text-[#CEE1D7] cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${checkingUpdate ? 'animate-spin' : ''}`} />
               {checkingUpdate ? 'Checking...' : 'Check for Updates'}
@@ -216,109 +273,134 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Windows Desktop Behavior */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-4 pixel-surface">
-        <div className="flex items-center gap-3">
-          <Power className="w-4 h-4 text-[#34D399]" />
-          <div>
-            <div className="text-sm font-medium text-white">Start Automatically on Windows Login</div>
-            <div className="text-xs text-[#708C7D]">
-              Enabled by default — launches minimized in the system tray with background tracking active
+      {/* Windows Autostart + Live Blender Bridge Row */}
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-3 pixel-surface">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Power className="w-4 h-4 text-[#34D399] shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-white">Start on Windows Login</div>
+              <div className="text-[11px] text-[#708C7D] truncate">Minimizes to tray on boot</div>
             </div>
           </div>
+          <button
+            onClick={handleToggleAutostart}
+            className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
+              settings.autostartEnabled ? 'bg-[#10B981]' : 'bg-[#22382C]'
+            }`}
+          >
+            <span
+              className={`block w-4 h-4 rounded-full bg-white transition-transform ${
+                settings.autostartEnabled ? 'translate-x-5' : 'translate-x-0'
+              }`}
+            />
+          </button>
         </div>
-        <button
-          onClick={handleToggleAutostart}
-          className={`px-3.5 py-1.5 rounded-lg text-xs font-medium cursor-pointer transition-colors ${
-            settings.autostartEnabled
-              ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/30'
-              : 'bg-[#1A2B22] text-[#A9C4B6] border border-[#2A4637]'
-          }`}
-        >
-          {settings.autostartEnabled ? 'Enabled' : 'Disabled'}
-        </button>
+
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-3 pixel-surface">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Code2 className="w-4 h-4 text-[#34D399] shrink-0" />
+            <div className="min-w-0">
+              <div className="text-xs font-medium text-white">Blender Team Tools Bridge</div>
+              <div className="text-[11px] text-[#708C7D] font-mono truncate">hacktrack_bridge.py</div>
+            </div>
+          </div>
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border shrink-0 ${
+              blenderConnectedInstances > 0
+                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+                : 'bg-[#14201A] border-[#243B2F] text-[#86A293]'
+            }`}
+          >
+            <span
+              className={`w-1.5 h-1.5 rounded-full ${
+                blenderConnectedInstances > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
+              }`}
+            />
+            {blenderConnectedInstances > 0
+              ? `Connected (${blenderConnectedInstances})`
+              : 'Standby'}
+          </span>
+        </div>
       </div>
 
-      {/* Personal Target & Discord Webhook */}
+      {/* Profile, Git Identity & Preferences Form */}
       <form
-        onSubmit={handleSaveSettings}
-        className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-4 pixel-surface"
+        onSubmit={handleSave}
+        className="rounded-xl bg-[#101814] border border-[#1F3228] p-4 space-y-3.5 pixel-surface"
       >
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div>
+            <label className="block text-[11px] text-[#7F9B8C] mb-1">Display Name</label>
+            <input
+              type="text"
+              value={displayName}
+              onChange={(e) => setDisplayName(e.target.value)}
+              placeholder="Your name"
+              className="w-full h-8 rounded-lg ht-input px-3 text-xs text-white"
+            />
+          </div>
+
           <div>
             <label className="block text-[11px] text-[#7F9B8C] mb-1">
-              Personal Weekly Target (Hours)
+              Personal Weekly Target (h)
             </label>
             <input
               type="number"
               min={1}
-              max={100}
+              max={120}
               value={weeklyTargetHours}
               onChange={(e) => setWeeklyTargetHours(Number(e.target.value))}
-              className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
+              className="w-full h-8 rounded-lg ht-input px-3 text-xs font-mono text-white"
             />
           </div>
-          <div className="md:col-span-2">
-            <label className="block text-[11px] text-[#7F9B8C] mb-1">
-              Discord Webhook URL (Optional)
+
+          <div>
+            <label className="block text-[11px] text-[#7F9B8C] mb-1 flex items-center gap-1">
+              <GitBranch className="w-3 h-3 text-[#34D399]" />
+              Git Author Email
             </label>
-            <div className="flex gap-2">
-              <input
-                type="url"
-                value={discordWebhookUrl}
-                onChange={(e) => setDiscordWebhookUrl(e.target.value)}
-                placeholder="https://discord.com/api/webhooks/..."
-                className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
-              />
-              <button
-                type="button"
-                onClick={handleTestDiscord}
-                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1A2B22] hover:bg-[#263F32] border border-[#2E4C3C] text-xs text-[#CEE1D7] cursor-pointer"
-              >
-                <Bell className="w-3.5 h-3.5" /> Test
-              </button>
-            </div>
+            <input
+              type="email"
+              value={gitEmail}
+              onChange={(e) => setGitEmail(e.target.value)}
+              placeholder="Auto-detected from git config"
+              className="w-full h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
+            />
           </div>
         </div>
 
-        <div className="flex justify-end">
-          <button
-            type="submit"
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
-          >
-            <Save className="w-3.5 h-3.5" /> Save Preferences
-          </button>
+        <div className="pt-3 border-t border-[#1D2F25] space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-white">
+              <Bell className="w-3.5 h-3.5 text-[#34D399]" />
+              Discord Webhook (Optional)
+            </div>
+            <button
+              type="button"
+              onClick={handleTestDiscord}
+              className="text-[11px] text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+            >
+              Send Test
+            </button>
+          </div>
+          <div className="flex gap-2">
+            <input
+              type="url"
+              value={discordWebhookUrl}
+              onChange={(e) => setDiscordWebhookUrl(e.target.value)}
+              placeholder="https://discord.com/api/webhooks/..."
+              className="flex-1 h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
+            />
+            <button
+              type="submit"
+              className="h-8 flex items-center gap-1.5 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" /> Save &amp; Sync
+            </button>
+          </div>
         </div>
       </form>
-
-      {/* Live Blender Team Tools Bridge Status */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-4 pixel-surface">
-        <div className="flex items-center gap-3">
-          <Code2 className="w-4 h-4 text-[#34D399]" />
-          <div>
-            <div className="text-sm font-medium text-white">Blender Team Tools Bridge</div>
-            <div className="text-xs text-[#708C7D]">
-              Connects automatically via localhost IPC (<code className="font-mono text-[#A7F3D0]">hacktrack_bridge.py</code>)
-            </div>
-          </div>
-        </div>
-        <span
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
-            blenderConnectedInstances > 0
-              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-              : 'bg-[#14201A] border-[#243B2F] text-[#86A293]'
-          }`}
-        >
-          <span
-            className={`w-1.5 h-1.5 rounded-full ${
-              blenderConnectedInstances > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
-            }`}
-          />
-          {blenderConnectedInstances > 0
-            ? `Connected (${blenderConnectedInstances})`
-            : 'Standby'}
-        </span>
-      </div>
 
       {/* Subtle Privacy Footer */}
       <div className="flex items-center gap-2 text-[11px] text-[#668273] px-1">
@@ -328,6 +410,7 @@ export function SettingsView({
           active Godot/Blender project hours are credited.
         </span>
       </div>
+
       {/* Delete Account Confirmation Modal */}
       <Modal
         open={deleteModalOpen}
@@ -350,14 +433,14 @@ export function SettingsView({
               value={deleteConfirmText}
               onChange={(e) => setDeleteConfirmText(e.target.value)}
               placeholder="DELETE"
-              className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-rose-500"
+              className="w-full h-9 rounded-lg ht-input px-3 text-xs font-mono text-white"
             />
           </div>
           <div className="flex justify-end gap-2 pt-1">
             <button
               type="button"
               onClick={() => setDeleteModalOpen(false)}
-              className="px-3.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
+              className="h-8 px-3.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
             >
               Cancel
             </button>
@@ -365,7 +448,7 @@ export function SettingsView({
               type="button"
               disabled={deleteConfirmText.trim().toUpperCase() !== 'DELETE' || deletingAccount}
               onClick={() => void handleDeleteAccount()}
-              className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              className="h-8 px-3.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
             >
               {deletingAccount ? 'Deleting...' : 'Delete My Account'}
             </button>

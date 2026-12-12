@@ -13,6 +13,7 @@ import type {
   GitCommitEntry,
   GitRepoInspection,
   GitRepoStatus,
+  LocalGitIdentity,
   ManualEntryInput,
   RoadmapMilestone,
   StudioTask,
@@ -138,4 +139,5 @@ export const api = {
   gitCloneRepo: (remoteUrl: string, targetParentDir: string, normalizedUrl: string) =>
     invoke<string>('git_clone_repo', { remoteUrl, targetParentDir, normalizedUrl }),
   openFolderInExplorer: (path: string) => invoke<void>('open_folder_in_explorer', { path }),
+  getLocalGitIdentity: () => invoke<LocalGitIdentity>('get_local_git_identity'),
 };

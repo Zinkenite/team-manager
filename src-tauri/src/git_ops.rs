@@ -6,7 +6,7 @@ use std::process::Command;
 #[cfg(windows)]
 use std::os::windows::process::CommandExt;
 
-use crate::models::{GitCommitEntry, GitFileChange, GitRepoStatus};
+use crate::models::{GitCommitEntry, GitFileChange, GitRepoStatus, LocalGitIdentity};
 
 #[cfg(windows)]
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -420,4 +420,19 @@ pub fn open_folder(path: &str) -> Result<(), String> {
             .map_err(|e| format!("Failed opening Explorer: {e}"))?;
     }
     Ok(())
+}
+
+/// Reads the user's global Git author name & email so HackTrack can auto-attribute commits
+/// to their team profile accurately.
+pub fn get_local_git_identity() -> LocalGitIdentity {
+    let cwd = std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."));
+    let name = git_cmd(&cwd, &["config", "--global", "user.name"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    let email = git_cmd(&cwd, &["config", "--global", "user.email"])
+        .ok()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty());
+    LocalGitIdentity { name, email }
 }

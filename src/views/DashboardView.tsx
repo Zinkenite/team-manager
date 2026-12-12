@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type {
   AppSettings,
+  ApprovedRepo,
   BugReport,
   GitCommitEntry,
   GitRepoStatus,
@@ -34,6 +35,7 @@ interface DashboardViewProps {
   livePresence: LivePresenceMember[];
   manualActive: boolean;
   manualElapsedSeconds: number;
+  trackedRepos: ApprovedRepo[];
   gitStatus: GitRepoStatus | null;
   gitCommits: GitCommitEntry[];
   onNavigate: (section: NavSection) => void;
@@ -77,6 +79,7 @@ export function DashboardView({
   livePresence,
   manualActive,
   manualElapsedSeconds,
+  trackedRepos,
   gitStatus,
   gitCommits,
   onNavigate,
@@ -346,6 +349,29 @@ export function DashboardView({
           </button>
         )}
       </div>
+
+      {/* First-Time Teammate Repo Setup Prompt */}
+      {trackedRepos.length > 0 && !gitStatus && (
+        <div className="rounded-xl bg-[#0F1E17] border border-[#234836] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 pixel-surface">
+          <div className="flex items-center gap-2.5 text-xs text-[#C6E4D5] min-w-0">
+            <GitBranch className="w-4 h-4 text-[#34D399] shrink-0" />
+            <span className="truncate">
+              Connect{' '}
+              <span className="font-mono text-[#6EE7B7]">
+                {trackedRepos[0].normalizedUrl.replace(/^github\.com\//i, '')}
+              </span>{' '}
+              on this PC for 1-click GitHub Push/Pull &amp; commit tracking.
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('github')}
+            className="h-7 px-3 rounded-md bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn shrink-0"
+          >
+            Clone or Locate Repo
+          </button>
+        </div>
+      )}
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
