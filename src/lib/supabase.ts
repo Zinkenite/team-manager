@@ -16,11 +16,13 @@ import type {
 let cachedClient: SupabaseClient | null = null;
 let cachedKey = '';
 
-// Optional build-time defaults so studio builds can work with just an invite code
+// Default HackTrack studio Supabase backend (public publishable key — RLS protects all data)
 export const DEFAULT_SUPABASE_URL =
-  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? '';
+  (import.meta.env.VITE_SUPABASE_URL as string | undefined) ||
+  'https://zmuqugndomfamwmiplax.supabase.co';
 export const DEFAULT_SUPABASE_ANON_KEY =
-  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ?? '';
+  (import.meta.env.VITE_SUPABASE_ANON_KEY as string | undefined) ||
+  'sb_publishable_FGBrMc4zLyS8z4ni4HyFAA_tK2HYyNT';
 
 export function resolveSupabaseConfig(url: string, anonKey: string) {
   return {
@@ -172,6 +174,48 @@ export interface TeamJoinResult {
   teamName: string;
   inviteCode: string;
   role: string;
+}
+
+export async function createProjectWithRepos(
+  url: string,
+  anonKey: string,
+  projectName: string,
+  repos: Array<{ normalizedUrl: string; rawUrl: string; label: string }>
+): Promise<TeamJoinResult & { projectId: string }> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase is not configured');
+
+  const payload = repos.map((r) => ({
+    normalized_url: r.normalizedUrl,
+    raw_url: r.rawUrl,
+    label: r.label,
+  }));
+
+  const { data, error } = await client.rpc('create_project_with_repos', {
+    p_project_name: projectName.trim(),
+    p_repos: payload,
+  });
+
+  if (!error && data) {
+    const row = data as {
+      team_id: string;
+      project_id: string;
+      project_name: string;
+      invite_code: string;
+      role: string;
+    };
+    return {
+      teamId: row.team_id,
+      projectId: row.project_id,
+      teamName: row.project_name,
+      inviteCode: row.invite_code,
+      role: row.role,
+    };
+  }
+
+  // Fallback if 004 migration hasn't been run yet: use create_team_with_owner
+  const created = await createTeamWithOwner(url, anonKey, projectName);
+  return { ...created, projectId: '' };
 }
 
 export async function createTeamWithOwner(

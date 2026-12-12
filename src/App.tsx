@@ -556,7 +556,7 @@ export function App() {
               onDeleteSession={handleDeleteSession}
               onRefreshBlender={async () => setBlenderStatus(await api.getBlenderBridgeStatus())}
               onSyncNow={handleSyncNow}
-              onGoToProjects={() => setSection('projects')}
+              onGoToProjects={() => setSection('team')}
             />
           )}
 
@@ -621,11 +621,28 @@ export function App() {
           {section === 'team' && (
             <TeamView
               settings={settings}
+              projects={projects}
               roster={roster}
-              onTeamConnected={async () => {
+              onProjectConnected={async () => {
                 const fresh = await api.getAppSettings();
                 setSettings(fresh);
                 await syncFromTeamCloud(fresh);
+              }}
+              onAddRepo={handleAddRepo}
+              onRemoveRepo={handleRemoveRepo}
+              onEnsurePrimaryProject={async () => {
+                if (projects.length > 0) return projects[0].id;
+                const created = await api.createProject({
+                  name: settings.teamName || 'My Project',
+                  color: '#10B981',
+                  weeklyTargetHours: 20,
+                  description: '',
+                });
+                if (isTeamCloudActive && settings.teamId) {
+                  await pushCloudProject(sb.url, sb.anonKey, settings.teamId, created);
+                }
+                setProjects(await api.listProjects());
+                return created.id;
               }}
               onToast={showToast}
             />

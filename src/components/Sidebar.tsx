@@ -12,7 +12,6 @@ import {
   Play,
   Search,
   Settings,
-  Users,
 } from 'lucide-react';
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
 import { formatTimer } from '../lib/format';
@@ -39,13 +38,12 @@ const NAV_GROUPS: Array<{
     label: 'Tracking',
     items: [
       { id: 'tracker', label: 'Live Tracker', icon: Activity },
-      { id: 'dashboard', label: 'Team Dashboard', icon: LayoutDashboard },
-      { id: 'projects', label: 'Projects & Repos', icon: FolderGit2 },
+      { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
       { id: 'reports', label: 'Reports', icon: BarChart3 },
     ],
   },
   {
-    label: 'Studio Channels',
+    label: 'Project Channels',
     items: [
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },
@@ -53,9 +51,9 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    label: 'Workspace',
+    label: 'Project',
     items: [
-      { id: 'team', label: 'Team & GitHub', icon: Users },
+      { id: 'team', label: 'Project & Repos', icon: FolderGit2 },
       { id: 'settings', label: 'Settings', icon: Settings },
     ],
   },

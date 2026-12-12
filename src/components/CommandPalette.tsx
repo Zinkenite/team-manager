@@ -11,7 +11,6 @@ import {
   RefreshCw,
   Search,
   Settings,
-  Users,
 } from 'lucide-react';
 import type { NavSection } from '../types';
 
@@ -47,12 +46,11 @@ export function CommandPalette({
   const items = useMemo<CommandItem[]>(
     () => [
       { id: 'tracker', label: 'Go to Live Tracker', hint: 'Tracking', icon: Activity, action: () => onNavigate('tracker') },
-      { id: 'dashboard', label: 'Go to Team Dashboard', hint: 'Overview', icon: LayoutDashboard, action: () => onNavigate('dashboard') },
-      { id: 'tasks', label: 'Go to To-Do Board', hint: 'Kanban & List', icon: CheckSquare, action: () => onNavigate('tasks') },
+      { id: 'dashboard', label: 'Go to Dashboard', hint: 'Overview', icon: LayoutDashboard, action: () => onNavigate('dashboard') },
+      { id: 'tasks', label: 'Go to To-Do Boards', hint: 'Kanban', icon: CheckSquare, action: () => onNavigate('tasks') },
       { id: 'bugs', label: 'Go to Bugs Channel', hint: 'Issues', icon: Bug, action: () => onNavigate('bugs') },
       { id: 'feedback', label: 'Go to Feedback Channel', hint: 'Playtest', icon: MessageSquarePlus, action: () => onNavigate('feedback') },
-      { id: 'projects', label: 'Go to Projects & Repos', hint: 'Git IDs', icon: FolderGit2, action: () => onNavigate('projects') },
-      { id: 'team', label: 'Go to Team & Invite', hint: 'Members & GitHub', icon: Users, action: () => onNavigate('team') },
+      { id: 'team', label: 'Go to Project & Repos', hint: 'Invite & Git Repos', icon: FolderGit2, action: () => onNavigate('team') },
       { id: 'reports', label: 'Go to Reports', hint: 'CSV / JSON', icon: BarChart3, action: () => onNavigate('reports') },
       { id: 'settings', label: 'Go to Settings', hint: 'Config', icon: Settings, action: () => onNavigate('settings') },
       {
