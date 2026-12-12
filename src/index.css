@@ -21,6 +21,51 @@
   input, textarea, select, code, pre {
     user-select: text;
   }
+
+  button:focus,
+  input:focus,
+  textarea:focus,
+  select:focus {
+    outline: none;
+  }
+}
+
+/* Soft Linear-style focus states (calm emerald halo, zero harsh neon border) */
+.ht-input {
+  background-color: #0D1511;
+  border: 1px solid #20342A;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.ht-input:hover {
+  border-color: #2A4537;
+}
+.ht-input:focus {
+  background-color: #111C16;
+  border-color: #2E5643;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.12);
+}
+
+.ht-bar {
+  background-color: #0F1713;
+  border: 1px solid #1F3228;
+  transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
+}
+.ht-bar:hover {
+  border-color: #284234;
+}
+.ht-bar:focus-within {
+  background-color: #121D17;
+  border-color: #2E5643;
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.12);
+}
+
+/* Tactile active pill for segmented controls */
+.ht-seg-active {
+  background-color: #1B3025;
+  color: #ECF7F1;
+  font-weight: 500;
+  border: 1px solid #2C4F3D;
+  box-shadow: inset 0 1px 0 rgba(110, 231, 183, 0.12);
 }
 
 /* Subtle dark-emerald pixel workbench grid */

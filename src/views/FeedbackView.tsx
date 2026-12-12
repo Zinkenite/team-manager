@@ -11,6 +11,7 @@ import {
 } from 'lucide-react';
 import type { ApprovedProject, FeedbackItem } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import { SelectDropdown } from '../components/SelectDropdown';
 import type { ContextMenuState } from '../components/ContextMenu';
 
 interface FeedbackViewProps {
@@ -183,7 +184,7 @@ export function FeedbackView({
           </p>
         </div>
 
-        <div className="flex rounded-lg bg-[#101814] border border-[#21362B] p-0.5">
+        <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
           {(
             [
               ['open', `Open (${openCount})`],
@@ -195,10 +196,10 @@ export function FeedbackView({
               key={k}
               type="button"
               onClick={() => setFilter(k)}
-              className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+              className={`h-7 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
                 filter === k
-                  ? 'bg-[#22382C] text-white font-medium'
-                  : 'text-[#779384] hover:text-white'
+                  ? 'ht-seg-active'
+                  : 'text-[#779384] hover:text-white border border-transparent'
               }`}
             >
               {label}
@@ -210,7 +211,7 @@ export function FeedbackView({
       {/* Zero-Modal Inline Quick-Post Bar */}
       <form
         onSubmit={handleQuickPost}
-        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#34D399] transition-colors pixel-surface"
+        className="rounded-xl ht-bar px-3.5 py-2 flex items-center gap-2 pixel-surface"
       >
         <Plus className="w-4 h-4 text-[#34D399] shrink-0" />
         <input
@@ -218,24 +219,26 @@ export function FeedbackView({
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Share gameplay feedback or idea — press Enter to post..."
-          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] focus:outline-none"
+          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061]"
         />
-        <select
+        <SelectDropdown
+          size="sm"
           value={category}
-          onChange={(e) => setCategory(e.target.value as FeedbackItem['category'])}
-          className="rounded-md bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white cursor-pointer"
-        >
-          <option value="gameplay">Gameplay</option>
-          <option value="art">Art &amp; 3D</option>
-          <option value="audio">Audio</option>
-          <option value="ux">UI / UX</option>
-          <option value="performance">Performance</option>
-          <option value="other">Other</option>
-        </select>
+          options={[
+            { value: 'gameplay', label: 'Gameplay', dotColor: '#34D399' },
+            { value: 'art', label: 'Art & 3D', dotColor: '#FBBF24' },
+            { value: 'audio', label: 'Audio', dotColor: '#A78BFA' },
+            { value: 'ux', label: 'UI / UX', dotColor: '#38BDF8' },
+            { value: 'performance', label: 'Performance', dotColor: '#FB7185' },
+            { value: 'other', label: 'Other', dotColor: '#71717A' },
+          ]}
+          onChange={(val) => setCategory(val as FeedbackItem['category'])}
+          menuMinWidth={140}
+        />
         <button
           type="submit"
           disabled={!title.trim()}
-          className="px-3.5 py-1.5 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+          className="h-7 px-3.5 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
         >
           Post
         </button>
@@ -403,7 +406,7 @@ export function FeedbackView({
                             }
                           }}
                           placeholder="Add playtest notes, details, or ideas..."
-                          className="w-full rounded-lg bg-[#080D0A] border border-[#1E3127] p-2.5 text-xs text-[#C4DACF] placeholder-[#486355] focus:outline-none focus:border-[#34D399] resize-none"
+                          className="w-full rounded-lg ht-input p-2.5 text-xs text-[#C4DACF] placeholder-[#486355] resize-none"
                         />
                       </div>
                     )}

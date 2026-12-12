@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { ApprovedProject, BoardColumn, StudioTask, TaskBoard, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import { SelectDropdown } from '../components/SelectDropdown';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
 import { formatDurationShort } from '../lib/format';
@@ -378,22 +379,22 @@ export function TasksView({
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#607C6D] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#607C6D] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter tasks..."
-              className="w-40 rounded-lg bg-[#101814] border border-[#21362B] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-[#547061] focus:outline-none focus:border-[#10B981]"
+              className="h-8 w-44 rounded-lg ht-input pl-8 pr-2.5 text-xs text-white placeholder-[#547061]"
             />
           </div>
 
           <button
             onClick={() => setOnlyMine((v) => !v)}
-            className={`px-2.5 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
+            className={`h-8 px-3 rounded-lg text-xs border transition-colors cursor-pointer ${
               onlyMine
-                ? 'bg-[#10B981]/20 border-[#10B981]/50 text-[#A7F3D0]'
-                : 'bg-[#101814] border-[#21362B] text-[#86A293] hover:text-white'
+                ? 'ht-seg-active'
+                : 'bg-[#0D1511] border-[#21362B] text-[#86A293] hover:text-white hover:border-[#2B4638]'
             }`}
           >
             Assigned to me
@@ -422,12 +423,12 @@ export function TasksView({
                   }
                 }}
                 placeholder="Board name..."
-                className="w-40 rounded-lg bg-[#101814] border border-[#34D399] px-2.5 py-1.5 text-xs text-white placeholder-[#547061] focus:outline-none"
+                className="h-8 w-40 rounded-lg ht-input px-2.5 text-xs text-white placeholder-[#547061]"
               />
               <button
                 type="submit"
                 disabled={!newBoardName.trim()}
-                className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+                className="h-8 px-3 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
               >
                 Create
               </button>
@@ -436,7 +437,7 @@ export function TasksView({
             <button
               type="button"
               onClick={() => setCreatingBoard(true)}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              className="h-8 flex items-center gap-1 px-3 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               <Plus className="w-3.5 h-3.5" /> New Board
             </button>
@@ -765,30 +766,19 @@ export function TasksView({
                             placeholder="Type task title, press Enter..."
                             className="w-full bg-transparent text-xs text-white placeholder-[#5A7667] focus:outline-none"
                           />
-                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1F382B]">
-                            <div className="inline-flex items-center gap-1 min-w-0">
-                              <User className="w-3 h-3 text-[#6E8A7B] shrink-0" />
-                              <select
-                                value={inlineDraftAssignee}
-                                onChange={(e) => setInlineDraftAssignee(e.target.value)}
-                                onKeyDown={(e) => {
-                                  if (e.key === 'Enter') {
-                                    e.preventDefault();
-                                    void submitColumnInline(true);
-                                  } else if (e.key === 'Escape') {
-                                    setCreatingIn(null);
-                                    setInlineDraftTitle('');
-                                  }
-                                }}
-                                className="bg-[#0B140F] border border-[#243B2F] rounded px-1.5 py-0.5 text-[11px] text-[#CFE2D8] focus:outline-none focus:border-[#34D399] cursor-pointer max-w-[120px]"
-                              >
-                                {assigneeOptions.map((name) => (
-                                  <option key={name} value={name} className="bg-[#0A100D] text-white">
-                                    {name}
-                                  </option>
-                                ))}
-                              </select>
-                            </div>
+                          <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-[#1F382B]">
+                            <SelectDropdown
+                              size="sm"
+                              value={inlineDraftAssignee}
+                              options={assigneeOptions.map((name) => ({ value: name, label: name }))}
+                              onChange={(val) => {
+                                setInlineDraftAssignee(val);
+                                setTimeout(() => inlineInputRef.current?.focus(), 0);
+                              }}
+                              icon={<User className="w-3 h-3" />}
+                              className="max-w-[135px]"
+                              menuMinWidth={145}
+                            />
                             <span className="text-[10px] text-[#6C8879] shrink-0">
                               Enter · Esc
                             </span>
@@ -1017,73 +1007,62 @@ export function TasksView({
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
                 <label className="block text-[11px] text-[#6C8879] mb-1">Board</label>
-                <select
+                <SelectDropdown
                   value={inspectedTask.boardId || firstBoardId}
-                  onChange={(e) => {
-                    const nextBoard = effectiveBoards.find((b) => b.id === e.target.value);
+                  options={effectiveBoards.map((b) => ({ value: b.id, label: b.name }))}
+                  onChange={(val) => {
+                    const nextBoard = effectiveBoards.find((b) => b.id === val);
                     const nextCol = nextBoard?.columns[0]?.id ?? 'todo';
                     void onSaveTask({
                       ...inspectedTask,
-                      boardId: e.target.value,
+                      boardId: val,
                       status: nextCol,
                     });
                   }}
-                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
-                >
-                  {effectiveBoards.map((b) => (
-                    <option key={b.id} value={b.id}>
-                      {b.name}
-                    </option>
-                  ))}
-                </select>
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className="block text-[11px] text-[#6C8879] mb-1">Column</label>
-                <select
+                <SelectDropdown
                   value={inspectedTask.status}
-                  onChange={(e) =>
-                    onSaveTask({ ...inspectedTask, status: e.target.value })
-                  }
-                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
-                >
-                  {(inspectedBoard?.columns ?? DEFAULT_BOARD_COLUMNS).map((c) => (
-                    <option key={c.id} value={c.id}>
-                      {c.title}
-                    </option>
-                  ))}
-                </select>
+                  options={(inspectedBoard?.columns ?? DEFAULT_BOARD_COLUMNS).map((c) => ({
+                    value: c.id,
+                    label: c.title,
+                    dotColor: c.color,
+                  }))}
+                  onChange={(val) => void onSaveTask({ ...inspectedTask, status: val })}
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className="block text-[11px] text-[#6C8879] mb-1">Priority</label>
-                <select
+                <SelectDropdown
                   value={inspectedTask.priority}
-                  onChange={(e) =>
-                    onSaveTask({
+                  options={[
+                    { value: 'urgent', label: 'Urgent', dotColor: '#FB7185' },
+                    { value: 'high', label: 'High', dotColor: '#FBBF24' },
+                    { value: 'medium', label: 'Medium', dotColor: '#38BDF8' },
+                    { value: 'low', label: 'Low', dotColor: '#71717A' },
+                  ]}
+                  onChange={(val) =>
+                    void onSaveTask({
                       ...inspectedTask,
-                      priority: e.target.value as StudioTask['priority'],
+                      priority: val as StudioTask['priority'],
                     })
                   }
-                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
-                >
-                  <option value="urgent">Urgent</option>
-                  <option value="high">High</option>
-                  <option value="medium">Medium</option>
-                  <option value="low">Low</option>
-                </select>
+                  className="w-full"
+                />
               </div>
               <div>
                 <label className="block text-[11px] text-[#6C8879] mb-1">Assignee</label>
-                <select
+                <SelectDropdown
                   value={inspectedTask.assignee}
-                  onChange={(e) => onSaveTask({ ...inspectedTask, assignee: e.target.value })}
-                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
-                >
-                  {assigneeOptions.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
-                    </option>
-                  ))}
-                </select>
+                  options={assigneeOptions.map((a) => ({ value: a, label: a }))}
+                  onChange={(val) => void onSaveTask({ ...inspectedTask, assignee: val })}
+                  icon={<User className="w-3 h-3" />}
+                  className="w-full"
+                />
               </div>
               <div className="col-span-2">
                 <label className="block text-[11px] text-[#6C8879] mb-1">Due Date</label>
@@ -1093,7 +1072,7 @@ export function TasksView({
                   onChange={(e) =>
                     onSaveTask({ ...inspectedTask, dueDate: e.target.value || null })
                   }
-                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
+                  className="w-full h-8 rounded-lg ht-input px-2.5 text-xs text-white"
                 />
               </div>
             </div>
@@ -1110,7 +1089,7 @@ export function TasksView({
                   }
                 }}
                 placeholder="Notes, implementation details, scene paths..."
-                className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-3 py-2 text-xs text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
+                className="w-full rounded-lg ht-input px-3 py-2 text-xs text-white placeholder-[#486355]"
               />
             </div>
 
@@ -1126,7 +1105,7 @@ export function TasksView({
                   }
                 }}
                 placeholder="https://github.com/..."
-                className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355]"
+                className="w-full h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
               />
             </div>
 

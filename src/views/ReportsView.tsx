@@ -11,6 +11,7 @@ import {
   isWithinDays,
 } from '../lib/format';
 import { matchCommitToUserId } from '../lib/gitMatch';
+import { SelectDropdown } from '../components/SelectDropdown';
 
 interface ReportsViewProps {
   teamEntries: TeamTimeEntry[];
@@ -271,25 +272,22 @@ export function ReportsView({
 
         <div className="flex flex-wrap items-center gap-2">
           {/* Member filter */}
-          <div className="relative flex items-center">
-            <Filter className="w-3.5 h-3.5 text-[#779384] absolute left-2.5 pointer-events-none" />
-            <select
-              value={memberFilter}
-              onChange={(e) => setMemberFilter(e.target.value)}
-              className="pl-7 pr-7 py-1.5 rounded-lg bg-[#101814] border border-[#21362B] text-xs text-white focus:outline-none focus:border-[#34D399] cursor-pointer"
-            >
-              <option value="all">All Team Members</option>
-              {memberOptions.map((m) => (
-                <option key={m.userId} value={m.userId}>
-                  {m.displayName}
-                  {m.userId === currentUserId ? ' (You)' : ''}
-                </option>
-              ))}
-            </select>
-          </div>
+          <SelectDropdown
+            value={memberFilter}
+            options={[
+              { value: 'all', label: 'All Team Members' },
+              ...memberOptions.map((m) => ({
+                value: m.userId,
+                label: `${m.displayName}${m.userId === currentUserId ? ' (You)' : ''}`,
+              })),
+            ]}
+            onChange={setMemberFilter}
+            icon={<Filter className="w-3.5 h-3.5" />}
+            menuMinWidth={176}
+          />
 
           {/* Timeframe tabs */}
-          <div className="flex rounded-lg bg-[#101814] border border-[#21362B] p-0.5">
+          <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
             {(
               [
                 ['day', 'Today'],
@@ -302,10 +300,10 @@ export function ReportsView({
                 key={k}
                 type="button"
                 onClick={() => setRange(k)}
-                className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                className={`h-7 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
                   range === k
-                    ? 'bg-[#22382C] text-white font-medium'
-                    : 'text-[#779384] hover:text-white'
+                    ? 'ht-seg-active'
+                    : 'text-[#779384] hover:text-white border border-transparent'
                 }`}
               >
                 {label}
@@ -317,7 +315,7 @@ export function ReportsView({
             type="button"
             onClick={() => exportTeamEntriesToCsv(filtered)}
             disabled={filtered.length === 0}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
+            className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
@@ -325,7 +323,7 @@ export function ReportsView({
             type="button"
             onClick={() => exportTeamEntriesToJson(filtered)}
             disabled={filtered.length === 0}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
+            className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
           >
             <FileJson className="w-3.5 h-3.5" /> JSON
           </button>

@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import { Bug, CheckCircle2, Flag, MessageSquare, Plus, Search, Send, Trash2, User } from 'lucide-react';
 import type { ApprovedProject, BugReport, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import { SelectDropdown } from '../components/SelectDropdown';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { formatShortDateTime } from '../lib/format';
 
@@ -142,10 +143,10 @@ export function BugsView({
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search bugs..."
-              className="pl-8 pr-3 py-1.5 rounded-lg bg-[#101814] border border-[#21362B] text-xs text-white placeholder-[#547061] focus:outline-none focus:border-[#34D399] w-44"
+              className="h-8 pl-8 pr-3 rounded-lg ht-input text-xs text-white placeholder-[#547061] w-44"
             />
           </div>
-          <div className="flex rounded-lg bg-[#101814] border border-[#21362B] p-0.5">
+          <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
             {(
               [
                 ['open', `Open (${openCount})`],
@@ -157,10 +158,10 @@ export function BugsView({
                 key={k}
                 type="button"
                 onClick={() => setFilter(k)}
-                className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                className={`h-7 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
                   filter === k
-                    ? 'bg-[#22382C] text-white font-medium'
-                    : 'text-[#779384] hover:text-white'
+                    ? 'ht-seg-active'
+                    : 'text-[#779384] hover:text-white border border-transparent'
                 }`}
               >
                 {label}
@@ -173,7 +174,7 @@ export function BugsView({
       {/* Zero-Modal Inline Quick-Report Bar */}
       <form
         onSubmit={handleQuickCreate}
-        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#34D399] transition-colors pixel-surface"
+        className="rounded-xl ht-bar px-3.5 py-2 flex items-center gap-2 pixel-surface"
       >
         <Plus className="w-4 h-4 text-[#34D399] shrink-0" />
         <input
@@ -181,37 +182,34 @@ export function BugsView({
           value={quickTitle}
           onChange={(e) => setQuickTitle(e.target.value)}
           placeholder="Report a bug — type title and press Enter..."
-          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] focus:outline-none"
+          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061]"
         />
-        <select
+        <SelectDropdown
+          size="sm"
           value={quickSeverity}
-          onChange={(e) => setQuickSeverity(e.target.value as BugReport['severity'])}
-          className="rounded-md bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white cursor-pointer"
-        >
-          <option value="critical">Critical</option>
-          <option value="high">High</option>
-          <option value="medium">Medium</option>
-          <option value="low">Low</option>
-        </select>
-        <div className="inline-flex items-center gap-1 rounded-md bg-[#0A100D] border border-[#243B2F] px-2 py-1">
-          <User className="w-3 h-3 text-[#6E8A7B] shrink-0" />
-          <select
-            value={quickAssignee}
-            onChange={(e) => setQuickAssignee(e.target.value)}
-            title="Assign bug to team member"
-            className="bg-transparent text-xs text-white focus:outline-none cursor-pointer max-w-[120px]"
-          >
-            {assigneeOptions.map((name) => (
-              <option key={name} value={name} className="bg-[#0A100D] text-white">
-                {name}
-              </option>
-            ))}
-          </select>
-        </div>
+          options={[
+            { value: 'critical', label: 'Critical', dotColor: '#FB7185' },
+            { value: 'high', label: 'High', dotColor: '#FB923C' },
+            { value: 'medium', label: 'Medium', dotColor: '#FBBF24' },
+            { value: 'low', label: 'Low', dotColor: '#71717A' },
+          ]}
+          onChange={(val) => setQuickSeverity(val as BugReport['severity'])}
+          menuMinWidth={130}
+        />
+        <SelectDropdown
+          size="sm"
+          value={quickAssignee}
+          options={assigneeOptions.map((name) => ({ value: name, label: name }))}
+          onChange={setQuickAssignee}
+          icon={<User className="w-3 h-3" />}
+          title="Assign bug to team member"
+          className="max-w-[140px]"
+          menuMinWidth={150}
+        />
         <button
           type="submit"
           disabled={!quickTitle.trim()}
-          className="px-3.5 py-1.5 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+          className="h-7 px-3.5 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
         >
           Report
         </button>
@@ -345,43 +343,34 @@ export function BugsView({
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
                   {/* Assignee Picker */}
-                  <div className="inline-flex items-center gap-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-2 py-1">
-                    <User className="w-3 h-3 text-[#6E8A7B]" />
-                    <select
-                      value={selected.assignee}
-                      onChange={(e) =>
-                        onSaveBug({
-                          ...selected,
-                          assignee: e.target.value,
-                        })
-                      }
-                      className="bg-transparent text-xs text-white focus:outline-none cursor-pointer"
-                    >
-                      {assigneeOptions.map((name) => (
-                        <option key={name} value={name} className="bg-[#0A100D] text-white">
-                          {name}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
+                  <SelectDropdown
+                    size="sm"
+                    value={selected.assignee}
+                    options={assigneeOptions.map((name) => ({ value: name, label: name }))}
+                    onChange={(val) => void onSaveBug({ ...selected, assignee: val })}
+                    icon={<User className="w-3 h-3" />}
+                    menuMinWidth={145}
+                  />
 
                   {/* Status Picker */}
-                  <select
+                  <SelectDropdown
+                    size="sm"
                     value={selected.status}
-                    onChange={(e) =>
-                      onSaveBug({
+                    options={[
+                      { value: 'open', label: 'Open', dotColor: '#38BDF8' },
+                      { value: 'triaged', label: 'Triaged', dotColor: '#A78BFA' },
+                      { value: 'in_progress', label: 'In Progress', dotColor: '#FBBF24' },
+                      { value: 'fixed', label: 'Fixed', dotColor: '#34D399' },
+                      { value: 'closed', label: 'Closed', dotColor: '#71717A' },
+                    ]}
+                    onChange={(val) =>
+                      void onSaveBug({
                         ...selected,
-                        status: e.target.value as BugReport['status'],
+                        status: val as BugReport['status'],
                       })
                     }
-                    className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white cursor-pointer"
-                  >
-                    <option value="open">Open</option>
-                    <option value="triaged">Triaged</option>
-                    <option value="in_progress">In Progress</option>
-                    <option value="fixed">Fixed</option>
-                    <option value="closed">Closed</option>
-                  </select>
+                    menuMinWidth={135}
+                  />
 
                   {/* Safe 2-Click Delete */}
                   {confirmDeleteId === selected.id ? (
@@ -431,7 +420,7 @@ export function BugsView({
                     }
                   }}
                   placeholder="Describe the bug, what happened, or paste error logs..."
-                  className="w-full rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3 text-xs text-[#C4DACF] placeholder-[#486355] focus:outline-none focus:border-[#34D399]"
+                  className="w-full rounded-lg ht-input p-3 text-xs text-[#C4DACF] placeholder-[#486355]"
                 />
               </div>
 
@@ -460,12 +449,12 @@ export function BugsView({
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     placeholder="Add a comment or debug note..."
-                    className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#34D399]"
+                    className="flex-1 h-8 rounded-lg ht-input px-3 text-xs text-white placeholder-[#486355]"
                   />
                   <button
                     type="submit"
                     disabled={!commentText.trim()}
-                    className="px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] cursor-pointer pixel-btn"
+                    className="h-8 px-3.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] cursor-pointer pixel-btn"
                   >
                     <Send className="w-3.5 h-3.5" />
                   </button>

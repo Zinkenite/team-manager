@@ -512,14 +512,14 @@ export function DashboardView({
                   <span className="w-2 h-2 rounded-[2px] bg-emerald-400" /> Manual
                 </span>
               </div>
-              <div className="flex rounded-lg bg-[#0A100D] border border-[#21362B] p-0.5">
+              <div className="h-7 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
                 <button
                   type="button"
                   onClick={() => setChartScope('team')}
-                  className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                  className={`h-6 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
                     chartScope === 'team'
-                      ? 'bg-[#22382C] text-white font-medium'
-                      : 'text-[#779384] hover:text-white'
+                      ? 'ht-seg-active'
+                      : 'text-[#779384] hover:text-white border border-transparent'
                   }`}
                 >
                   Team
@@ -527,10 +527,10 @@ export function DashboardView({
                 <button
                   type="button"
                   onClick={() => setChartScope('me')}
-                  className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                  className={`h-6 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
                     chartScope === 'me'
-                      ? 'bg-[#22382C] text-white font-medium'
-                      : 'text-[#779384] hover:text-white'
+                      ? 'ht-seg-active'
+                      : 'text-[#779384] hover:text-white border border-transparent'
                   }`}
                 >
                   Me
