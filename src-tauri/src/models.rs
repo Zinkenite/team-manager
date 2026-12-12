@@ -185,7 +185,6 @@ pub struct AppSettings {
     pub access_token: Option<String>,
     #[serde(default)]
     pub refresh_token: Option<String>,
-    pub discord_webhook_url: String,
     pub github_repo: String,
     pub weekly_target_hours: f64,
     pub autostart_enabled: bool,
@@ -210,6 +209,16 @@ pub struct AuthSessionPayload {
 pub struct LocalGitIdentity {
     pub name: Option<String>,
     pub email: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct OverlayNotificationPayload {
+    pub id: String,
+    pub title: String,
+    pub body: String,
+    pub kind: String,    // bug | feedback | task | chat
+    pub section: String, // bugs | feedback | tasks | chat
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]

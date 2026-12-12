@@ -23,6 +23,7 @@ import {
   updateCloudProfile,
   updateCloudWeeklyTarget,
 } from '../lib/supabase';
+import { sendDesktopNotification } from '../lib/notifications';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -47,7 +48,6 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [displayName, setDisplayName] = useState(settings.userDisplayName || '');
   const [gitEmail, setGitEmail] = useState(myProfile?.gitEmail || '');
-  const [discordWebhookUrl, setDiscordWebhookUrl] = useState(settings.discordWebhookUrl);
   const [weeklyTargetHours, setWeeklyTargetHours] = useState(settings.weeklyTargetHours || 20);
   const [notice, setNotice] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
@@ -85,7 +85,6 @@ export function SettingsView({
       await api.updateAppSettings({
         supabaseUrl: cfg.url,
         supabaseAnonKey: cfg.anonKey,
-        discordWebhookUrl,
         githubRepo: settings.githubRepo,
         weeklyTargetHours: targetHrs,
       });
@@ -159,22 +158,17 @@ export function SettingsView({
     }
   };
 
-  const handleTestDiscord = async () => {
+  const handleTestNotification = async () => {
     setErrMsg(null);
     setNotice(null);
     try {
-      await api.updateAppSettings({
-        supabaseUrl: cfg.url,
-        supabaseAnonKey: cfg.anonKey,
-        discordWebhookUrl,
-        githubRepo: settings.githubRepo,
-        weeklyTargetHours,
-      });
-      await api.sendDiscordTest(
-        'HackTrack Connected',
-        'Studio tracking notifications are active for your project.'
+      await sendDesktopNotification(
+        'HackTrack Overlay Active',
+        'Notifications float over Godot, Blender, and your desktop without stealing focus.',
+        'chat',
+        'dashboard'
       );
-      setNotice('Sent test notification to Discord.');
+      setNotice('Displayed a test desktop overlay notification.');
     } catch (err) {
       setErrMsg(String(err));
     }
@@ -242,7 +236,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.7.0</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.8.0</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -370,35 +364,24 @@ export function SettingsView({
           </div>
         </div>
 
-        <div className="pt-3 border-t border-[#1D2F25] space-y-2">
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5 text-xs font-medium text-white">
-              <Bell className="w-3.5 h-3.5 text-[#34D399]" />
-              Discord Webhook (Optional)
-            </div>
+        <div className="pt-3 border-t border-[#1D2F25] flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-[#8CA89A]">
+            <Bell className="w-3.5 h-3.5 text-[#34D399]" />
+            <span>Native Windows notifications enabled for chat, feedback, bugs &amp; tasks</span>
             <button
               type="button"
-              onClick={handleTestDiscord}
-              className="text-[11px] text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+              onClick={handleTestNotification}
+              className="text-[11px] text-[#34D399] hover:text-[#6EE7B7] underline cursor-pointer ml-1"
             >
-              Send Test
+              Test
             </button>
           </div>
-          <div className="flex gap-2">
-            <input
-              type="url"
-              value={discordWebhookUrl}
-              onChange={(e) => setDiscordWebhookUrl(e.target.value)}
-              placeholder="https://discord.com/api/webhooks/..."
-              className="flex-1 h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
-            />
-            <button
-              type="submit"
-              className="h-8 flex items-center gap-1.5 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn shrink-0"
-            >
-              <Save className="w-3.5 h-3.5" /> Save &amp; Sync
-            </button>
-          </div>
+          <button
+            type="submit"
+            className="h-8 flex items-center gap-1.5 px-4 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn shrink-0"
+          >
+            <Save className="w-3.5 h-3.5" /> Save &amp; Sync
+          </button>
         </div>
       </form>
 

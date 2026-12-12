@@ -102,7 +102,7 @@ export function TrackerView({
   const nextCheckSecs = manualNextCheckInSeconds % 60;
 
   return (
-    <div className="space-y-3.5">
+    <div className="h-full min-h-[500px] flex flex-col gap-3.5">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -281,13 +281,13 @@ export function TrackerView({
       </div>
 
       {/* Personal Activity History + Collapsible Engine Log */}
-      <div className={`grid grid-cols-1 gap-5 ${showEngineLog ? 'xl:grid-cols-3' : ''}`}>
+      <div className={`flex-1 min-h-0 grid grid-cols-1 gap-4 ${showEngineLog ? 'xl:grid-cols-3' : ''}`}>
         <div
           className={`${
             showEngineLog ? 'xl:col-span-2' : ''
-          } rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface`}
+          } rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface flex flex-col min-h-0`}
         >
-          <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between gap-3">
+          <div className="px-5 py-3 border-b border-[#1D2F25] flex items-center justify-between gap-3 shrink-0">
             <div className="flex items-center gap-2.5">
               <h2 className="text-sm font-semibold text-white">Personal Activity History</h2>
               <span className="text-[11px] text-[#708C7D]">{sessions.length} recorded</span>
@@ -305,7 +305,7 @@ export function TrackerView({
               Engine Log
             </button>
           </div>
-          <div className="divide-y divide-[#192920] max-h-[calc(100vh-23rem)] overflow-y-auto">
+          <div className="divide-y divide-[#192920] flex-1 min-h-0 overflow-y-auto">
             {sessions.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#607C6D]">
                 No sessions yet. Open an approved Godot or Blender project, or start a manual
@@ -446,12 +446,12 @@ export function TrackerView({
 
         {/* Collapsible Engine Log */}
         {showEngineLog && (
-          <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface">
-            <div className="px-4 py-3.5 border-b border-[#1D2F25]">
+          <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface flex flex-col min-h-0">
+            <div className="px-4 py-3 border-b border-[#1D2F25] shrink-0">
               <h2 className="text-sm font-semibold text-white">Engine Log</h2>
               <p className="text-[11px] text-[#708C7D]">Local-only state transitions</p>
             </div>
-            <div className="divide-y divide-[#192920] max-h-[calc(100vh-23rem)] overflow-y-auto">
+            <div className="divide-y divide-[#192920] flex-1 min-h-0 overflow-y-auto">
               {activityLog.length === 0 ? (
                 <div className="p-6 text-center text-xs text-[#607C6D]">
                   No transitions logged yet.

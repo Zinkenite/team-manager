@@ -15,6 +15,7 @@ import type {
   GitRepoStatus,
   LocalGitIdentity,
   ManualEntryInput,
+  OverlayNotificationPayload,
   RoadmapMilestone,
   StudioTask,
   TaskBoard,
@@ -78,12 +79,11 @@ export const api = {
     invoke<string>('export_blender_bridge_to_folder', { folderPath }),
   getBlenderAddonSource: () => invoke<string>('get_blender_addon_source'),
 
-  // Settings, Auth, Sync & Discord
+  // Settings, Auth & Sync
   getAppSettings: () => invoke<AppSettings>('get_app_settings'),
   updateAppSettings: (args: {
     supabaseUrl: string;
     supabaseAnonKey: string;
-    discordWebhookUrl: string;
     githubRepo: string;
     weeklyTargetHours: number;
   }) => invoke<AppSettings>('update_app_settings', args),
@@ -91,8 +91,6 @@ export const api = {
   saveAuthSession: (auth: AuthSessionPayload) => invoke<void>('save_auth_session', { auth }),
   clearAuthSession: () => invoke<void>('clear_auth_session'),
   triggerSyncNow: () => invoke<number>('trigger_sync_now'),
-  sendDiscordTest: (title: string, message: string) =>
-    invoke<void>('send_discord_test', { title, message }),
 
   // Studio Collaboration
   listBoards: () => invoke<TaskBoard[]>('list_boards'),
@@ -140,4 +138,16 @@ export const api = {
     invoke<string>('git_clone_repo', { remoteUrl, targetParentDir, normalizedUrl }),
   openFolderInExplorer: (path: string) => invoke<void>('open_folder_in_explorer', { path }),
   getLocalGitIdentity: () => invoke<LocalGitIdentity>('get_local_git_identity'),
+
+  // Floating Always-On-Top Desktop Notification Overlay
+  showDesktopOverlay: (args: {
+    title: string;
+    body: string;
+    kind: string;
+    section: string;
+  }) => invoke<void>('show_desktop_overlay', args),
+  getPendingOverlayNotification: () =>
+    invoke<OverlayNotificationPayload | null>('get_pending_overlay_notification'),
+  hideDesktopOverlay: () => invoke<void>('hide_desktop_overlay'),
+  focusMainOnSection: (section: string) => invoke<void>('focus_main_on_section', { section }),
 };

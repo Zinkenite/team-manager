@@ -260,9 +260,9 @@ export function ReportsView({
   const visibleRows = showAllRows ? filtered : filtered.slice(0, 30);
 
   return (
-    <div className="space-y-3.5">
+    <div className="h-full min-h-[560px] flex flex-col gap-3.5">
       {/* Header & Filters */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Team Reports</h1>
           <p className="text-xs text-[#779384] mt-0.5">
@@ -331,7 +331,7 @@ export function ReportsView({
       </div>
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Total Tracked Time</span>
@@ -400,9 +400,9 @@ export function ReportsView({
       </div>
 
       {/* Main Breakdown: By Team Member + By Tool */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 flex-1 min-h-[165px]">
         {/* By Team Member */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 space-y-2.5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex flex-col gap-2.5 min-h-0">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">By Team Member</h2>
             {memberFilter !== 'all' && (
@@ -419,7 +419,7 @@ export function ReportsView({
           {byMember.length === 0 ? (
             <div className="text-xs text-[#607C6D]">No team members found.</div>
           ) : (
-            <div className="space-y-2.5">
+            <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-0.5">
               {byMember.map((m) => {
                 const sharePct =
                   rangeTotalSeconds > 0 ? Math.round((m.seconds / rangeTotalSeconds) * 100) : 0;
@@ -502,7 +502,7 @@ export function ReportsView({
         </div>
 
         {/* By Tool */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 space-y-3">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex flex-col gap-3 min-h-0">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">By Tool</h2>
             <span className="text-[11px] text-[#6E8A7B]">Color-coded split</span>
@@ -549,7 +549,7 @@ export function ReportsView({
 
       {/* Daily Trend Chart (7d / 30d) */}
       {dailyTrend.length > 0 && (
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 shrink-0">
           <div className="flex items-center justify-between mb-2.5">
             <div>
               <h2 className="text-sm font-semibold text-white">
@@ -631,8 +631,8 @@ export function ReportsView({
       )}
 
       {/* Session Log Table */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
-        <div className="flex items-center justify-between mb-2.5">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex-1 min-h-[145px] flex flex-col">
+        <div className="flex items-center justify-between mb-2.5 shrink-0">
           <div>
             <h2 className="text-sm font-semibold text-white">Session Log</h2>
             <p className="text-xs text-[#708C7D]">
@@ -656,7 +656,7 @@ export function ReportsView({
             No sessions recorded for this filter.
           </div>
         ) : (
-          <div className="overflow-x-auto">
+          <div className="flex-1 min-h-0 overflow-auto">
             <table className="w-full text-left border-collapse text-xs">
               <thead>
                 <tr className="border-b border-[#1D2F25] text-[11px] text-[#6E8A7B]">

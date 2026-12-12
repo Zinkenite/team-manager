@@ -229,35 +229,4 @@ impl SyncService {
             .update_sync_meta(Some(Utc::now().to_rfc3339()), None);
         Ok(synced_count)
     }
-
-    pub async fn send_discord_notification(&self, title: &str, message: &str) -> Result<(), String> {
-        let settings = self.db.get_app_settings()?;
-        let webhook = settings.discord_webhook_url.trim().to_string();
-        if webhook.is_empty() {
-            return Err("No Discord webhook URL configured in Settings".to_string());
-        }
-
-        let payload = json!({
-            "username": "HackTrack",
-            "embeds": [{
-                "title": title,
-                "description": message,
-                "color": 1096065,
-                "timestamp": Utc::now().to_rfc3339()
-            }]
-        });
-
-        let resp = self
-            .http
-            .post(&webhook)
-            .json(&payload)
-            .send()
-            .await
-            .map_err(|e| format!("Failed sending Discord webhook: {e}"))?;
-
-        if !resp.status().is_success() {
-            return Err(format!("Discord returned HTTP {}", resp.status()));
-        }
-        Ok(())
-    }
 }

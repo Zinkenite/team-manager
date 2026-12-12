@@ -8,6 +8,7 @@ import {
   FolderGit2,
   GitBranch,
   LayoutDashboard,
+  MessageSquare,
   MessageSquarePlus,
   Pause,
   Play,
@@ -33,6 +34,7 @@ interface SidebarProps {
     tasks: number;
     bugs: number;
     feedback: number;
+    chat: number;
     github: number;
   };
   onOpenContextMenu: (menu: ContextMenuState) => void;
@@ -44,13 +46,14 @@ const NAV_GROUPS: Array<{
     id: NavSection;
     label: string;
     icon: typeof Activity;
-    badgeKey?: 'tasks' | 'bugs' | 'feedback' | 'github';
+    badgeKey?: 'tasks' | 'bugs' | 'feedback' | 'chat' | 'github';
   }>;
 }> = [
   {
     label: 'Studio',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'chat', label: 'Chat', icon: MessageSquare, badgeKey: 'chat' },
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },
       { id: 'feedback', label: 'Feedback', icon: MessageSquarePlus, badgeKey: 'feedback' },

@@ -291,7 +291,6 @@ impl Database {
             team_name: get("team_name"),
             access_token: get("access_token"),
             refresh_token: get("refresh_token"),
-            discord_webhook_url: get("discord_webhook_url").unwrap_or_default(),
             github_repo: get("github_repo").unwrap_or_default(),
             weekly_target_hours: get("weekly_target_hours")
                 .and_then(|v| v.parse::<f64>().ok())

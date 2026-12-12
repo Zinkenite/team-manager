@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { listen } from '@tauri-apps/api/event';
 import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
@@ -10,17 +11,25 @@ import { DashboardView } from './views/DashboardView';
 import { TasksView } from './views/TasksView';
 import { BugsView } from './views/BugsView';
 import { FeedbackView } from './views/FeedbackView';
+import { ChatView } from './views/ChatView';
 import { GitHubView } from './views/GitHubView';
 import { TeamView } from './views/TeamView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
 import { api, isTauriRuntime } from './lib/tauri';
+import {
+  isAssignedToMeOrAll,
+  isMentionedInMessage,
+  sendDesktopNotification,
+} from './lib/notifications';
 import { checkForAppUpdate, installAppUpdate, type UpdateInfo } from './lib/updater';
 import {
   DEFAULT_BOARD_COLUMNS,
   deleteCloudRow,
+  editCloudChatMessage,
   fetchCloudBoards,
   fetchCloudBugs,
+  fetchCloudChatMessages,
   fetchCloudFeedback,
   fetchCloudProjects,
   fetchCloudTasks,
@@ -37,14 +46,17 @@ import {
   pushCloudRepo,
   pushCloudTask,
   resolveSupabaseConfig,
+  sendCloudChatMessage,
   updateCloudProfile,
 } from './lib/supabase';
 import type {
   ActivityLogEntry,
+  AppNotification,
   AppSettings,
   ApprovedProject,
   BlenderBridgeStatus,
   BugReport,
+  ChatMessage,
   FeedbackItem,
   GitCommitEntry,
   GitRepoStatus,
@@ -88,7 +100,6 @@ const DEFAULT_SETTINGS: AppSettings = {
   teamName: null,
   accessToken: null,
   refreshToken: null,
-  discordWebhookUrl: '',
   githubRepo: '',
   weeklyTargetHours: 20,
   autostartEnabled: false,
@@ -97,6 +108,9 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 export function App() {
   const [section, setSection] = useState<NavSection>('dashboard');
+  const sectionRef = useRef<NavSection>('dashboard');
+  sectionRef.current = section;
+
   const [bootLoaded, setBootLoaded] = useState(false);
   const [status, setStatus] = useState<TrackerStatus>(DEFAULT_STATUS);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -111,9 +125,22 @@ export function App() {
   const [activityLog, setActivityLog] = useState<ActivityLogEntry[]>([]);
   const [blenderStatus, setBlenderStatus] = useState<BlenderBridgeStatus | null>(null);
   const [boards, setBoards] = useState<TaskBoard[]>([]);
+  const boardsRef = useRef<TaskBoard[]>([]);
+  boardsRef.current = boards;
+
   const [tasks, setTasks] = useState<StudioTask[]>([]);
+  const tasksMapRef = useRef<Map<string, StudioTask>>(new Map());
+  useEffect(() => {
+    tasksMapRef.current = new Map(tasks.map((t) => [t.id, t]));
+  }, [tasks]);
+
   const [bugs, setBugs] = useState<BugReport[]>([]);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
+  const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const [unreadChatCount, setUnreadChatCount] = useState(0);
+  const [notifications, setNotifications] = useState<AppNotification[]>([]);
+  const recentLocalMutationsRef = useRef<Map<string, number>>(new Map());
+
   const [livePresence, setLivePresence] = useState<LivePresenceMember[]>([]);
   const [roster, setRoster] = useState<TeamMemberProfile[]>([]);
   const [cloudTimeEntries, setCloudTimeEntries] = useState<TeamTimeEntry[]>([]);
@@ -149,6 +176,70 @@ export function App() {
     setTimeout(() => {
       setToast((prev) => (prev === message ? null : prev));
     }, 3200);
+  }, []);
+
+  const markLocalMutation = useCallback((id: string) => {
+    const now = Date.now();
+    recentLocalMutationsRef.current.set(id, now);
+    // Prune entries older than 15s
+    for (const [k, ts] of recentLocalMutationsRef.current.entries()) {
+      if (now - ts > 15000) recentLocalMutationsRef.current.delete(k);
+    }
+  }, []);
+
+  const isRecentLocalMutation = useCallback((id: string) => {
+    const ts = recentLocalMutationsRef.current.get(id);
+    return Boolean(ts && Date.now() - ts < 10000);
+  }, []);
+
+  const isDoneStatus = useCallback((statusId: string, boardId: string | null) => {
+    const clean = (statusId || '').trim().toLowerCase();
+    if (clean === 'done') return true;
+    const b = boardsRef.current.find((x) => x.id === boardId) ?? boardsRef.current[0];
+    const col = b?.columns.find((c) => c.id === statusId);
+    return Boolean(col && /\b(done|complete|completed)\b/i.test(col.title));
+  }, []);
+
+  const dispatchNotification = useCallback(
+    (title: string, body: string, kind: AppNotification['kind'], targetSection: NavSection) => {
+      const notif: AppNotification = {
+        id: crypto.randomUUID(),
+        title,
+        body,
+        kind,
+        section: targetSection,
+        createdAt: new Date().toISOString(),
+        read: false,
+      };
+      setNotifications((prev) => [notif, ...prev].slice(0, 50));
+      void sendDesktopNotification(title, body, kind, targetSection);
+    },
+    []
+  );
+
+  // Clear unread chat count whenever user views Chat
+  useEffect(() => {
+    if (section === 'chat') {
+      setUnreadChatCount(0);
+    }
+  }, [section]);
+
+  // Listen to navigation requests triggered by clicking the floating desktop overlay
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    listen<string>('app:navigate', (ev) => {
+      const target = ev.payload as NavSection;
+      if (target) {
+        setForcedProjectMode(null);
+        setSection(target);
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
   }, []);
 
   const sb = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
@@ -251,6 +342,7 @@ export function App() {
         cloudBugs,
         cloudFb,
         cloudEntries,
+        cloudChat,
       ] = await Promise.all([
         fetchTeamPresence(resolved.url, resolved.anonKey, activeCfg.teamId),
         fetchTeamRoster(resolved.url, resolved.anonKey, activeCfg.teamId),
@@ -260,6 +352,7 @@ export function App() {
         fetchCloudBugs(resolved.url, resolved.anonKey, activeCfg.teamId),
         fetchCloudFeedback(resolved.url, resolved.anonKey, activeCfg.teamId),
         fetchCloudTimeEntries(resolved.url, resolved.anonKey, activeCfg.teamId),
+        fetchCloudChatMessages(resolved.url, resolved.anonKey, activeCfg.teamId),
       ]);
 
       setLivePresence(presence);
@@ -269,6 +362,7 @@ export function App() {
       setTasks(cloudTasks);
       setBugs(cloudBugs);
       setFeedback(cloudFb);
+      setChatMessages(cloudChat);
 
       if (cloudProjs.length > 0 && isTauriRuntime()) {
         await api.syncCloudProjectsToLocal(cloudProjs);
@@ -455,22 +549,109 @@ export function App() {
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'tasks', filter: teamFilter },
-        () => {
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | null;
+          const rowId = row?.id ? String(row.id) : '';
+          const myName = settingsRef.current.userDisplayName || '';
+          if (row && rowId && !isRecentLocalMutation(rowId)) {
+            const title = String(row.title ?? 'Untitled task');
+            const assignee = String(row.assignee_name ?? 'Unassigned');
+            const newStatus = String(row.status ?? '');
+            const boardId = row.board_id ? String(row.board_id) : null;
+
+            if (payload.eventType === 'INSERT') {
+              if (isAssignedToMeOrAll(assignee, myName)) {
+                dispatchNotification(
+                  'New Task Assigned',
+                  `${title} (${assignee})`,
+                  'task',
+                  'tasks'
+                );
+              }
+            } else if (payload.eventType === 'UPDATE') {
+              const prev = tasksMapRef.current.get(rowId);
+              if (
+                prev &&
+                !isDoneStatus(prev.status, prev.boardId) &&
+                isDoneStatus(newStatus, boardId)
+              ) {
+                dispatchNotification(
+                  'Task Completed',
+                  `"${title}" was moved to Done`,
+                  'task',
+                  'tasks'
+                );
+              }
+            }
+          }
           void fetchCloudTasks(sb.url, sb.anonKey, teamId).then(setTasks);
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'bugs', filter: teamFilter },
-        () => {
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | null;
+          const rowId = row?.id ? String(row.id) : '';
+          const myName = settingsRef.current.userDisplayName || '';
+          if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
+            const assignee = String(row.assignee_name ?? 'Unassigned');
+            if (isAssignedToMeOrAll(assignee, myName)) {
+              const sev = String(row.severity ?? 'bug').toUpperCase();
+              dispatchNotification(
+                'New Bug Assigned',
+                `[${sev}] ${String(row.title ?? 'Bug report')}`,
+                'bug',
+                'bugs'
+              );
+            }
+          }
           void fetchCloudBugs(sb.url, sb.anonKey, teamId).then(setBugs);
         }
       )
       .on(
         'postgres_changes',
         { event: '*', schema: 'public', table: 'feedback_items', filter: teamFilter },
-        () => {
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | null;
+          const rowId = row?.id ? String(row.id) : '';
+          if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
+            const author = String(row.author_name ?? 'Teammate');
+            dispatchNotification(
+              'New Feedback Posted',
+              `${author}: ${String(row.title ?? '')}`,
+              'feedback',
+              'feedback'
+            );
+          }
           void fetchCloudFeedback(sb.url, sb.anonKey, teamId).then(setFeedback);
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'chat_messages', filter: teamFilter },
+        (payload) => {
+          const row = payload.new as Record<string, unknown> | null;
+          if (payload.eventType === 'INSERT' && row) {
+            const senderId = String(row.user_id ?? '');
+            const rowId = String(row.id ?? '');
+            if (senderId && senderId !== userId && !isRecentLocalMutation(rowId)) {
+              const author = String(row.author_name ?? 'Teammate');
+              const body = String(row.body ?? '');
+              const myName = settingsRef.current.userDisplayName || '';
+              const mentioned = isMentionedInMessage(body, myName);
+              if (sectionRef.current !== 'chat') {
+                setUnreadChatCount((c) => c + 1);
+              }
+              dispatchNotification(
+                mentioned ? `@Mention from ${author}` : `${author} in Chat`,
+                body,
+                'chat',
+                'chat'
+              );
+            }
+          }
+          void fetchCloudChatMessages(sb.url, sb.anonKey, teamId).then(setChatMessages);
         }
       )
       .on(
@@ -542,7 +723,18 @@ export function App() {
     return () => {
       client.removeChannel(channel);
     };
-  }, [isTeamCloudActive, sb.url, sb.anonKey, settings.teamId, settings.userId, syncFromTeamCloud, showToast]);
+  }, [
+    isTeamCloudActive,
+    sb.url,
+    sb.anonKey,
+    settings.teamId,
+    settings.userId,
+    syncFromTeamCloud,
+    showToast,
+    isRecentLocalMutation,
+    isDoneStatus,
+    dispatchNotification,
+  ]);
 
   // ============================================================================
   // Single-Source-of-Truth Team Channel Handlers (Supabase direct + optimistic UI)
@@ -581,6 +773,7 @@ export function App() {
       id: task.id || crypto.randomUUID(),
       createdAt: task.createdAt || new Date().toISOString(),
     };
+    markLocalMutation(saved.id);
     setTasks((prev) => {
       const exists = prev.some((t) => t.id === saved.id);
       return exists ? prev.map((t) => (t.id === saved.id ? saved : t)) : [saved, ...prev];
@@ -593,6 +786,7 @@ export function App() {
   };
 
   const removeTask = async (id: string) => {
+    markLocalMutation(id);
     setTasks((prev) => prev.filter((t) => t.id !== id));
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'tasks', id);
@@ -607,6 +801,7 @@ export function App() {
       id: bug.id || crypto.randomUUID(),
       createdAt: bug.createdAt || new Date().toISOString(),
     };
+    markLocalMutation(saved.id);
     setBugs((prev) => {
       const exists = prev.some((b) => b.id === saved.id);
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [saved, ...prev];
@@ -619,6 +814,7 @@ export function App() {
   };
 
   const removeBug = async (id: string) => {
+    markLocalMutation(id);
     setBugs((prev) => prev.filter((b) => b.id !== id));
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'bugs', id);
@@ -633,6 +829,7 @@ export function App() {
       id: item.id || crypto.randomUUID(),
       createdAt: item.createdAt || new Date().toISOString(),
     };
+    markLocalMutation(saved.id);
     setFeedback((prev) => {
       const exists = prev.some((f) => f.id === saved.id);
       return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
@@ -645,6 +842,7 @@ export function App() {
   };
 
   const reorderFeedbackItems = async (reordered: FeedbackItem[]) => {
+    for (const f of reordered) markLocalMutation(f.id);
     setFeedback(reordered);
     if (isTeamCloudActive && settings.teamId) {
       await Promise.all(
@@ -656,11 +854,55 @@ export function App() {
   };
 
   const removeFeedback = async (id: string) => {
+    markLocalMutation(id);
     setFeedback((prev) => prev.filter((f) => f.id !== id));
     if (isTeamCloudActive) {
       await deleteCloudRow(sb.url, sb.anonKey, 'feedback_items', id);
     } else {
       await api.deleteFeedback(id);
+    }
+  };
+
+  // Team Chat Handlers
+  const handleSendChatMessage = async (body: string) => {
+    if (!settings.teamId || !settings.userId) return;
+    const msg: ChatMessage = {
+      id: crypto.randomUUID(),
+      teamId: settings.teamId,
+      userId: settings.userId,
+      authorName: settings.userDisplayName || 'Studio Dev',
+      body,
+      editedAt: null,
+      createdAt: new Date().toISOString(),
+    };
+    markLocalMutation(msg.id);
+    setChatMessages((prev) => [...prev, msg]);
+    try {
+      await sendCloudChatMessage(sb.url, sb.anonKey, msg);
+    } catch (err) {
+      setChatMessages((prev) => prev.filter((m) => m.id !== msg.id));
+      showToast(`Failed to send message: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleEditChatMessage = async (id: string, body: string) => {
+    const editedAt = new Date().toISOString();
+    markLocalMutation(id);
+    setChatMessages((prev) => prev.map((m) => (m.id === id ? { ...m, body, editedAt } : m)));
+    try {
+      await editCloudChatMessage(sb.url, sb.anonKey, id, body, editedAt);
+    } catch (err) {
+      showToast(`Failed to edit message: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  const handleDeleteChatMessage = async (id: string) => {
+    markLocalMutation(id);
+    setChatMessages((prev) => prev.filter((m) => m.id !== id));
+    try {
+      await deleteCloudRow(sb.url, sb.anonKey, 'chat_messages', id);
+    } catch (err) {
+      showToast(`Failed to delete message: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
 
@@ -700,6 +942,8 @@ export function App() {
     setTasks([]);
     setBugs([]);
     setFeedback([]);
+    setChatMessages([]);
+    setUnreadChatCount(0);
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
@@ -729,6 +973,8 @@ export function App() {
     setTasks([]);
     setBugs([]);
     setFeedback([]);
+    setChatMessages([]);
+    setUnreadChatCount(0);
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
@@ -1025,6 +1271,17 @@ export function App() {
         projectName={settings.teamName}
         activeTeamId={settings.teamId}
         userProjects={userProjects}
+        notifications={notifications}
+        onClickNotification={(n) => {
+          setNotifications((prev) =>
+            prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))
+          );
+          setForcedProjectMode(null);
+          setSection(n.section);
+        }}
+        onMarkAllNotificationsRead={() =>
+          setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
+        }
         onSwitchProject={isReadyWorkspace ? (p) => void handleSwitchProject(p) : undefined}
         onStartCreateProject={
           isReadyWorkspace
@@ -1127,13 +1384,14 @@ export function App() {
               tasks: tasks.filter((t) => t.status !== 'done').length,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
               feedback: feedback.filter((f) => !f.convertedTaskId).length,
+              chat: unreadChatCount,
               github: (gitStatus?.changes.length ?? 0) + (gitStatus?.behind ?? 0),
             }}
             onOpenContextMenu={setContextMenu}
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <main className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg">
+            <main className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg flex flex-col min-h-0">
               {section === 'tracker' && (
                 <TrackerView
                   status={status}
@@ -1219,6 +1477,21 @@ export function App() {
                   onDeleteItem={removeFeedback}
                   onConvertToTask={handleConvertFeedbackToTask}
                   onOpenContextMenu={setContextMenu}
+                />
+              )}
+
+              {section === 'chat' && (
+                <ChatView
+                  projectName={settings.teamName || 'Team'}
+                  messages={chatMessages}
+                  roster={roster}
+                  currentUserId={settings.userId}
+                  currentUserName={currentUserName}
+                  onSendMessage={handleSendChatMessage}
+                  onEditMessage={handleEditChatMessage}
+                  onDeleteMessage={handleDeleteChatMessage}
+                  onOpenContextMenu={setContextMenu}
+                  onToast={showToast}
                 />
               )}
 

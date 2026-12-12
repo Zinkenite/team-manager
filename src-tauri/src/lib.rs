@@ -53,6 +53,7 @@ pub fn run() {
         .manage(blender_state)
         .manage(tracker_state)
         .manage(sync_state)
+        .manage(commands::OverlayNotificationState(std::sync::Mutex::new(None)))
         .setup(move |app| {
             // Enable Windows login autostart by default on first launch
             if db_setup.get_setting("autostart_initialized").ok().flatten().as_deref() != Some("true") {
@@ -115,7 +116,6 @@ pub fn run() {
             commands::save_auth_session,
             commands::clear_auth_session,
             commands::trigger_sync_now,
-            commands::send_discord_test,
             commands::list_boards,
             commands::upsert_board,
             commands::delete_board,
@@ -146,6 +146,10 @@ pub fn run() {
             commands::git_clone_repo,
             commands::open_folder_in_explorer,
             commands::get_local_git_identity,
+            commands::show_desktop_overlay,
+            commands::get_pending_overlay_notification,
+            commands::hide_desktop_overlay,
+            commands::focus_main_on_section,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HackTrack");

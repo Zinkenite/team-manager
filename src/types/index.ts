@@ -131,7 +131,6 @@ export interface AppSettings {
   teamName: string | null;
   accessToken: string | null;
   refreshToken?: string | null;
-  discordWebhookUrl: string;
   githubRepo: string;
   weeklyTargetHours: number;
   autostartEnabled: boolean;
@@ -314,12 +313,41 @@ export interface GitCommitEntry {
   files: string[];
 }
 
+export interface ChatMessage {
+  id: string;
+  teamId: string;
+  userId: string;
+  authorName: string;
+  body: string;
+  editedAt: string | null;
+  createdAt: string;
+}
+
+export interface AppNotification {
+  id: string;
+  title: string;
+  body: string;
+  kind: 'bug' | 'feedback' | 'task' | 'chat';
+  section: NavSection;
+  createdAt: string;
+  read: boolean;
+}
+
+export interface OverlayNotificationPayload {
+  id: string;
+  title: string;
+  body: string;
+  kind: 'bug' | 'feedback' | 'task' | 'chat' | string;
+  section: string;
+}
+
 export type NavSection =
   | 'tracker'
   | 'dashboard'
   | 'tasks'
   | 'bugs'
   | 'feedback'
+  | 'chat'
   | 'github'
   | 'team'
   | 'reports'

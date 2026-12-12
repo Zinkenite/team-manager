@@ -46,7 +46,7 @@ export function BugsView({
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const assigneeOptions = useMemo(() => {
-    const names = new Set<string>(['Unassigned', currentUserName]);
+    const names = new Set<string>(['Unassigned', 'All', currentUserName]);
     for (const m of roster) {
       if (m.displayName) names.add(m.displayName);
     }
@@ -125,8 +125,8 @@ export function BugsView({
   };
 
   return (
-    <div className="space-y-3">
-      <div className="flex flex-wrap items-center justify-between gap-3">
+    <div className="h-full min-h-[480px] flex flex-col gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Bugs Channel</h1>
           <p className="text-xs text-[#779384] mt-0.5">
@@ -174,7 +174,7 @@ export function BugsView({
       {/* Zero-Modal Inline Quick-Report Bar */}
       <form
         onSubmit={handleQuickCreate}
-        className="rounded-xl ht-bar px-3.5 py-2 flex items-center gap-2 pixel-surface"
+        className="shrink-0 rounded-xl ht-bar px-3.5 py-2 flex items-center gap-2 pixel-surface"
       >
         <Plus className="w-4 h-4 text-[#34D399] shrink-0" />
         <input
@@ -215,9 +215,9 @@ export function BugsView({
         </button>
       </form>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* Bug list */}
-        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] divide-y divide-[#1A2B22] max-h-[calc(100vh-12.5rem)] overflow-y-auto pixel-surface">
+        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] divide-y divide-[#1A2B22] h-full min-h-0 overflow-y-auto pixel-surface">
           {filteredBugs.length === 0 ? (
             <div className="p-8 text-center text-xs text-[#607C6D]">
               {bugs.length === 0
@@ -317,7 +317,7 @@ export function BugsView({
         </div>
 
         {/* Clean Single Description + Threaded Discussion */}
-        <div className="lg:col-span-3 rounded-xl bg-[#101814] border border-[#1F3228] p-4 flex flex-col justify-between min-h-[360px] max-h-[calc(100vh-12.5rem)] overflow-y-auto pixel-surface">
+        <div className="lg:col-span-3 rounded-xl bg-[#101814] border border-[#1F3228] p-4 flex flex-col justify-between h-full min-h-0 overflow-y-auto pixel-surface">
           {selected ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3 flex-wrap">

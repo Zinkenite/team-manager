@@ -60,7 +60,7 @@ interface TeamViewProps {
   onToast: (message: string) => void;
 }
 
-/** Extracts a HACK-XXXX-XXXX code even if someone pastes a full Discord invite sentence. */
+/** Extracts a HACK-XXXX-XXXX code even if someone pastes a full invite message. */
 function extractInviteCode(raw: string): string {
   const match = raw.toUpperCase().match(/HACK-[A-Z0-9]{4}-[A-Z0-9]{4}/);
   if (match) return match[0];
@@ -97,7 +97,7 @@ export function TeamView({
   // Active project state
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [copiedDiscord, setCopiedDiscord] = useState(false);
+  const [copiedInviteMsg, setCopiedInviteMsg] = useState(false);
   const [addRepoUrl, setAddRepoUrl] = useState('');
   const [kickTarget, setKickTarget] = useState<TeamMemberProfile | null>(null);
   const [kicking, setKicking] = useState(false);
@@ -152,7 +152,6 @@ export function TeamView({
       await api.updateAppSettings({
         supabaseUrl: cfg.url,
         supabaseAnonKey: cfg.anonKey,
-        discordWebhookUrl: settings.discordWebhookUrl,
         githubRepo: settings.githubRepo,
         weeklyTargetHours: settings.weeklyTargetHours || 20,
       });
@@ -473,13 +472,13 @@ export function TeamView({
     setTimeout(() => setCopiedCode(false), 2000);
   };
 
-  const handleCopyDiscordInvite = async () => {
+  const handleCopyInviteMessage = async () => {
     if (!inviteCode) return;
-    const msg = `Join **${settings.teamName || 'our project'}** in HackTrack with invite code: \`${inviteCode}\``;
+    const msg = `Join ${settings.teamName || 'our project'} in HackTrack with invite code: ${inviteCode}`;
     await navigator.clipboard.writeText(msg);
-    setCopiedDiscord(true);
-    onToast('Copied Discord invite message!');
-    setTimeout(() => setCopiedDiscord(false), 2200);
+    setCopiedInviteMsg(true);
+    onToast('Copied invite message!');
+    setTimeout(() => setCopiedInviteMsg(false), 2200);
   };
 
   const handleRotateCode = async () => {
@@ -793,7 +792,7 @@ export function TeamView({
                   className="w-full h-9 rounded-lg ht-input px-3 text-xs font-mono text-white tracking-wide"
                 />
                 <p className="text-[11px] text-[#668273] mt-1.5">
-                  Paste the invite code (or the whole Discord invite message) from your teammate.
+                  Paste the invite code (or full invite message) from your teammate.
                 </p>
               </div>
 
@@ -870,11 +869,11 @@ export function TeamView({
               {copiedCode ? 'Copied Code!' : 'Copy Invite Code'}
             </button>
             <button
-              onClick={handleCopyDiscordInvite}
+              onClick={handleCopyInviteMessage}
               disabled={!inviteCode}
               className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2C493A] disabled:opacity-40 text-xs text-[#CFE2D8] cursor-pointer"
             >
-              {copiedDiscord ? 'Copied Message!' : 'Copy Discord Invite'}
+              {copiedInviteMsg ? 'Copied Message!' : 'Copy Invite Message'}
             </button>
             {isOwner && (
               <button

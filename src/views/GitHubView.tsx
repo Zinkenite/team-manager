@@ -393,9 +393,9 @@ export function GitHubView({
   const isBusy = Boolean(busyAction) || loading;
 
   return (
-    <div className="space-y-3.5">
+    <div className="h-full min-h-[500px] flex flex-col gap-3.5">
       {/* Top Sync Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2.5">
             <h1 className="text-xl font-semibold tracking-tight text-white">GitHub</h1>
@@ -535,9 +535,9 @@ export function GitHubView({
       )}
 
       {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
         {/* Left Column: Local Changes & Commit & Push */}
-        <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 flex flex-col gap-3">
+        <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 flex flex-col gap-3 h-full min-h-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Local Changes</h2>
@@ -571,7 +571,7 @@ export function GitHubView({
               </div>
             </div>
           ) : (
-            <div className="space-y-1 max-h-[calc(100vh-24rem)] overflow-y-auto pr-0.5">
+            <div className="space-y-1 flex-1 min-h-0 overflow-y-auto pr-0.5">
               {gitStatus.changes.map((file) => {
                 const checked = selectedFiles.has(file.path);
                 const badge = STATUS_BADGE[file.status] ?? STATUS_BADGE.M;
@@ -784,7 +784,7 @@ export function GitHubView({
         </div>
 
         {/* Right Column: Team Commit Feed */}
-        <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 space-y-2.5">
+        <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 flex flex-col gap-2.5 h-full min-h-0">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <GitCommit className="w-4 h-4 text-[#34D399]" />
@@ -798,7 +798,7 @@ export function GitHubView({
           {commits.length === 0 ? (
             <div className="text-xs text-[#607C6D] py-8 text-center">No commits yet.</div>
           ) : (
-            <div className="space-y-1.5 max-h-[calc(100vh-12rem)] overflow-y-auto pr-0.5">
+            <div className="space-y-1.5 flex-1 min-h-0 overflow-y-auto pr-0.5">
               {commits.map((c) => {
                 const isExpanded = expandedCommit === c.hash;
                 return (

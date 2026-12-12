@@ -7,6 +7,7 @@ import {
   FolderGit2,
   GitBranch,
   LayoutDashboard,
+  MessageSquare,
   MessageSquarePlus,
   Pause,
   RefreshCw,
@@ -48,6 +49,7 @@ export function CommandPalette({
     () => [
       { id: 'tracker', label: 'Go to Live Tracker', hint: 'Tracking', icon: Activity, action: () => onNavigate('tracker') },
       { id: 'dashboard', label: 'Go to Dashboard', hint: 'Overview', icon: LayoutDashboard, action: () => onNavigate('dashboard') },
+      { id: 'chat', label: 'Go to Team Chat', hint: 'Messages & @mentions', icon: MessageSquare, action: () => onNavigate('chat') },
       { id: 'tasks', label: 'Go to To-Do Boards', hint: 'Kanban', icon: CheckSquare, action: () => onNavigate('tasks') },
       { id: 'bugs', label: 'Go to Bugs Channel', hint: 'Issues', icon: Bug, action: () => onNavigate('bugs') },
       { id: 'feedback', label: 'Go to Feedback Channel', hint: 'Playtest', icon: MessageSquarePlus, action: () => onNavigate('feedback') },

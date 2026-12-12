@@ -3,6 +3,7 @@ import type {
   ApprovedProject,
   AuthSessionPayload,
   BugReport,
+  ChatMessage,
   FeedbackItem,
   LivePresenceMember,
   StudioTask,
@@ -692,7 +693,15 @@ export async function pushCloudTask(
 export async function deleteCloudRow(
   url: string,
   anonKey: string,
-  table: 'boards' | 'tasks' | 'bugs' | 'feedback_items' | 'milestones' | 'projects' | 'project_repos',
+  table:
+    | 'boards'
+    | 'tasks'
+    | 'bugs'
+    | 'feedback_items'
+    | 'milestones'
+    | 'projects'
+    | 'project_repos'
+    | 'chat_messages',
   id: string
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
@@ -849,4 +858,71 @@ export async function fetchCloudTimeEntries(
       repoIdentity: row.repo_identity ? String(row.repo_identity) : null,
     };
   });
+}
+
+// ============================================================================
+// Team Chat Messages (Realtime)
+// ============================================================================
+
+export async function fetchCloudChatMessages(
+  url: string,
+  anonKey: string,
+  teamId: string,
+  limit = 200
+): Promise<ChatMessage[]> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client || !teamId) return [];
+
+  const { data, error } = await client
+    .from('chat_messages')
+    .select('*')
+    .eq('team_id', teamId)
+    .order('created_at', { ascending: true })
+    .limit(limit);
+
+  if (error || !data) return [];
+
+  return data.map((row) => ({
+    id: String(row.id),
+    teamId: String(row.team_id),
+    userId: String(row.user_id),
+    authorName: String(row.author_name ?? 'Member'),
+    body: String(row.body ?? ''),
+    editedAt: row.edited_at ? String(row.edited_at) : null,
+    createdAt: String(row.created_at),
+  }));
+}
+
+export async function sendCloudChatMessage(
+  url: string,
+  anonKey: string,
+  msg: ChatMessage
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) return;
+  const { error } = await client.from('chat_messages').insert({
+    id: msg.id,
+    team_id: msg.teamId,
+    user_id: msg.userId,
+    author_name: msg.authorName,
+    body: msg.body,
+    created_at: msg.createdAt,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function editCloudChatMessage(
+  url: string,
+  anonKey: string,
+  id: string,
+  body: string,
+  editedAt: string
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) return;
+  const { error } = await client
+    .from('chat_messages')
+    .update({ body, edited_at: editedAt })
+    .eq('id', id);
+  if (error) throw new Error(error.message);
 }

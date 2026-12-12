@@ -1,7 +1,7 @@
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
-use tauri::{AppHandle, State};
+use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt;
 
 use crate::blender_ipc::BlenderBridge;
@@ -11,8 +11,8 @@ use crate::git_ops;
 use crate::models::{
     ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload,
     BlenderBridgeStatus, BugReport, FeedbackItem, GitCommitEntry, GitRepoInspection,
-    GitRepoStatus, LocalGitIdentity, ManualEntryInput, RoadmapMilestone, StudioTask, TaskBoard,
-    TimeSession, TrackerStatus,
+    GitRepoStatus, LocalGitIdentity, ManualEntryInput, OverlayNotificationPayload,
+    RoadmapMilestone, StudioTask, TaskBoard, TimeSession, TrackerStatus,
 };
 use crate::sync::SyncService;
 use crate::tracker::TrackerEngine;
@@ -180,7 +180,7 @@ pub fn get_blender_addon_source(blender: State<'_, Arc<BlenderBridge>>) -> Strin
 }
 
 // ----------------------------------------------------------------------------
-// Settings, Autostart, Auth, Sync & Discord
+// Settings, Autostart, Auth & Sync
 // ----------------------------------------------------------------------------
 
 #[tauri::command]
@@ -199,14 +199,12 @@ pub fn get_app_settings(
 pub fn update_app_settings(
     supabase_url: String,
     supabase_anon_key: String,
-    discord_webhook_url: String,
     github_repo: String,
     weekly_target_hours: f64,
     db: State<'_, Arc<Database>>,
 ) -> Result<AppSettings, String> {
     db.set_setting("supabase_url", supabase_url.trim())?;
     db.set_setting("supabase_anon_key", supabase_anon_key.trim())?;
-    db.set_setting("discord_webhook_url", discord_webhook_url.trim())?;
     db.set_setting("github_repo", github_repo.trim())?;
     db.set_setting("weekly_target_hours", &weekly_target_hours.to_string())?;
     db.get_app_settings()
@@ -244,15 +242,6 @@ pub fn clear_auth_session(db: State<'_, Arc<Database>>) -> Result<(), String> {
 #[tauri::command]
 pub async fn trigger_sync_now(sync: State<'_, Arc<SyncService>>) -> Result<usize, String> {
     sync.sync_once().await
-}
-
-#[tauri::command]
-pub async fn send_discord_test(
-    title: String,
-    message: String,
-    sync: State<'_, Arc<SyncService>>,
-) -> Result<(), String> {
-    sync.send_discord_notification(&title, &message).await
 }
 
 // ----------------------------------------------------------------------------
@@ -475,4 +464,110 @@ pub async fn get_local_git_identity() -> Result<LocalGitIdentity, String> {
     tauri::async_runtime::spawn_blocking(git_ops::get_local_git_identity)
         .await
         .map_err(|e| format!("Task join error: {e}"))
+}
+
+// ----------------------------------------------------------------------------
+// Floating Always-On-Top Desktop Notification Overlay
+// ----------------------------------------------------------------------------
+
+pub struct OverlayNotificationState(pub Mutex<Option<OverlayNotificationPayload>>);
+
+#[tauri::command]
+pub fn show_desktop_overlay(
+    app: AppHandle,
+    state: State<'_, OverlayNotificationState>,
+    title: String,
+    body: String,
+    kind: String,
+    section: String,
+) -> Result<(), String> {
+    let payload = OverlayNotificationPayload {
+        id: uuid::Uuid::new_v4().to_string(),
+        title,
+        body,
+        kind,
+        section,
+    };
+
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = Some(payload.clone());
+    }
+
+    let overlay_w = 368.0_f64;
+    let overlay_h = 104.0_f64;
+
+    // Position cleanly at bottom-right of the primary monitor above the Windows taskbar
+    let (pos_x, pos_y) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let scale = m.scale_factor();
+            let sw = m.size().width as f64 / scale;
+            let sh = m.size().height as f64 / scale;
+            let ox = m.position().x as f64 / scale;
+            let oy = m.position().y as f64 / scale;
+            (ox + sw - overlay_w - 18.0, oy + sh - overlay_h - 62.0)
+        })
+        .unwrap_or((1100.0, 680.0));
+
+    if let Some(existing) = app.get_webview_window("notification-overlay") {
+        let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
+            pos_x, pos_y,
+        )));
+        let _ = existing.set_always_on_top(true);
+        let _ = existing.show();
+        let _ = existing.emit("overlay:notify", &payload);
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(
+        &app,
+        "notification-overlay",
+        WebviewUrl::App("index.html?overlay=1".into()),
+    )
+    .title("HackTrack Notification")
+    .inner_size(overlay_w, overlay_h)
+    .position(pos_x, pos_y)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(false)
+    .build()
+    .map_err(|e| format!("Failed creating notification overlay: {e}"))?;
+
+    let _ = win.emit("overlay:notify", &payload);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_pending_overlay_notification(
+    state: State<'_, OverlayNotificationState>,
+) -> Option<OverlayNotificationPayload> {
+    state.0.lock().ok().and_then(|g| g.clone())
+}
+
+#[tauri::command]
+pub fn hide_desktop_overlay(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("notification-overlay") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn focus_main_on_section(app: AppHandle, section: String) -> Result<(), String> {
+    if let Some(overlay) = app.get_webview_window("notification-overlay") {
+        let _ = overlay.hide();
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.show();
+        let _ = main.unminimize();
+        let _ = main.set_focus();
+        let _ = main.emit("app:navigate", section);
+    }
+    Ok(())
 }

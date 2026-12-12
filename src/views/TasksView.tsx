@@ -137,7 +137,7 @@ export function TasksView({
   }, [tasks, search, onlyMine, currentUserName]);
 
   const assigneeOptions = useMemo(() => {
-    const names = new Set<string>(['Unassigned', currentUserName]);
+    const names = new Set<string>(['Unassigned', 'All', currentUserName]);
     for (const m of roster) {
       if (m.displayName) names.add(m.displayName);
     }
