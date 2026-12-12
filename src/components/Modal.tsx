@@ -21,13 +21,13 @@ export function Modal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
       <div
-        className={`w-full ${maxWidthClass} rounded-xl bg-[#13161F] border border-[#262B3D] shadow-2xl overflow-hidden`}
+        className={`w-full ${maxWidthClass} rounded-xl bg-[#111A15] border border-[#263F32] shadow-2xl overflow-hidden`}
       >
-        <div className="px-5 py-3.5 border-b border-[#202432] flex items-center justify-between">
+        <div className="px-5 py-3.5 border-b border-[#1F3228] flex items-center justify-between">
           <h3 className="text-sm font-semibold text-white">{title}</h3>
           <button
             onClick={onClose}
-            className="p-1 rounded-md text-[#858CA3] hover:text-white hover:bg-[#1E2230] transition-colors cursor-pointer"
+            className="p-1 rounded-md text-[#779384] hover:text-white hover:bg-[#1D2F25] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>

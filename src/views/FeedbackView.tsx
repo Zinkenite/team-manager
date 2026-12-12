@@ -148,7 +148,7 @@ export function FeedbackView({
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">Feedback Channel</h1>
-        <p className="text-xs text-[#858CA3] mt-0.5">
+        <p className="text-xs text-[#779384] mt-0.5">
           Type a playtest idea below and hit Enter · Drag items up or down to prioritize · Double-click to rename
         </p>
       </div>
@@ -156,20 +156,20 @@ export function FeedbackView({
       {/* Zero-Modal Inline Quick-Post Bar */}
       <form
         onSubmit={handleQuickPost}
-        className="rounded-xl bg-[#12151E] border border-[#222636] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#7C6AF6] transition-colors"
+        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#10B981] transition-colors"
       >
-        <Plus className="w-4 h-4 text-[#7C6AF6] shrink-0" />
+        <Plus className="w-4 h-4 text-[#10B981] shrink-0" />
         <input
           type="text"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Share gameplay feedback or idea — press Enter to post..."
-          className="flex-1 bg-transparent text-xs text-white placeholder-[#626980] focus:outline-none"
+          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] focus:outline-none"
         />
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value as FeedbackItem['category'])}
-          className="rounded-md bg-[#0D0F16] border border-[#24293B] px-2.5 py-1 text-xs text-white"
+          className="rounded-md bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white"
         >
           <option value="gameplay">Gameplay</option>
           <option value="art">Art &amp; 3D</option>
@@ -181,7 +181,7 @@ export function FeedbackView({
         <button
           type="submit"
           disabled={!title.trim()}
-          className="px-3 py-1 rounded-md bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+          className="px-3 py-1 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
         >
           Post
         </button>
@@ -189,7 +189,7 @@ export function FeedbackView({
 
       <div className="space-y-2">
         {items.length === 0 ? (
-          <div className="rounded-xl bg-[#12151E] border border-[#202433] p-10 text-center text-xs text-[#6E758C]">
+          <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-10 text-center text-xs text-[#607C6D]">
             No gameplay feedback items yet.
           </div>
         ) : (
@@ -199,18 +199,18 @@ export function FeedbackView({
               return (
                 <div key={item.id} className="relative">
                   {drag?.active && dropIndex === idx && (
-                    <div className="h-0.5 rounded-full bg-[#7C6AF6] mb-2 shadow-[0_0_8px_#7C6AF6]" />
+                    <div className="h-0.5 rounded-full bg-[#10B981] mb-2 shadow-[0_0_8px_#10B981]" />
                   )}
                   <div
                     data-feedback-index={idx}
                     onPointerDown={(e) => startDrag(e, item)}
-                    className={`group rounded-xl bg-[#12151E] hover:bg-[#161A25] border border-[#202433] px-4 py-3.5 flex items-center gap-3.5 select-none cursor-grab active:cursor-grabbing transition-colors ${
-                      isDragged ? 'opacity-25 border-dashed border-[#7C6AF6]' : ''
+                    className={`group rounded-xl bg-[#101814] hover:bg-[#15211B] border border-[#1F3228] px-4 py-3.5 flex items-center gap-3.5 select-none cursor-grab active:cursor-grabbing transition-colors ${
+                      isDragged ? 'opacity-25 border-dashed border-[#10B981]' : ''
                     }`}
                   >
-                    <GripVertical className="w-4 h-4 text-[#4B526B] group-hover:text-[#969EB8] shrink-0" />
+                    <GripVertical className="w-4 h-4 text-[#3E584A] group-hover:text-[#87A394] shrink-0" />
 
-                    <span className="text-[11px] font-mono text-[#646B82] w-5 shrink-0">
+                    <span className="text-[11px] font-mono text-[#567263] w-5 shrink-0">
                       #{idx + 1}
                     </span>
 
@@ -222,11 +222,11 @@ export function FeedbackView({
                             onSave={(next) => onSaveItem({ ...item, title: next })}
                           />
                         </h3>
-                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1B2030] text-[#9EA6BE]">
+                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#8FAB9C]">
                           {item.category}
                         </span>
                       </div>
-                      <div className="text-[11px] text-[#6D748B] mt-0.5">
+                      <div className="text-[11px] text-[#5F7B6C] mt-0.5">
                         Suggested by {item.author}
                       </div>
                     </div>
@@ -239,15 +239,15 @@ export function FeedbackView({
                       ) : (
                         <button
                           onClick={() => onConvertToTask(item)}
-                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1C2030] hover:bg-[#262B42] border border-[#2C324B] text-xs text-[#D5DAF0] cursor-pointer"
+                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#274033] border border-[#2D4B3B] text-xs text-[#CEE1D7] cursor-pointer"
                         >
-                          <ArrowRightCircle className="w-3.5 h-3.5 text-[#9B8CFF]" />
+                          <ArrowRightCircle className="w-3.5 h-3.5 text-[#34D399]" />
                           Convert to Task
                         </button>
                       )}
                       <button
                         onClick={() => onDeleteItem(item.id)}
-                        className="p-1.5 text-[#687089] hover:text-rose-400 cursor-pointer"
+                        className="p-1.5 text-[#5A7667] hover:text-rose-400 cursor-pointer"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
                       </button>
@@ -257,7 +257,7 @@ export function FeedbackView({
               );
             })}
             {drag?.active && dropIndex === items.length && (
-              <div className="h-0.5 rounded-full bg-[#7C6AF6] mt-2 shadow-[0_0_8px_#7C6AF6]" />
+              <div className="h-0.5 rounded-full bg-[#10B981] mt-2 shadow-[0_0_8px_#10B981]" />
             )}
           </>
         )}
@@ -271,11 +271,11 @@ export function FeedbackView({
             top: drag.y - drag.offsetY,
             width: drag.width,
           }}
-          className="fixed pointer-events-none z-50 rounded-xl bg-[#1A1F30] border border-[#7C6AF6] px-4 py-3 shadow-2xl opacity-95 flex items-center gap-3"
+          className="fixed pointer-events-none z-50 rounded-xl bg-[#182A21] border border-[#10B981] px-4 py-3 shadow-2xl opacity-95 flex items-center gap-3"
         >
-          <GripVertical className="w-4 h-4 text-[#A99BFF]" />
+          <GripVertical className="w-4 h-4 text-[#6EE7B7]" />
           <span className="text-sm font-medium text-white truncate">{drag.item.title}</span>
-          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#232940] text-[#BCC3DA]">
+          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#233A2E] text-[#AEC8BA]">
             {drag.item.category}
           </span>
         </div>

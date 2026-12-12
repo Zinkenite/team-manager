@@ -259,7 +259,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
           <h1 className="text-xl font-semibold tracking-tight text-white">
             Team &amp; GitHub Activity
           </h1>
-          <p className="text-xs text-[#858CA3] mt-0.5">
+          <p className="text-xs text-[#779384] mt-0.5">
             1-click team invites, member roster, and live GitHub commits &amp; PRs
           </p>
         </div>
@@ -267,7 +267,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
           <button
             onClick={loadGitHub}
             disabled={loadingGh}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161923] hover:bg-[#1E2230] border border-[#24293A] text-xs text-[#C6CCE0] cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#BAD2C5] cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loadingGh ? 'animate-spin' : ''}`} />
             Refresh GitHub
@@ -277,28 +277,28 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
 
       {/* Zero-Friction Team Onboarding OR Active Team Invite Card */}
       {!settings.teamId ? (
-        <div className="rounded-xl bg-[#12151E] border border-[#262B40] p-5 space-y-4">
+        <div className="rounded-xl bg-[#101814] border border-[#263F32] p-5 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#7C6AF6]/15 border border-[#7C6AF6]/35 flex items-center justify-center">
-                <Sparkles className="w-4 h-4 text-[#A99BFF]" />
+              <div className="w-8 h-8 rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center">
+                <Sparkles className="w-4 h-4 text-[#6EE7B7]" />
               </div>
               <div>
                 <h2 className="text-sm font-semibold text-white">Connect Your Game Dev Team</h2>
-                <p className="text-xs text-[#858CA3]">
+                <p className="text-xs text-[#779384]">
                   Join with a single Invite Token from your lead, or spin up a new studio team in 10 seconds
                 </p>
               </div>
             </div>
 
-            <div className="flex rounded-lg bg-[#0D0F16] border border-[#222636] p-0.5">
+            <div className="flex rounded-lg bg-[#0A100D] border border-[#21362B] p-0.5">
               <button
                 onClick={() => {
                   setMode('join');
                   setErrorMsg(null);
                 }}
                 className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                  mode === 'join' ? 'bg-[#7C6AF6] text-white' : 'text-[#8E96B0]'
+                  mode === 'join' ? 'bg-[#10B981] text-white' : 'text-[#7F9B8C]'
                 }`}
               >
                 Join Team
@@ -309,7 +309,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                   setErrorMsg(null);
                 }}
                 className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                  mode === 'create' ? 'bg-[#7C6AF6] text-white' : 'text-[#8E96B0]'
+                  mode === 'create' ? 'bg-[#10B981] text-white' : 'text-[#7F9B8C]'
                 }`}
               >
                 Create Team
@@ -326,7 +326,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
           {mode === 'join' ? (
             <form onSubmit={handleJoinTeam} className="space-y-3.5">
               <div>
-                <label className="block text-[11px] text-[#8E96B0] mb-1">
+                <label className="block text-[11px] text-[#7F9B8C] mb-1">
                   Paste 1-Click Invite Token (<span className="font-mono">HT1:...</span>) or Invite Code
                 </label>
                 <input
@@ -335,7 +335,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                   value={joinInput}
                   onChange={(e) => setJoinInput(e.target.value)}
                   placeholder="HT1:eyJ1IjoiaHR0cHM6Ly8uLi4ifQ==  or  HACK-7K4M-9X2P"
-                  className="w-full rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#7C6AF6]"
+                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-[#10B981]"
                 />
                 {decodedPreview && (
                   <div className="mt-1.5 text-[11px] text-emerald-300 flex items-center gap-1.5">
@@ -353,15 +353,15 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                     <button
                       type="button"
                       onClick={() => setIsNewAccount(true)}
-                      className={isNewAccount ? 'text-[#A99BFF] font-medium' : 'text-[#757C94] cursor-pointer'}
+                      className={isNewAccount ? 'text-[#6EE7B7] font-medium' : 'text-[#678374] cursor-pointer'}
                     >
                       New account
                     </button>
-                    <span className="text-[#353B52]">·</span>
+                    <span className="text-[#2B4135]">·</span>
                     <button
                       type="button"
                       onClick={() => setIsNewAccount(false)}
-                      className={!isNewAccount ? 'text-[#A99BFF] font-medium' : 'text-[#757C94] cursor-pointer'}
+                      className={!isNewAccount ? 'text-[#6EE7B7] font-medium' : 'text-[#678374] cursor-pointer'}
                     >
                       Already have an account
                     </button>
@@ -374,7 +374,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                         value={displayName}
                         onChange={(e) => setDisplayName(e.target.value)}
                         placeholder="Your Name (e.g. Alex)"
-                        className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                        className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                       />
                     )}
                     <input
@@ -383,7 +383,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                       value={email}
                       onChange={(e) => setEmail(e.target.value)}
                       placeholder="Email"
-                      className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                     />
                     <input
                       type="password"
@@ -391,7 +391,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                       value={password}
                       onChange={(e) => setPassword(e.target.value)}
                       placeholder="Password"
-                      className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                     />
                   </div>
                 </div>
@@ -400,7 +400,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
               <button
                 type="submit"
                 disabled={busy}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 {busy ? 'Connecting...' : 'Join Team & Sync Projects'}
@@ -415,7 +415,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                   value={newTeamName}
                   onChange={(e) => setNewTeamName(e.target.value)}
                   placeholder="Team Name (e.g. Wizard Studio)"
-                  className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                  className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                 />
                 {!cfg.url && (
                   <>
@@ -425,7 +425,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                       value={sbUrl}
                       onChange={(e) => setSbUrl(e.target.value)}
                       placeholder="Supabase URL (https://xxx.supabase.co)"
-                      className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs font-mono text-white"
+                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
                     />
                     <input
                       type="password"
@@ -433,7 +433,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                       value={sbKey}
                       onChange={(e) => setSbKey(e.target.value)}
                       placeholder="Supabase Anon Key"
-                      className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs font-mono text-white"
+                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
                     />
                   </>
                 )}
@@ -448,7 +448,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                       value={displayName}
                       onChange={(e) => setDisplayName(e.target.value)}
                       placeholder="Your Display Name"
-                      className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                     />
                   )}
                   <input
@@ -457,7 +457,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                     value={email}
                     onChange={(e) => setEmail(e.target.value)}
                     placeholder="Email"
-                    className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                    className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                   />
                   <input
                     type="password"
@@ -465,7 +465,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Password"
-                    className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white"
+                    className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
                   />
                 </div>
               )}
@@ -473,7 +473,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
               <button
                 type="submit"
                 disabled={busy}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
               >
                 <Sparkles className="w-3.5 h-3.5" />
                 {busy ? 'Creating Team...' : 'Create Team & Generate Invite Token'}
@@ -483,18 +483,18 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
         </div>
       ) : (
         /* Connected Team Invite Banner */
-        <div className="rounded-xl bg-[#131724] border border-[#282E47] p-4 flex flex-wrap items-center justify-between gap-4">
+        <div className="rounded-xl bg-[#111B16] border border-[#294335] p-4 flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-lg bg-[#7C6AF6]/15 border border-[#7C6AF6]/35 flex items-center justify-center">
-              <KeyRound className="w-4 h-4 text-[#A99BFF]" />
+            <div className="w-9 h-9 rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center">
+              <KeyRound className="w-4 h-4 text-[#6EE7B7]" />
             </div>
             <div>
               <div className="text-sm font-semibold text-white">
                 {settings.teamName || 'Connected Studio Team'}
               </div>
-              <div className="text-xs text-[#8B93AB]">
+              <div className="text-xs text-[#7C9889]">
                 Invite Code:{' '}
-                <span className="font-mono text-[#D5CEFF] font-semibold">
+                <span className="font-mono text-[#A7F3D0] font-semibold">
                   {inviteCode || 'Loading...'}
                 </span>{' '}
                 · Send the 1-click Invite Token in Discord so teammates join instantly.
@@ -506,7 +506,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
             <button
               onClick={handleCopyInviteToken}
               disabled={!inviteCode}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
             >
               {copiedToken ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
               {copiedToken ? 'Copied Invite Token!' : 'Copy 1-Click Invite Token'}
@@ -514,7 +514,7 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
             <button
               onClick={handleRotateCode}
               title="Rotate invite code"
-              className="px-2.5 py-1.5 rounded-lg bg-[#1C2030] hover:bg-[#252B42] border border-[#2B314A] text-xs text-[#C4CAE0] cursor-pointer"
+              className="px-2.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2C493A] text-xs text-[#B8D0C3] cursor-pointer"
             >
               Rotate
             </button>
@@ -523,23 +523,23 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
       )}
 
       {/* Team Members */}
-      <div className="rounded-xl bg-[#12151E] border border-[#202433] overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-[#1E2230] flex items-center justify-between">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
           <div className="flex items-center gap-2">
-            <Users className="w-4 h-4 text-[#9B8CFF]" />
+            <Users className="w-4 h-4 text-[#34D399]" />
             <h2 className="text-sm font-semibold text-white">
               Team Roster ({effectiveRoster.length})
             </h2>
           </div>
         </div>
-        <div className="divide-y divide-[#1C202E]">
+        <div className="divide-y divide-[#1A2B22]">
           {effectiveRoster.map((member) => (
             <div
               key={member.userId}
               className="px-5 py-3.5 flex items-center justify-between gap-4"
             >
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-full bg-[#1E2233] border border-[#2C324B] flex items-center justify-center text-xs font-semibold text-[#C7C0FF] shrink-0">
+                <div className="w-8 h-8 rounded-full bg-[#1D3026] border border-[#2D4B3B] flex items-center justify-center text-xs font-semibold text-[#A7F3D0] shrink-0">
                   {member.displayName.slice(0, 2).toUpperCase()}
                 </div>
                 <div className="min-w-0">
@@ -547,19 +547,19 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                     <span className="text-xs font-medium text-white truncate">
                       {member.displayName}
                     </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1C202F] text-[#A2A9C0]">
-                      <Shield className="w-2.5 h-2.5 text-[#7C6AF6]" />
+                    <span className="inline-flex items-center gap-1 text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#93AFA0]">
+                      <Shield className="w-2.5 h-2.5 text-[#10B981]" />
                       {member.role}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#757C94] truncate">{member.email}</div>
+                  <div className="text-[11px] text-[#678374] truncate">{member.email}</div>
                 </div>
               </div>
               <div className="flex items-center gap-4 shrink-0 text-xs">
                 <span className="capitalize text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
                   {member.availability}
                 </span>
-                <span className="font-mono text-[#B7BEDA]">{member.weeklyTargetHours}h / wk</span>
+                <span className="font-mono text-[#A8C3B5]">{member.weeklyTargetHours}h / wk</span>
               </div>
             </div>
           ))}
@@ -568,24 +568,24 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
 
       {/* GitHub Integration Feed */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#1E2230] flex items-center justify-between">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
             <div className="flex items-center gap-2">
               <GitCommit className="w-4 h-4 text-sky-400" />
               <h2 className="text-sm font-semibold text-white">Recent Commits</h2>
             </div>
-            <span className="text-[11px] font-mono text-[#7E859A]">
+            <span className="text-[11px] font-mono text-[#708C7D]">
               {settings.githubRepo || 'Not configured'}
             </span>
           </div>
-          <div className="divide-y divide-[#1C202E] max-h-80 overflow-y-auto">
+          <div className="divide-y divide-[#1A2B22] max-h-80 overflow-y-auto">
             {!settings.githubRepo ? (
-              <div className="p-6 text-xs text-[#737A92]">
+              <div className="p-6 text-xs text-[#658172]">
                 Set your GitHub repository (<span className="font-mono">owner/repo</span>) in
                 Settings to display live commits and pull requests.
               </div>
             ) : commits.length === 0 ? (
-              <div className="p-6 text-xs text-[#737A92]">
+              <div className="p-6 text-xs text-[#658172]">
                 {loadingGh ? 'Loading commits...' : 'No public commits found for this repository.'}
               </div>
             ) : (
@@ -593,9 +593,9 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                 <div key={c.sha} className="px-5 py-3 text-xs space-y-1">
                   <div className="flex items-center justify-between gap-2">
                     <span className="font-medium text-white truncate">{c.message}</span>
-                    <span className="font-mono text-[11px] text-[#9B8CFF] shrink-0">{c.sha}</span>
+                    <span className="font-mono text-[11px] text-[#34D399] shrink-0">{c.sha}</span>
                   </div>
-                  <div className="text-[11px] text-[#757C94]">
+                  <div className="text-[11px] text-[#678374]">
                     {c.author} · {formatShortDateTime(c.date)}
                   </div>
                 </div>
@@ -604,17 +604,17 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#1E2230] flex items-center justify-between">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
+          <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
             <div className="flex items-center gap-2">
               <GitPullRequest className="w-4 h-4 text-emerald-400" />
               <h2 className="text-sm font-semibold text-white">Pull Requests</h2>
             </div>
-            <span className="text-[11px] font-mono text-[#7E859A]">{pulls.length} recent</span>
+            <span className="text-[11px] font-mono text-[#708C7D]">{pulls.length} recent</span>
           </div>
-          <div className="divide-y divide-[#1C202E] max-h-80 overflow-y-auto">
+          <div className="divide-y divide-[#1A2B22] max-h-80 overflow-y-auto">
             {pulls.length === 0 ? (
-              <div className="p-6 text-xs text-[#737A92]">
+              <div className="p-6 text-xs text-[#658172]">
                 {settings.githubRepo
                   ? loadingGh
                     ? 'Loading pull requests...'
@@ -632,13 +632,13 @@ export function TeamView({ settings, roster, onTeamConnected, onToast }: TeamVie
                       className={`text-[10px] uppercase px-1.5 py-0.5 rounded shrink-0 ${
                         pr.state === 'open'
                           ? 'bg-emerald-500/15 text-emerald-300'
-                          : 'bg-violet-500/15 text-violet-300'
+                          : 'bg-emerald-500/15 text-emerald-300'
                       }`}
                     >
                       {pr.state}
                     </span>
                   </div>
-                  <div className="text-[11px] text-[#757C94]">
+                  <div className="text-[11px] text-[#678374]">
                     {pr.author} · Updated {formatShortDateTime(pr.updatedAt)}
                   </div>
                 </div>

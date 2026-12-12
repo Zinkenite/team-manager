@@ -161,7 +161,7 @@ impl SyncService {
             "embeds": [{
                 "title": title,
                 "description": message,
-                "color": 8153846,
+                "color": 1096065,
                 "timestamp": Utc::now().to_rfc3339()
             }]
         });

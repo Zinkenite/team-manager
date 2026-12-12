@@ -12,7 +12,6 @@ import {
   Play,
   Search,
   Settings,
-  Sparkles,
   Users,
 } from 'lucide-react';
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
@@ -96,18 +95,20 @@ export function Sidebar({
   const isSyncedCloud = Boolean(settings.supabaseUrl && settings.userId);
 
   return (
-    <aside className="w-[244px] shrink-0 bg-[#0F1117] border-r border-[#1D202B] flex flex-col h-screen">
+    <aside className="w-[244px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-screen">
       {/* Studio Brand */}
-      <div className="px-4 h-14 flex items-center justify-between border-b border-[#1D202B]">
+      <div className="px-4 h-14 flex items-center justify-between border-b border-[#1A2B22] pixel-header-wash">
         <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-[#7C6AF6] to-[#4C3FD1] flex items-center justify-center shadow-inner shrink-0">
-            <Sparkles className="w-4 h-4 text-white" />
+          <div className="w-7 h-7 rounded-[4px] pixel-gradient-bar p-[1px] shrink-0 shadow-[0_2px_0_#04120B]">
+            <div className="w-full h-full rounded-[3px] bg-[#0A140F] flex items-center justify-center font-mono font-bold text-xs text-[#34D399] tracking-tighter">
+              H
+            </div>
           </div>
           <div className="min-w-0">
-            <div className="text-[13px] font-semibold tracking-tight text-white truncate">
+            <div className="text-[13px] font-semibold font-mono tracking-tight text-white truncate">
               HackTrack
             </div>
-            <div className="text-[11px] text-[#7E859A] truncate">
+            <div className="text-[11px] text-[#708C7D] truncate">
               {settings.teamName || 'Local Studio Mode'}
             </div>
           </div>
@@ -115,35 +116,35 @@ export function Sidebar({
         <button
           onClick={onOpenPalette}
           title="Quick Command (Ctrl+K)"
-          className="p-1.5 rounded-md text-[#767D94] hover:text-white hover:bg-[#191D2B] transition-colors cursor-pointer"
+          className="p-1.5 rounded-md text-[#688475] hover:text-white hover:bg-[#17261E] transition-colors cursor-pointer"
         >
           <Search className="w-3.5 h-3.5" />
         </button>
       </div>
 
       {/* Live Tracker Pill */}
-      <div className="p-3 border-b border-[#1D202B]">
-        <div className="rounded-lg bg-[#141721] border border-[#222636] p-2.5">
+      <div className="p-3 border-b border-[#1A2B22]">
+        <div className="rounded-lg bg-[#121C17] border border-[#21362B] p-2.5">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2 min-w-0">
               <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
-              <span className="text-xs font-medium text-[#E4E7F0] truncate">
+              <span className="text-xs font-medium text-[#DFEDE5] truncate">
                 {statusLabel}
               </span>
             </div>
             <button
               onClick={onTogglePause}
               title={status.isPaused ? 'Resume tracking' : 'Pause tracking'}
-              className="p-1 rounded-md bg-[#1D2130] hover:bg-[#272C40] text-[#B9C0D4] hover:text-white transition-colors shrink-0 cursor-pointer"
+              className="p-1 rounded-md bg-[#1B2D24] hover:bg-[#274033] text-[#AAC4B6] hover:text-white transition-colors shrink-0 cursor-pointer"
             >
               {status.isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
             </button>
           </div>
-          <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#7E859A]">
+          <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#708C7D]">
             <span className="capitalize">
               {status.activeApp ? `${status.activeApp}` : 'Godot · Blender'}
             </span>
-            <span className="font-mono tabular-nums text-[#C4C9DC]">
+            <span className="font-mono tabular-nums text-[#B8CFC3]">
               {status.state === 'tracking' ? formatTimer(status.activeSessionSeconds) : '00:00:00'}
             </span>
           </div>
@@ -154,7 +155,7 @@ export function Sidebar({
       <nav className="flex-1 overflow-y-auto px-2.5 py-3 space-y-5">
         {NAV_GROUPS.map((group) => (
           <div key={group.label}>
-            <div className="px-2 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#646B82]">
+            <div className="px-2 mb-1.5 text-[10px] font-semibold uppercase tracking-wider text-[#567263]">
               {group.label}
             </div>
             <div className="space-y-0.5">
@@ -166,22 +167,22 @@ export function Sidebar({
                   <button
                     key={item.id}
                     onClick={() => onNavigate(item.id)}
-                    className={`w-full flex items-center justify-between px-2.5 py-1.5 rounded-md text-[13px] transition-colors cursor-pointer ${
+                    className={`relative w-full flex items-center justify-between px-2.5 py-1.5 rounded-[5px] text-[13px] transition-colors cursor-pointer ${
                       isActive
-                        ? 'bg-[#1C2030] text-white font-medium shadow-[inset_0_0_0_1px_#2A3046]'
-                        : 'text-[#9299B0] hover:bg-[#151822] hover:text-[#DCE0EE]'
+                        ? 'bg-[#15241C] text-white font-medium shadow-[inset_2px_0_0_#34D399,inset_0_0_0_1px_#243E30]'
+                        : 'text-[#839F90] hover:bg-[#111C16] hover:text-[#D6E7DE]'
                     }`}
                   >
                     <span className="flex items-center gap-2.5 min-w-0">
                       <Icon
                         className={`w-4 h-4 shrink-0 ${
-                          isActive ? 'text-[#9B8CFF]' : 'text-[#6E758C]'
+                          isActive ? 'text-[#34D399]' : 'text-[#607C6D]'
                         }`}
                       />
                       <span className="truncate">{item.label}</span>
                     </span>
                     {badgeVal > 0 && (
-                      <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.2 rounded bg-[#212536] text-[#9FA6BD]">
+                      <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.2 rounded bg-[#20352A] text-[#90AC9D]">
                         {badgeVal}
                       </span>
                     )}
@@ -194,20 +195,20 @@ export function Sidebar({
       </nav>
 
       {/* Sync & User Footer */}
-      <div className="p-3 border-t border-[#1D202B] bg-[#0D0F15]">
+      <div className="p-3 border-t border-[#1A2B22] bg-[#0A100D]">
         <div className="flex items-center justify-between text-[11px]">
           <div className="flex items-center gap-1.5 min-w-0">
             {isSyncedCloud ? (
               <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
             ) : (
-              <CloudOff className="w-3.5 h-3.5 text-[#6E758C] shrink-0" />
+              <CloudOff className="w-3.5 h-3.5 text-[#607C6D] shrink-0" />
             )}
-            <span className="text-[#9AA1B8] truncate">
+            <span className="text-[#8BA798] truncate">
               {settings.userDisplayName || (isSyncedCloud ? 'Supabase Synced' : 'Offline SQLite')}
             </span>
           </div>
           {status.unsyncedCount > 0 && (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#232738] text-[#B8BFE0]">
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#22382C] text-[#A9C4B6]">
               {status.unsyncedCount} queued
             </span>
           )}

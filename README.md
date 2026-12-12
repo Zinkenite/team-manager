@@ -3,7 +3,7 @@
 Standalone Windows desktop application built with **Rust, Tauri 2, React, TypeScript, Tailwind CSS, SQLite, and Supabase** for indie game development teams using **Godot** and **Blender**.
 
 ## Highlights (v0.2.0)
-- **Zero-Friction Team Onboarding:** Create a team in 1 click, copy a single **1-Click Invite Token (`RT1:...`)**, and send it on Discord. Teammates paste ONE string to configure Supabase, join the team, and auto-sync all approved Git repos, tasks, bugs, feedback, and milestones.
+- **Zero-Friction Team Onboarding:** Create a team in 1 click, copy a single **1-Click Invite Token (`HT1:...`)**, and send it on Discord. Teammates paste ONE string to configure Supabase, join the team, and auto-sync all approved Git repos, tasks, bugs, and feedback.
 - **Built-in Signed Auto-Updater:** Checks GitHub Releases (`Zinkenite/team-manager`) automatically on launch and every 4 hours, downloads signed updates in-app with live progress, and restarts automatically — no manual downloads needed.
 - **Linear-Grade Inline UI (No Modal Spam):**
   - Click `+` in any Kanban column to type tasks directly inline; press `Enter` to rapid-fire create.

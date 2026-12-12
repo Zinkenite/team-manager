@@ -517,7 +517,7 @@ export function App() {
   const currentUserName = settings.userDisplayName || 'Studio Dev';
 
   return (
-    <div className="flex h-screen w-screen bg-[#0B0C0F] text-[#ECEEF4] overflow-hidden">
+    <div className="flex h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden">
       <Sidebar
         active={section}
         onNavigate={setSection}
@@ -543,7 +543,7 @@ export function App() {
           />
         )}
 
-        <main className="flex-1 overflow-y-auto px-7 py-6">
+        <main className="flex-1 overflow-y-auto px-7 py-6 pixel-grid-bg">
           {section === 'tracker' && (
             <TrackerView
               status={status}
@@ -660,7 +660,7 @@ export function App() {
       />
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-lg bg-[#1A1E2D] border border-[#323855] px-4 py-2.5 text-xs text-white shadow-2xl">
+        <div className="fixed bottom-5 right-5 z-50 rounded-lg bg-[#182820] border border-[#315442] px-4 py-2.5 text-xs text-white shadow-2xl">
           {toast}
         </div>
       )}

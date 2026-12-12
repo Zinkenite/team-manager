@@ -5,7 +5,7 @@ $ErrorActionPreference = "Stop"
 $gh = "C:\Program Files\GitHub CLI\gh.exe"
 $repo = "Zinkenite/team-manager"
 $root = Split-Path $PSScriptRoot -Parent
-$keyFile = "C:\Users\zinke\.gemini\antigravity\scratch\runetrack-updater.key"
+$keyFile = "C:\Users\zinke\.gemini\antigravity\scratch\hacktrack-updater.key"
 
 Set-Location $root
 
@@ -36,21 +36,21 @@ if (Test-Path $keyFile) {
 }
 
 # 4. Generate latest.json for v0.2.0 auto-updater and publish release
-$nsisExe = Join-Path $root "src-tauri\target\release\bundle\nsis\HackTrack_0.3.1_x64-setup.exe"
+$nsisExe = Join-Path $root "src-tauri\target\release\bundle\nsis\HackTrack_0.3.2_x64-setup.exe"
 $nsisSig = "$nsisExe.sig"
-$msiFile = Join-Path $root "src-tauri\target\release\bundle\msi\HackTrack_0.3.1_x64_en-US.msi"
+$msiFile = Join-Path $root "src-tauri\target\release\bundle\msi\HackTrack_0.3.2_x64_en-US.msi"
 $msiSig = "$msiFile.sig"
 
 if ((Test-Path $nsisExe) -and (Test-Path $nsisSig)) {
     $sigContent = (Get-Content -Raw $nsisSig).Trim()
     $latestJson = @{
-        version   = "0.3.1"
-        notes     = "HackTrack v0.3.1 — Multi-board To-Do with editable/deletable columns (Ideas/To Do/In Progress/Done), WebView2-proof pointer drag-and-drop for Tasks & Feedback, simplified Bug descriptions, and Roadmap removed."
+        version   = "0.3.2"
+        notes     = "HackTrack v0.3.2 — Clean green pixel-themed studio UI, multi-board To-Do with editable columns & pointer drag-and-drop, simplified Bugs, drag-to-reorder Feedback, and 1-click Team Invite Tokens."
         pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         platforms = @{
             "windows-x86_64" = @{
                 signature = $sigContent
-                url       = "https://github.com/$repo/releases/download/v0.3.1/HackTrack_0.3.1_x64-setup.exe"
+                url       = "https://github.com/$repo/releases/download/v0.3.2/HackTrack_0.3.2_x64-setup.exe"
             }
         }
     } | ConvertTo-Json -Depth 5
@@ -58,11 +58,11 @@ if ((Test-Path $nsisExe) -and (Test-Path $nsisSig)) {
     $latestPath = Join-Path $root "src-tauri\target\release\bundle\latest.json"
     Set-Content -Path $latestPath -Value $latestJson -Encoding UTF8
 
-    & $gh release create v0.3.1 `
+    & $gh release create v0.3.2 `
         $nsisExe $nsisSig $msiFile $msiSig $latestPath `
         --repo $repo `
-        --title "HackTrack v0.3.1" `
-        --notes "Multi-board To-Do, working drag-and-drop for Tasks & Feedback, simplified Bug descriptions, and signed auto-updater."
+        --title "HackTrack v0.3.2" `
+        --notes "HackTrack v0.3.2 with green pixel-themed UI, multi-board To-Do, working drag-and-drop, and signed auto-updater."
 }
 
 Write-Host "Done! Releases page: https://github.com/$repo/releases" -ForegroundColor Green

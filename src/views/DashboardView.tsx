@@ -61,34 +61,34 @@ export function DashboardView({
     <div className="space-y-6">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">Team Dashboard</h1>
-        <p className="text-xs text-[#858CA3] mt-0.5">
+        <p className="text-xs text-[#779384] mt-0.5">
           Real-time studio presence, weekly targets, and verified game dev hours
         </p>
       </div>
 
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="flex items-center justify-between text-xs text-[#858CA3]">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Weekly Verified Hours</span>
-            <Clock className="w-4 h-4 text-[#7C6AF6]" />
+            <Clock className="w-4 h-4 text-[#10B981]" />
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-white">
             {formatHoursDecimal(weekSeconds)}h
           </div>
-          <div className="mt-2 h-1.5 rounded-full bg-[#1C2030] overflow-hidden">
+          <div className="mt-2 h-2 rounded-[2px] bg-[#16241C] overflow-hidden">
             <div
-              className="h-full rounded-full bg-[#7C6AF6] transition-all"
+              className="h-full pixel-gradient-bar transition-all"
               style={{ width: `${targetPct}%` }}
             />
           </div>
-          <div className="mt-1.5 text-[11px] text-[#7A8199]">
+          <div className="mt-1.5 text-[11px] text-[#6C8879]">
             {targetPct}% of {weeklyTarget}h weekly target
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="flex items-center justify-between text-xs text-[#858CA3]">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Godot vs Blender (7d)</span>
             <Activity className="w-4 h-4 text-emerald-400" />
           </div>
@@ -96,40 +96,40 @@ export function DashboardView({
             <span className="text-lg font-mono font-semibold text-sky-300">
               {formatHoursDecimal(godotSeconds)}h
             </span>
-            <span className="text-xs text-[#6B728A]">Godot</span>
+            <span className="text-xs text-[#5D796A]">Godot</span>
             <span className="text-lg font-mono font-semibold text-amber-300">
               {formatHoursDecimal(blenderSeconds)}h
             </span>
-            <span className="text-xs text-[#6B728A]">Blender</span>
+            <span className="text-xs text-[#5D796A]">Blender</span>
           </div>
-          <div className="mt-3 text-[11px] text-[#7A8199]">
+          <div className="mt-3 text-[11px] text-[#6C8879]">
             Only active, verified repo sessions credited
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="flex items-center justify-between text-xs text-[#858CA3]">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Approved Projects</span>
-            <FolderGit2 className="w-4 h-4 text-violet-400" />
+            <FolderGit2 className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-white">
             {projects.length}
           </div>
-          <div className="mt-2 text-[11px] text-[#7A8199]">
+          <div className="mt-2 text-[11px] text-[#6C8879]">
             {projects.reduce((acc, p) => acc + p.repos.length, 0)} Git repo identities bound
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="flex items-center justify-between text-xs text-[#858CA3]">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Tasks Completed</span>
             <Target className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-semibold font-mono tabular-nums text-white">
             {completedTasks}
-            <span className="text-sm text-[#6E758C]"> / {tasks.length}</span>
+            <span className="text-sm text-[#607C6D]"> / {tasks.length}</span>
           </div>
-          <div className="mt-2 text-[11px] text-[#7A8199]">
+          <div className="mt-2 text-[11px] text-[#6C8879]">
             {tasks.length > 0 ? Math.round((completedTasks / tasks.length) * 100) : 0}% sprint
             completion
           </div>
@@ -138,11 +138,11 @@ export function DashboardView({
 
       {/* Main Content: 7-Day Activity Chart + Live Team Presence */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        <div className="lg:col-span-2 rounded-xl bg-[#12151E] border border-[#202433] p-5">
+        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] p-5">
           <div className="flex items-center justify-between mb-5">
             <div>
               <h2 className="text-sm font-semibold text-white">7-Day Studio Activity</h2>
-              <p className="text-xs text-[#7E859A]">Daily tracked hours across approved projects</p>
+              <p className="text-xs text-[#708C7D]">Daily tracked hours across approved projects</p>
             </div>
           </div>
           <div className="grid grid-cols-7 gap-3 items-end h-44 pt-4">
@@ -150,16 +150,16 @@ export function DashboardView({
               const pct = Math.max(4, Math.round((day.secs / maxDaySecs) * 100));
               return (
                 <div key={day.key} className="flex flex-col items-center gap-2 h-full justify-end">
-                  <span className="text-[10px] font-mono tabular-nums text-[#8F96AE]">
+                  <span className="text-[10px] font-mono tabular-nums text-[#809C8D]">
                     {day.secs > 0 ? formatDurationShort(day.secs) : '—'}
                   </span>
-                  <div className="w-full max-w-[40px] flex-1 flex items-end bg-[#171B26] rounded-md overflow-hidden p-0.5">
+                  <div className="w-full max-w-[40px] flex-1 flex items-end bg-[#121D17] border border-[#1D3025] rounded-[3px] overflow-hidden p-0.5">
                     <div
-                      className="w-full rounded-sm bg-gradient-to-t from-[#5E4AE3] to-[#9485FF] transition-all"
+                      className="w-full rounded-[2px] pixel-gradient-bar-v transition-all"
                       style={{ height: `${day.secs > 0 ? pct : 0}%` }}
                     />
                   </div>
-                  <span className="text-[11px] text-[#7C839B]">{day.label}</span>
+                  <span className="text-[11px] text-[#6E8A7B]">{day.label}</span>
                 </div>
               );
             })}
@@ -167,20 +167,20 @@ export function DashboardView({
         </div>
 
         {/* Live Team Presence */}
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-5 flex flex-col">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
-              <Users className="w-4 h-4 text-[#9B8CFF]" />
+              <Users className="w-4 h-4 text-[#34D399]" />
               <h2 className="text-sm font-semibold text-white">Live Team Activity</h2>
             </div>
-            <span className="text-[11px] text-[#7E859A]">
+            <span className="text-[11px] text-[#708C7D]">
               {livePresence.length > 0 ? `${livePresence.length} online` : 'Local'}
             </span>
           </div>
 
           <div className="space-y-2.5 flex-1">
             {/* Always show local user card */}
-            <div className="rounded-lg bg-[#0D0F16] border border-[#1E2231] p-3 flex items-center justify-between">
+            <div className="rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3 flex items-center justify-between">
               <div className="min-w-0">
                 <div className="flex items-center gap-2">
                   <span
@@ -192,13 +192,13 @@ export function DashboardView({
                     {settings.userDisplayName || 'You'} (This PC)
                   </span>
                 </div>
-                <div className="text-[11px] text-[#7C839B] mt-0.5 truncate">
+                <div className="text-[11px] text-[#6E8A7B] mt-0.5 truncate">
                   {status.state === 'tracking'
                     ? `${status.activeProjectName} · ${status.activeApp}`
                     : status.state.replace('_', ' ')}
                 </div>
               </div>
-              <span className="text-[11px] font-mono text-[#B7BEDA]">
+              <span className="text-[11px] font-mono text-[#A8C3B5]">
                 {formatDurationShort(status.activeSessionSeconds)}
               </span>
             </div>
@@ -208,7 +208,7 @@ export function DashboardView({
               .map((member) => (
                 <div
                   key={member.userId}
-                  className="rounded-lg bg-[#0D0F16] border border-[#1E2231] p-3 flex items-center justify-between"
+                  className="rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3 flex items-center justify-between"
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -221,7 +221,7 @@ export function DashboardView({
                         {member.displayName}
                       </span>
                     </div>
-                    <div className="text-[11px] text-[#7C839B] mt-0.5 truncate">
+                    <div className="text-[11px] text-[#6E8A7B] mt-0.5 truncate">
                       {member.projectName
                         ? `${member.projectName} · ${member.appName ?? ''}`
                         : member.state}
@@ -231,7 +231,7 @@ export function DashboardView({
               ))}
 
             {livePresence.length <= 1 && !settings.supabaseUrl && (
-              <p className="text-[11px] text-[#6B728A] pt-2 leading-relaxed">
+              <p className="text-[11px] text-[#5D796A] pt-2 leading-relaxed">
                 Connect Supabase in Settings to see real-time presence and weekly totals across all
                 wizard game team members.
               </p>
@@ -241,10 +241,10 @@ export function DashboardView({
       </div>
 
       {/* Project Weekly Progress */}
-      <div className="rounded-xl bg-[#12151E] border border-[#202433] p-5">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
         <h2 className="text-sm font-semibold text-white mb-4">Project Progress (Last 7 Days)</h2>
         {projects.length === 0 ? (
-          <div className="text-xs text-[#70778E]">
+          <div className="text-xs text-[#627E6F]">
             No projects configured yet. Add your first project in Projects &amp; Repos.
           </div>
         ) : (
@@ -266,15 +266,15 @@ export function DashboardView({
                         style={{ backgroundColor: p.color }}
                       />
                       <span className="font-medium text-white">{p.name}</span>
-                      <span className="text-[11px] text-[#6F768E]">
+                      <span className="text-[11px] text-[#617D6E]">
                         {p.repos.length} repo(s)
                       </span>
                     </div>
-                    <span className="font-mono tabular-nums text-[#C4C9DC]">
+                    <span className="font-mono tabular-nums text-[#B8CFC3]">
                       {formatHoursDecimal(pSecs)}h / {p.weeklyTargetHours}h
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#1A1E2B] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-[#182820] overflow-hidden">
                     <div
                       className="h-full rounded-full transition-all"
                       style={{ width: `${pct}%`, backgroundColor: p.color }}

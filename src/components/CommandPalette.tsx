@@ -103,10 +103,10 @@ export function CommandPalette({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-xl bg-[#131620] border border-[#282D42] shadow-2xl overflow-hidden"
+        className="w-full max-w-lg rounded-xl bg-[#111A15] border border-[#284234] shadow-2xl overflow-hidden"
       >
-        <div className="px-4 py-3 border-b border-[#202434] flex items-center gap-2.5">
-          <Search className="w-4 h-4 text-[#7C839B]" />
+        <div className="px-4 py-3 border-b border-[#1F3228] flex items-center gap-2.5">
+          <Search className="w-4 h-4 text-[#6E8A7B]" />
           <input
             ref={inputRef}
             type="text"
@@ -130,16 +130,16 @@ export function CommandPalette({
               }
             }}
             placeholder="Jump to channel or run action..."
-            className="flex-1 bg-transparent text-sm text-white placeholder-[#687089] focus:outline-none"
+            className="flex-1 bg-transparent text-sm text-white placeholder-[#5A7667] focus:outline-none"
           />
-          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1C2030] text-[#8E96B0]">
+          <kbd className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#7F9B8C]">
             ESC
           </kbd>
         </div>
 
         <div className="max-h-72 overflow-y-auto py-1.5">
           {filtered.length === 0 ? (
-            <div className="px-4 py-6 text-center text-xs text-[#6E758C]">No matching actions</div>
+            <div className="px-4 py-6 text-center text-xs text-[#607C6D]">No matching actions</div>
           ) : (
             filtered.map((item, idx) => {
               const Icon = item.icon;
@@ -149,14 +149,14 @@ export function CommandPalette({
                   onMouseEnter={() => setSelectedIdx(idx)}
                   onClick={() => runItem(item)}
                   className={`w-full px-4 py-2.5 flex items-center justify-between text-left text-xs cursor-pointer ${
-                    idx === selectedIdx ? 'bg-[#1D2234] text-white' : 'text-[#B2B9CF]'
+                    idx === selectedIdx ? 'bg-[#1B2E24] text-white' : 'text-[#A2BEB0]'
                   }`}
                 >
                   <span className="flex items-center gap-2.5">
-                    <Icon className="w-4 h-4 text-[#9B8CFF]" />
+                    <Icon className="w-4 h-4 text-[#34D399]" />
                     <span>{item.label}</span>
                   </span>
-                  <span className="text-[11px] text-[#6E758C]">{item.hint}</span>
+                  <span className="text-[11px] text-[#607C6D]">{item.hint}</span>
                 </button>
               );
             })

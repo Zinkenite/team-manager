@@ -49,7 +49,7 @@ export function getSupabaseClient(url: string, anonKey: string): SupabaseClient 
 }
 
 // ============================================================================
-// 1-Click Team Invite Token (RT1:<base64url>)
+// 1-Click Team Invite Token (HT1:<base64url>)
 // Encodes Supabase URL + Anon Key + Invite Code + Team Name into ONE pasteable string
 // so teammates never have to look up API keys or configure settings manually.
 // ============================================================================
@@ -74,7 +74,7 @@ export function encodeInviteToken(payload: DecodedInviteToken): string {
 
 export function decodeInviteToken(raw: string): DecodedInviteToken | null {
   const trimmed = raw.trim();
-  if (!trimmed.startsWith('HT1:') && !trimmed.startsWith('RT1:')) return null;
+  if (!trimmed.startsWith('HT1:')) return null;
   try {
     const json = decodeURIComponent(escape(atob(trimmed.slice(4))));
     const parsed = JSON.parse(json) as { u?: string; k?: string; c?: string; t?: string };
@@ -340,7 +340,7 @@ export async function fetchCloudProjects(
       id: String(p.id),
       name: String(p.name),
       slug: String(p.slug),
-      color: String(p.color || '#7C6AF6'),
+      color: String(p.color || '#10B981'),
       weeklyTargetHours: Number(p.weekly_target_hours ?? 20),
       description: String(p.description ?? ''),
       createdAt: String(p.created_at),
@@ -393,10 +393,10 @@ export async function pushCloudRepo(
 }
 
 export const DEFAULT_BOARD_COLUMNS = [
-  { id: 'ideas', title: 'Ideas', color: '#94A3B8' },
+  { id: 'ideas', title: 'Ideas', color: '#809A8C' },
   { id: 'todo', title: 'To Do', color: '#38BDF8' },
-  { id: 'in_progress', title: 'In Progress', color: '#7C6AF6' },
-  { id: 'done', title: 'Done', color: '#22C55E' },
+  { id: 'in_progress', title: 'In Progress', color: '#10B981' },
+  { id: 'done', title: 'Done', color: '#34D399' },
 ];
 
 export async function fetchCloudBoards(

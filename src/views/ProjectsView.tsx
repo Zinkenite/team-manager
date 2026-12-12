@@ -18,7 +18,7 @@ interface ProjectsViewProps {
   onRemoveRepo: (repoId: string) => Promise<void>;
 }
 
-const PROJECT_COLORS = ['#7C6AF6', '#38BDF8', '#22C55E', '#F59E0B', '#EC4899', '#F97316'];
+const PROJECT_COLORS = ['#10B981', '#38BDF8', '#22C55E', '#F59E0B', '#EC4899', '#F97316'];
 
 export function ProjectsView({
   projects,
@@ -91,7 +91,7 @@ export function ProjectsView({
         <h1 className="text-xl font-semibold tracking-tight text-white">
           Projects &amp; Approved Git Repositories
         </h1>
-        <p className="text-xs text-[#858CA3] mt-0.5">
+        <p className="text-xs text-[#779384] mt-0.5">
           Projects match by normalized Git remote ID — teammates can clone anywhere on disk. Double-click a project name to rename.
         </p>
       </div>
@@ -111,15 +111,15 @@ export function ProjectsView({
       {/* Slim Inline Quick-Create Project Bar */}
       <form
         onSubmit={handleCreateProject}
-        className="rounded-xl bg-[#12151E] border border-[#222636] px-4 py-3 flex flex-wrap items-center gap-3 focus-within:border-[#7C6AF6] transition-colors"
+        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-3 flex flex-wrap items-center gap-3 focus-within:border-[#10B981] transition-colors"
       >
-        <Plus className="w-4 h-4 text-[#7C6AF6] shrink-0" />
+        <Plus className="w-4 h-4 text-[#10B981] shrink-0" />
         <input
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="New game project name (e.g. Wizard 1v1) — press Enter..."
-          className="flex-1 min-w-[200px] bg-transparent text-xs text-white placeholder-[#626980] focus:outline-none"
+          className="flex-1 min-w-[200px] bg-transparent text-xs text-white placeholder-[#547061] focus:outline-none"
         />
         <div className="flex items-center gap-1.5">
           {PROJECT_COLORS.map((c) => (
@@ -128,27 +128,27 @@ export function ProjectsView({
               key={c}
               onClick={() => setColor(c)}
               className={`w-4 h-4 rounded-full cursor-pointer transition-transform ${
-                color === c ? 'scale-120 ring-2 ring-white ring-offset-1 ring-offset-[#12151E]' : ''
+                color === c ? 'scale-120 ring-2 ring-white ring-offset-1 ring-offset-[#101814]' : ''
               }`}
               style={{ backgroundColor: c }}
             />
           ))}
         </div>
-        <div className="flex items-center gap-1.5 text-xs text-[#858CA3]">
+        <div className="flex items-center gap-1.5 text-xs text-[#779384]">
           <input
             type="number"
             min={1}
             max={200}
             value={weeklyTargetHours}
             onChange={(e) => setWeeklyTargetHours(Number(e.target.value))}
-            className="w-16 rounded bg-[#0D0F16] border border-[#24293B] px-2 py-1 text-xs font-mono text-white"
+            className="w-16 rounded bg-[#0A100D] border border-[#243B2F] px-2 py-1 text-xs font-mono text-white"
           />
           <span>h/wk</span>
         </div>
         <button
           type="submit"
           disabled={!name.trim()}
-          className="px-3.5 py-1.5 rounded-lg bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+          className="px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
         >
           Add Project
         </button>
@@ -161,7 +161,7 @@ export function ProjectsView({
           return (
             <div
               key={proj.id}
-              className="rounded-xl bg-[#12151E] border border-[#202433] p-5 space-y-4"
+              className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-4"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3">
@@ -176,14 +176,14 @@ export function ProjectsView({
                         onSave={(next) => onRenameProject(proj, next)}
                       />
                     </h3>
-                    <p className="text-xs text-[#7E859A]">
+                    <p className="text-xs text-[#708C7D]">
                       Weekly target: {proj.weeklyTargetHours}h · {proj.repos.length} approved Git repo(s)
                     </p>
                   </div>
                 </div>
                 <button
                   onClick={() => onDeleteProject(proj.id)}
-                  className="p-1.5 rounded-md text-[#6D748B] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  className="p-1.5 rounded-md text-[#5F7B6C] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
                   title="Delete project"
                 >
                   <Trash2 className="w-4 h-4" />
@@ -195,22 +195,22 @@ export function ProjectsView({
                 {proj.repos.map((repo) => (
                   <div
                     key={repo.id}
-                    className="flex items-center justify-between rounded-lg bg-[#0D0F16] border border-[#1E2231] px-3 py-2"
+                    className="flex items-center justify-between rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3 py-2"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <GitBranch className="w-3.5 h-3.5 text-[#7C6AF6] shrink-0" />
+                      <GitBranch className="w-3.5 h-3.5 text-[#10B981] shrink-0" />
                       <div className="min-w-0">
-                        <div className="text-xs font-mono text-[#E2E6F3] truncate">
+                        <div className="text-xs font-mono text-[#DDECE4] truncate">
                           {repo.normalizedUrl}
                         </div>
-                        <div className="text-[11px] text-[#6E758C] truncate">
+                        <div className="text-[11px] text-[#607C6D] truncate">
                           {repo.label} · {repo.rawUrl}
                         </div>
                       </div>
                     </div>
                     <button
                       onClick={() => onRemoveRepo(repo.id)}
-                      className="p-1 text-[#687089] hover:text-rose-400 cursor-pointer"
+                      className="p-1 text-[#5A7667] hover:text-rose-400 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -235,19 +235,19 @@ export function ProjectsView({
                       }
                     }}
                     placeholder="Paste Git URL (https://github.com/org/repo.git) or scan folder..."
-                    className="flex-1 min-w-[240px] rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-1.5 text-xs font-mono text-white placeholder-[#565D75] focus:outline-none focus:border-[#7C6AF6]"
+                    className="flex-1 min-w-[240px] rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
                   />
                   <button
                     type="button"
                     onClick={() => handleAddRepoUrl(proj.id)}
-                    className="px-3 py-1.5 rounded-lg bg-[#202436] hover:bg-[#2A3048] text-xs font-medium text-white cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] text-xs font-medium text-white cursor-pointer"
                   >
                     Bind URL
                   </button>
                   <button
                     type="button"
                     onClick={() => handleScanLocalRepo(proj.id)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#7C6AF6]/15 hover:bg-[#7C6AF6]/25 border border-[#7C6AF6]/40 text-xs font-medium text-[#C5BCFF] cursor-pointer"
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] cursor-pointer"
                   >
                     <FolderSearch className="w-3.5 h-3.5" />
                     Scan Local Folder

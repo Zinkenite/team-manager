@@ -40,7 +40,7 @@ export function ReportsView({ sessions }: ReportsViewProps) {
     for (const s of filtered) {
       const existing = map.get(s.projectName) ?? {
         name: s.projectName,
-        color: s.projectColor || '#7C6AF6',
+        color: s.projectColor || '#10B981',
         seconds: 0,
         count: 0,
       };
@@ -64,13 +64,13 @@ export function ReportsView({ sessions }: ReportsViewProps) {
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Analytics &amp; Reports</h1>
-          <p className="text-xs text-[#858CA3] mt-0.5">
+          <p className="text-xs text-[#779384] mt-0.5">
             Daily, weekly, and monthly breakdowns with CSV &amp; JSON exports
           </p>
         </div>
 
         <div className="flex items-center gap-2">
-          <div className="flex rounded-lg bg-[#12151E] border border-[#222636] p-0.5">
+          <div className="flex rounded-lg bg-[#101814] border border-[#21362B] p-0.5">
             {(
               [
                 ['day', 'Today'],
@@ -83,7 +83,7 @@ export function ReportsView({ sessions }: ReportsViewProps) {
                 key={k}
                 onClick={() => setRange(k)}
                 className={`px-2.5 py-1 rounded-md text-xs cursor-pointer ${
-                  range === k ? 'bg-[#22273A] text-white font-medium' : 'text-[#858CA3]'
+                  range === k ? 'bg-[#22382C] text-white font-medium' : 'text-[#779384]'
                 }`}
               >
                 {label}
@@ -94,14 +94,14 @@ export function ReportsView({ sessions }: ReportsViewProps) {
           <button
             onClick={() => exportSessionsToCsv(filtered)}
             disabled={filtered.length === 0}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161923] hover:bg-[#1E2230] border border-[#24293A] text-xs text-[#D2D7E8] disabled:opacity-40 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> CSV
           </button>
           <button
             onClick={() => exportSessionsToJson(filtered)}
             disabled={filtered.length === 0}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#161923] hover:bg-[#1E2230] border border-[#24293A] text-xs text-[#D2D7E8] disabled:opacity-40 cursor-pointer"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
           >
             <FileJson className="w-3.5 h-3.5" /> JSON
           </button>
@@ -110,36 +110,36 @@ export function ReportsView({ sessions }: ReportsViewProps) {
 
       {/* Totals */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="text-xs text-[#858CA3]">Total Tracked Time</div>
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="text-xs text-[#779384]">Total Tracked Time</div>
           <div className="text-2xl font-mono font-semibold text-white mt-1.5 tabular-nums">
             {formatHoursDecimal(totalSeconds)}h
           </div>
-          <div className="text-[11px] text-[#757C94] mt-1">{filtered.length} sessions</div>
+          <div className="text-[11px] text-[#678374] mt-1">{filtered.length} sessions</div>
         </div>
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="text-xs text-[#858CA3]">Automatic (Verified Git Repo)</div>
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="text-xs text-[#779384]">Automatic (Verified Git Repo)</div>
           <div className="text-2xl font-mono font-semibold text-emerald-300 mt-1.5 tabular-nums">
             {formatHoursDecimal(autoSeconds)}h
           </div>
-          <div className="text-[11px] text-[#757C94] mt-1">
+          <div className="text-[11px] text-[#678374] mt-1">
             {totalSeconds > 0 ? Math.round((autoSeconds / totalSeconds) * 100) : 0}% of total
           </div>
         </div>
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-4">
-          <div className="text-xs text-[#858CA3]">Manual Entries</div>
-          <div className="text-2xl font-mono font-semibold text-violet-300 mt-1.5 tabular-nums">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="text-xs text-[#779384]">Manual Entries</div>
+          <div className="text-2xl font-mono font-semibold text-emerald-300 mt-1.5 tabular-nums">
             {formatHoursDecimal(manualSeconds)}h
           </div>
-          <div className="text-[11px] text-[#757C94] mt-1">Meetings, planning &amp; offline</div>
+          <div className="text-[11px] text-[#678374] mt-1">Meetings, planning &amp; offline</div>
         </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-5 space-y-3">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-3">
           <h2 className="text-sm font-semibold text-white">By Project</h2>
           {byProject.length === 0 ? (
-            <div className="text-xs text-[#6E758C]">No sessions in this range.</div>
+            <div className="text-xs text-[#607C6D]">No sessions in this range.</div>
           ) : (
             byProject.map((p) => {
               const pct = totalSeconds > 0 ? Math.round((p.seconds / totalSeconds) * 100) : 0;
@@ -153,11 +153,11 @@ export function ReportsView({ sessions }: ReportsViewProps) {
                       />
                       {p.name}
                     </span>
-                    <span className="font-mono text-[#C8CEE2]">
+                    <span className="font-mono text-[#BDD5C8]">
                       {formatDurationShort(p.seconds)} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#1B1F2D] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-[#192920] overflow-hidden">
                     <div
                       className="h-full rounded-full"
                       style={{ width: `${pct}%`, backgroundColor: p.color }}
@@ -169,10 +169,10 @@ export function ReportsView({ sessions }: ReportsViewProps) {
           )}
         </div>
 
-        <div className="rounded-xl bg-[#12151E] border border-[#202433] p-5 space-y-3">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-3">
           <h2 className="text-sm font-semibold text-white">By Application</h2>
           {byApp.length === 0 ? (
-            <div className="text-xs text-[#6E758C]">No sessions in this range.</div>
+            <div className="text-xs text-[#607C6D]">No sessions in this range.</div>
           ) : (
             byApp.map(([app, secs]) => {
               const pct = totalSeconds > 0 ? Math.round((secs / totalSeconds) * 100) : 0;
@@ -180,13 +180,13 @@ export function ReportsView({ sessions }: ReportsViewProps) {
                 <div key={app} className="space-y-1">
                   <div className="flex items-center justify-between text-xs">
                     <span className="capitalize text-white">{app}</span>
-                    <span className="font-mono text-[#C8CEE2]">
+                    <span className="font-mono text-[#BDD5C8]">
                       {formatDurationShort(secs)} ({pct}%)
                     </span>
                   </div>
-                  <div className="h-1.5 rounded-full bg-[#1B1F2D] overflow-hidden">
+                  <div className="h-1.5 rounded-full bg-[#192920] overflow-hidden">
                     <div
-                      className="h-full rounded-full bg-[#7C6AF6]"
+                      className="h-full rounded-full bg-[#10B981]"
                       style={{ width: `${pct}%` }}
                     />
                   </div>

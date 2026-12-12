@@ -38,7 +38,7 @@ const PRIORITY_STYLES: Record<StudioTask['priority'], string> = {
   low: 'bg-zinc-500/15 text-zinc-400 border-zinc-600/35 hover:bg-zinc-500/25',
 };
 
-const COLUMN_COLORS = ['#94A3B8', '#38BDF8', '#7C6AF6', '#22C55E', '#F59E0B', '#EC4899'];
+const COLUMN_COLORS = ['#94A3B8', '#38BDF8', '#10B981', '#22C55E', '#F59E0B', '#EC4899'];
 
 interface ActivePointerDrag {
   task: StudioTask;
@@ -340,20 +340,20 @@ export function TasksView({
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">To-Do Boards</h1>
-          <p className="text-xs text-[#858CA3] mt-0.5">
+          <p className="text-xs text-[#779384] mt-0.5">
             Double-click any board, column, or task title to rename · Drag cards smoothly across columns or boards
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <div className="relative">
-            <Search className="w-3.5 h-3.5 text-[#6E758C] absolute left-2.5 top-1/2 -translate-y-1/2" />
+            <Search className="w-3.5 h-3.5 text-[#607C6D] absolute left-2.5 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Filter tasks..."
-              className="w-40 rounded-lg bg-[#12151E] border border-[#222636] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-[#626980] focus:outline-none focus:border-[#7C6AF6]"
+              className="w-40 rounded-lg bg-[#101814] border border-[#21362B] pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-[#547061] focus:outline-none focus:border-[#10B981]"
             />
           </div>
 
@@ -361,8 +361,8 @@ export function TasksView({
             onClick={() => setOnlyMine((v) => !v)}
             className={`px-2.5 py-1.5 rounded-lg text-xs border transition-colors cursor-pointer ${
               onlyMine
-                ? 'bg-[#7C6AF6]/20 border-[#7C6AF6]/50 text-[#D4CDFF]'
-                : 'bg-[#12151E] border-[#222636] text-[#959CB3] hover:text-white'
+                ? 'bg-[#10B981]/20 border-[#10B981]/50 text-[#A7F3D0]'
+                : 'bg-[#101814] border-[#21362B] text-[#86A293] hover:text-white'
             }`}
           >
             Assigned to me
@@ -374,12 +374,12 @@ export function TasksView({
               value={newBoardName}
               onChange={(e) => setNewBoardName(e.target.value)}
               placeholder="New board name..."
-              className="w-40 rounded-lg bg-[#12151E] border border-[#222636] px-2.5 py-1.5 text-xs text-white placeholder-[#626980] focus:outline-none focus:border-[#7C6AF6]"
+              className="w-40 rounded-lg bg-[#101814] border border-[#21362B] px-2.5 py-1.5 text-xs text-white placeholder-[#547061] focus:outline-none focus:border-[#10B981]"
             />
             <button
               type="submit"
               disabled={!newBoardName.trim()}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
             >
               <Plus className="w-3.5 h-3.5" /> New Board
             </button>
@@ -397,19 +397,19 @@ export function TasksView({
           return (
             <section
               key={board.id}
-              className="rounded-2xl bg-[#0E1017] border border-[#1E2230] p-4 space-y-3.5"
+              className="rounded-2xl bg-[#0B110E] border border-[#1D2F25] p-4 space-y-3.5"
             >
               {/* Board Header */}
               <div className="flex items-center justify-between gap-3 px-1">
                 <div className="flex items-center gap-2.5 min-w-0">
-                  <LayoutGrid className="w-4 h-4 text-[#9B8CFF] shrink-0" />
+                  <LayoutGrid className="w-4 h-4 text-[#34D399] shrink-0" />
                   <h2 className="text-sm font-semibold text-white">
                     <InlineEditableText
                       value={board.name}
                       onSave={(next) => onSaveBoard({ ...board, name: next })}
                     />
                   </h2>
-                  <span className="text-[11px] font-mono text-[#6E758C]">
+                  <span className="text-[11px] font-mono text-[#607C6D]">
                     {boardTasks.length} task{boardTasks.length === 1 ? '' : 's'}
                   </span>
                 </div>
@@ -438,11 +438,11 @@ export function TasksView({
                           }
                         }}
                         placeholder="Column name..."
-                        className="w-32 rounded-md bg-[#131722] border border-[#7C6AF6] px-2 py-1 text-xs text-white focus:outline-none"
+                        className="w-32 rounded-md bg-[#111A15] border border-[#10B981] px-2 py-1 text-xs text-white focus:outline-none"
                       />
                       <button
                         type="submit"
-                        className="px-2 py-1 rounded-md bg-[#7C6AF6] text-white text-[11px] cursor-pointer"
+                        className="px-2 py-1 rounded-md bg-[#10B981] text-white text-[11px] cursor-pointer"
                       >
                         Add
                       </button>
@@ -453,7 +453,7 @@ export function TasksView({
                         setAddingColBoardId(board.id);
                         setNewColTitle('');
                       }}
-                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#161925] hover:bg-[#1E2333] border border-[#24293B] text-[11px] text-[#B8BFE0] cursor-pointer"
+                      className="flex items-center gap-1 px-2.5 py-1 rounded-md bg-[#14201A] hover:bg-[#1E3127] border border-[#243B2F] text-[11px] text-[#A9C4B6] cursor-pointer"
                     >
                       <Plus className="w-3 h-3" /> Column
                     </button>
@@ -463,7 +463,7 @@ export function TasksView({
                     <button
                       onClick={() => onDeleteBoard(board.id)}
                       title="Delete board"
-                      className="p-1.5 rounded-md text-[#666E85] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      className="p-1.5 rounded-md text-[#587465] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -501,8 +501,8 @@ export function TasksView({
                       data-drop-col={col.id}
                       className={`group/col rounded-xl border p-2.5 space-y-2 min-h-[210px] transition-colors ${
                         isDropTarget
-                          ? 'bg-[#191D30] border-[#7C6AF6] shadow-[0_0_0_1px_rgba(124,106,246,0.4)]'
-                          : 'bg-[#12151E] border-[#1F2433]'
+                          ? 'bg-[#162920] border-[#10B981] shadow-[0_0_0_1px_rgba(124,106,246,0.4)]'
+                          : 'bg-[#101814] border-[#1E3127]'
                       }`}
                     >
                       {/* Editable Column Header */}
@@ -510,16 +510,16 @@ export function TasksView({
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           <span
                             className="w-2 h-2 rounded-full shrink-0"
-                            style={{ backgroundColor: col.color || '#7C6AF6' }}
+                            style={{ backgroundColor: col.color || '#10B981' }}
                           />
-                          <span className="text-xs font-semibold text-[#DCE0EE] truncate">
+                          <span className="text-xs font-semibold text-[#D6E7DE] truncate">
                             <InlineEditableText
                               value={col.title}
                               onSave={(next) => handleRenameColumn(board, col.id, next)}
                               titleHint="Double-click to rename column"
                             />
                           </span>
-                          <span className="text-[11px] font-mono text-[#687089] shrink-0">
+                          <span className="text-[11px] font-mono text-[#5A7667] shrink-0">
                             {colTasks.length}
                           </span>
                         </div>
@@ -528,7 +528,7 @@ export function TasksView({
                           <button
                             onClick={() => openInlineCreate(board.id, col.id)}
                             title={`Add task to ${col.title}`}
-                            className="p-1 rounded-md text-[#858CA3] hover:text-white hover:bg-[#22273A] cursor-pointer"
+                            className="p-1 rounded-md text-[#779384] hover:text-white hover:bg-[#22382C] cursor-pointer"
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
@@ -536,7 +536,7 @@ export function TasksView({
                             <button
                               onClick={() => handleDeleteColumn(board, col.id)}
                               title={`Delete "${col.title}" column`}
-                              className="p-1 rounded-md text-[#626980] hover:text-rose-400 hover:bg-rose-500/10 opacity-0 group-hover/col:opacity-100 transition-opacity cursor-pointer"
+                              className="p-1 rounded-md text-[#547061] hover:text-rose-400 hover:bg-rose-500/10 opacity-0 group-hover/col:opacity-100 transition-opacity cursor-pointer"
                             >
                               <Trash2 className="w-3 h-3" />
                             </button>
@@ -546,7 +546,7 @@ export function TasksView({
 
                       {/* Inline Draft Task Card */}
                       {isCreatingHere && (
-                        <div className="rounded-lg bg-[#181C2B] border border-[#7C6AF6] p-2.5 space-y-1.5 shadow-lg">
+                        <div className="rounded-lg bg-[#16261E] border border-[#10B981] p-2.5 space-y-1.5 shadow-lg">
                           <input
                             ref={inlineInputRef}
                             type="text"
@@ -569,9 +569,9 @@ export function TasksView({
                               }
                             }}
                             placeholder="Type task title, press Enter..."
-                            className="w-full bg-transparent text-xs text-white placeholder-[#687089] focus:outline-none"
+                            className="w-full bg-transparent text-xs text-white placeholder-[#5A7667] focus:outline-none"
                           />
-                          <div className="text-[10px] text-[#7A8199]">
+                          <div className="text-[10px] text-[#6C8879]">
                             Enter to add · Esc to close
                           </div>
                         </div>
@@ -588,15 +588,15 @@ export function TasksView({
                             <div
                               key={task.id}
                               onPointerDown={(e) => startCardDrag(e, task)}
-                              className={`group rounded-lg bg-[#171B26] hover:bg-[#1C2130] border p-3 space-y-2 transition-colors select-none cursor-grab active:cursor-grabbing ${
+                              className={`group rounded-lg bg-[#15221B] hover:bg-[#1B2C23] border p-3 space-y-2 transition-colors select-none cursor-grab active:cursor-grabbing ${
                                 isSelected
-                                  ? 'border-[#7C6AF6] ring-1 ring-[#7C6AF6]/30'
-                                  : 'border-[#252A3C]'
-                              } ${isBeingDragged ? 'opacity-25 border-dashed border-[#7C6AF6]' : ''}`}
+                                  ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
+                                  : 'border-[#253D30]'
+                              } ${isBeingDragged ? 'opacity-25 border-dashed border-[#10B981]' : ''}`}
                             >
                               <div className="flex items-center justify-between gap-2">
                                 <div className="flex items-center gap-1.5">
-                                  <GripVertical className="w-3 h-3 text-[#4B526B] group-hover:text-[#8E96B0]" />
+                                  <GripVertical className="w-3 h-3 text-[#3E584A] group-hover:text-[#7F9B8C]" />
                                   <button
                                     onClick={(e) => void cyclePriority(e, task)}
                                     title="Click to cycle priority"
@@ -608,7 +608,7 @@ export function TasksView({
 
                                 <div className="flex items-center gap-1">
                                   {task.dueDate && (
-                                    <span className="text-[10px] font-mono text-[#7C839B]">
+                                    <span className="text-[10px] font-mono text-[#6E8A7B]">
                                       {task.dueDate.slice(5)}
                                     </span>
                                   )}
@@ -617,7 +617,7 @@ export function TasksView({
                                       setInspectedId(isSelected ? null : task.id)
                                     }
                                     title="Open details"
-                                    className="p-1 rounded text-[#6E758C] hover:text-white hover:bg-[#252B40] opacity-75 group-hover:opacity-100 cursor-pointer"
+                                    className="p-1 rounded text-[#607C6D] hover:text-white hover:bg-[#263E31] opacity-75 group-hover:opacity-100 cursor-pointer"
                                   >
                                     <SlidersHorizontal className="w-3 h-3" />
                                   </button>
@@ -631,7 +631,7 @@ export function TasksView({
                                 />
                               </div>
 
-                              <div className="flex items-center justify-between text-[11px] text-[#7B829A] pt-0.5">
+                              <div className="flex items-center justify-between text-[11px] text-[#6D897A] pt-0.5">
                                 <span className="truncate max-w-[110px]">{task.assignee}</span>
                                 <div className="flex items-center gap-2 shrink-0">
                                   {task.githubPrUrl && (
@@ -643,7 +643,7 @@ export function TasksView({
                                     </span>
                                   )}
                                   {task.trackedSeconds > 0 && (
-                                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[#A69EFF]">
+                                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[#6EE7B7]">
                                       <Clock className="w-2.5 h-2.5" />
                                       {formatDurationShort(task.trackedSeconds)}
                                     </span>
@@ -658,7 +658,7 @@ export function TasksView({
                       {!isCreatingHere && (
                         <button
                           onClick={() => openInlineCreate(board.id, col.id)}
-                          className="w-full py-1.5 px-2 rounded-lg text-left text-[11px] text-[#666E85] hover:text-[#BCC3DA] hover:bg-[#171B27] flex items-center gap-1.5 transition-colors cursor-pointer"
+                          className="w-full py-1.5 px-2 rounded-lg text-left text-[11px] text-[#587465] hover:text-[#AEC8BA] hover:bg-[#15221B] flex items-center gap-1.5 transition-colors cursor-pointer"
                         >
                           <Plus className="w-3 h-3" /> Add task
                         </button>
@@ -680,7 +680,7 @@ export function TasksView({
             top: drag.y - drag.offsetY,
             width: drag.width,
           }}
-          className="fixed pointer-events-none z-50 rounded-lg bg-[#1D2234] border border-[#7C6AF6] p-3 shadow-2xl rotate-[1.5deg] opacity-95"
+          className="fixed pointer-events-none z-50 rounded-lg bg-[#1B2E24] border border-[#10B981] p-3 shadow-2xl rotate-[1.5deg] opacity-95"
         >
           <div className="flex items-center gap-1.5 mb-1.5">
             <span
@@ -695,9 +695,9 @@ export function TasksView({
 
       {/* Slide-Over Task Detail Drawer */}
       {inspectedTask && (
-        <div className="fixed top-0 right-0 h-screen w-[380px] bg-[#11141D] border-l border-[#252A3D] shadow-2xl z-40 flex flex-col">
-          <div className="px-5 py-3.5 border-b border-[#1F2433] flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#8E96B0]">
+        <div className="fixed top-0 right-0 h-screen w-[380px] bg-[#0E1612] border-l border-[#253D30] shadow-2xl z-40 flex flex-col">
+          <div className="px-5 py-3.5 border-b border-[#1E3127] flex items-center justify-between">
+            <span className="text-xs font-semibold uppercase tracking-wider text-[#7F9B8C]">
               Task Details
             </span>
             <div className="flex items-center gap-1.5">
@@ -707,14 +707,14 @@ export function TasksView({
                   setInspectedId(null);
                   await onDeleteTask(id);
                 }}
-                className="p-1.5 rounded text-[#757C94] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                className="p-1.5 rounded text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                 title="Delete task"
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
               <button
                 onClick={() => setInspectedId(null)}
-                className="p-1.5 rounded text-[#858CA3] hover:text-white hover:bg-[#1D2130] cursor-pointer"
+                className="p-1.5 rounded text-[#779384] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -731,7 +731,7 @@ export function TasksView({
 
             <div className="grid grid-cols-2 gap-3 text-xs">
               <div>
-                <label className="block text-[11px] text-[#7A8199] mb-1">Board</label>
+                <label className="block text-[11px] text-[#6C8879] mb-1">Board</label>
                 <select
                   value={inspectedTask.boardId || firstBoardId}
                   onChange={(e) => {
@@ -743,7 +743,7 @@ export function TasksView({
                       status: nextCol,
                     });
                   }}
-                  className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-2.5 py-1.5 text-white"
+                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
                 >
                   {effectiveBoards.map((b) => (
                     <option key={b.id} value={b.id}>
@@ -753,13 +753,13 @@ export function TasksView({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-[#7A8199] mb-1">Column</label>
+                <label className="block text-[11px] text-[#6C8879] mb-1">Column</label>
                 <select
                   value={inspectedTask.status}
                   onChange={(e) =>
                     onSaveTask({ ...inspectedTask, status: e.target.value })
                   }
-                  className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-2.5 py-1.5 text-white"
+                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
                 >
                   {(inspectedBoard?.columns ?? DEFAULT_BOARD_COLUMNS).map((c) => (
                     <option key={c.id} value={c.id}>
@@ -769,7 +769,7 @@ export function TasksView({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-[#7A8199] mb-1">Priority</label>
+                <label className="block text-[11px] text-[#6C8879] mb-1">Priority</label>
                 <select
                   value={inspectedTask.priority}
                   onChange={(e) =>
@@ -778,7 +778,7 @@ export function TasksView({
                       priority: e.target.value as StudioTask['priority'],
                     })
                   }
-                  className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-2.5 py-1.5 text-white"
+                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
                 >
                   <option value="urgent">Urgent</option>
                   <option value="high">High</option>
@@ -787,11 +787,11 @@ export function TasksView({
                 </select>
               </div>
               <div>
-                <label className="block text-[11px] text-[#7A8199] mb-1">Assignee</label>
+                <label className="block text-[11px] text-[#6C8879] mb-1">Assignee</label>
                 <select
                   value={inspectedTask.assignee}
                   onChange={(e) => onSaveTask({ ...inspectedTask, assignee: e.target.value })}
-                  className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-2.5 py-1.5 text-white"
+                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
                 >
                   {assigneeOptions.map((a) => (
                     <option key={a} value={a}>
@@ -801,20 +801,20 @@ export function TasksView({
                 </select>
               </div>
               <div className="col-span-2">
-                <label className="block text-[11px] text-[#7A8199] mb-1">Due Date</label>
+                <label className="block text-[11px] text-[#6C8879] mb-1">Due Date</label>
                 <input
                   type="date"
                   value={inspectedTask.dueDate ?? ''}
                   onChange={(e) =>
                     onSaveTask({ ...inspectedTask, dueDate: e.target.value || null })
                   }
-                  className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-2.5 py-1.5 text-white"
+                  className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-white"
                 />
               </div>
             </div>
 
             <div>
-              <label className="block text-[11px] text-[#7A8199] mb-1">Description</label>
+              <label className="block text-[11px] text-[#6C8879] mb-1">Description</label>
               <textarea
                 key={inspectedTask.id + '-desc'}
                 rows={4}
@@ -825,12 +825,12 @@ export function TasksView({
                   }
                 }}
                 placeholder="Notes, implementation details, scene paths..."
-                className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-3 py-2 text-xs text-white placeholder-[#565D75] focus:outline-none focus:border-[#7C6AF6]"
+                className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-3 py-2 text-xs text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
               />
             </div>
 
             <div>
-              <label className="block text-[11px] text-[#7A8199] mb-1">GitHub PR Link</label>
+              <label className="block text-[11px] text-[#6C8879] mb-1">GitHub PR Link</label>
               <input
                 key={inspectedTask.id + '-pr'}
                 type="url"
@@ -841,12 +841,12 @@ export function TasksView({
                   }
                 }}
                 placeholder="https://github.com/..."
-                className="w-full rounded-lg bg-[#0C0E15] border border-[#24293B] px-3 py-1.5 text-xs font-mono text-white placeholder-[#565D75]"
+                className="w-full rounded-lg bg-[#090E0B] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355]"
               />
             </div>
 
             <div className="space-y-2">
-              <label className="block text-[11px] text-[#7A8199]">
+              <label className="block text-[11px] text-[#6C8879]">
                 Subtasks ({inspectedTask.subtasks.filter((s) => s.done).length}/
                 {inspectedTask.subtasks.length})
               </label>
@@ -861,14 +861,14 @@ export function TasksView({
                         ),
                       })
                     }
-                    className="flex items-center gap-2 text-left text-[#D2D7E8] cursor-pointer"
+                    className="flex items-center gap-2 text-left text-[#C8DDD2] cursor-pointer"
                   >
                     {st.done ? (
                       <CheckSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                     ) : (
-                      <Square className="w-3.5 h-3.5 text-[#687089] shrink-0" />
+                      <Square className="w-3.5 h-3.5 text-[#5A7667] shrink-0" />
                     )}
-                    <span className={st.done ? 'line-through text-[#687089]' : ''}>{st.title}</span>
+                    <span className={st.done ? 'line-through text-[#5A7667]' : ''}>{st.title}</span>
                   </button>
                   <button
                     onClick={() =>
@@ -877,7 +877,7 @@ export function TasksView({
                         subtasks: inspectedTask.subtasks.filter((x) => x.id !== st.id),
                       })
                     }
-                    className="text-[#687089] hover:text-rose-400 cursor-pointer"
+                    className="text-[#5A7667] hover:text-rose-400 cursor-pointer"
                   >
                     <Trash2 className="w-3 h-3" />
                   </button>
@@ -895,12 +895,12 @@ export function TasksView({
                     }
                   }}
                   placeholder="Add subtask, press Enter..."
-                  className="flex-1 rounded-lg bg-[#0C0E15] border border-[#24293B] px-2.5 py-1.5 text-xs text-white"
+                  className="flex-1 rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-xs text-white"
                 />
                 <button
                   type="button"
                   onClick={() => void handleAddSubtask()}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#1F2436] hover:bg-[#2A3048] text-xs text-white cursor-pointer"
+                  className="px-2.5 py-1.5 rounded-lg bg-[#1F3328] hover:bg-[#2B4738] text-xs text-white cursor-pointer"
                 >
                   Add
                 </button>

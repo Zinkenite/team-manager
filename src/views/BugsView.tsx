@@ -84,7 +84,7 @@ export function BugsView({
     <div className="space-y-4">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">Bugs Channel</h1>
-        <p className="text-xs text-[#858CA3] mt-0.5">
+        <p className="text-xs text-[#779384] mt-0.5">
           Type a bug below and press Enter · Double-click any title to rename · Click severity to cycle
         </p>
       </div>
@@ -92,20 +92,20 @@ export function BugsView({
       {/* Zero-Modal Inline Quick-Report Bar */}
       <form
         onSubmit={handleQuickCreate}
-        className="rounded-xl bg-[#12151E] border border-[#222636] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#7C6AF6] transition-colors"
+        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#10B981] transition-colors"
       >
-        <Plus className="w-4 h-4 text-[#7C6AF6] shrink-0" />
+        <Plus className="w-4 h-4 text-[#10B981] shrink-0" />
         <input
           type="text"
           value={quickTitle}
           onChange={(e) => setQuickTitle(e.target.value)}
           placeholder="Report a bug — type title and press Enter..."
-          className="flex-1 bg-transparent text-xs text-white placeholder-[#626980] focus:outline-none"
+          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] focus:outline-none"
         />
         <select
           value={quickSeverity}
           onChange={(e) => setQuickSeverity(e.target.value as BugReport['severity'])}
-          className="rounded-md bg-[#0D0F16] border border-[#24293B] px-2.5 py-1 text-xs text-white"
+          className="rounded-md bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white"
         >
           <option value="critical">Critical</option>
           <option value="high">High</option>
@@ -115,7 +115,7 @@ export function BugsView({
         <button
           type="submit"
           disabled={!quickTitle.trim()}
-          className="px-3 py-1 rounded-md bg-[#7C6AF6] hover:bg-[#6B58EB] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+          className="px-3 py-1 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
         >
           Report
         </button>
@@ -123,9 +123,9 @@ export function BugsView({
 
       <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
         {/* Bug list */}
-        <div className="lg:col-span-2 rounded-xl bg-[#12151E] border border-[#202433] divide-y divide-[#1C202E] max-h-[600px] overflow-y-auto">
+        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] divide-y divide-[#1A2B22] max-h-[600px] overflow-y-auto">
           {bugs.length === 0 ? (
-            <div className="p-8 text-center text-xs text-[#6E758C]">
+            <div className="p-8 text-center text-xs text-[#607C6D]">
               No bugs reported yet. Type above and hit Enter to log one.
             </div>
           ) : (
@@ -134,7 +134,7 @@ export function BugsView({
                 key={b.id}
                 onClick={() => setSelectedId(b.id)}
                 className={`p-3.5 transition-colors cursor-pointer ${
-                  selected?.id === b.id ? 'bg-[#191D2B]' : 'hover:bg-[#151822]'
+                  selected?.id === b.id ? 'bg-[#17261E]' : 'hover:bg-[#131D18]'
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -145,7 +145,7 @@ export function BugsView({
                   >
                     {b.severity}
                   </button>
-                  <span className="text-[10px] uppercase font-mono text-[#7C839B]">{b.status}</span>
+                  <span className="text-[10px] uppercase font-mono text-[#6E8A7B]">{b.status}</span>
                 </div>
                 <div className="text-xs font-medium text-white mt-2">
                   <InlineEditableText
@@ -153,7 +153,7 @@ export function BugsView({
                     onSave={(next) => onSaveBug({ ...b, title: next })}
                   />
                 </div>
-                <div className="flex items-center justify-between text-[11px] text-[#70778E] mt-2">
+                <div className="flex items-center justify-between text-[11px] text-[#627E6F] mt-2">
                   <span>{b.assignee}</span>
                   <span className="inline-flex items-center gap-1">
                     <MessageSquare className="w-3 h-3" /> {b.comments.length}
@@ -165,7 +165,7 @@ export function BugsView({
         </div>
 
         {/* Clean Single Description + Threaded Discussion */}
-        <div className="lg:col-span-3 rounded-xl bg-[#12151E] border border-[#202433] p-5 flex flex-col justify-between min-h-[440px]">
+        <div className="lg:col-span-3 rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col justify-between min-h-[440px]">
           {selected ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3">
@@ -177,7 +177,7 @@ export function BugsView({
                     >
                       {selected.severity}
                     </button>
-                    <span className="text-[11px] text-[#7A8199]">
+                    <span className="text-[11px] text-[#6C8879]">
                       Reported by {selected.reporter} · {formatShortDateTime(selected.createdAt)}
                     </span>
                   </div>
@@ -197,7 +197,7 @@ export function BugsView({
                         status: e.target.value as BugReport['status'],
                       })
                     }
-                    className="rounded-lg bg-[#0D0F16] border border-[#24293B] px-2.5 py-1 text-xs text-white"
+                    className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white"
                   >
                     <option value="open">Open</option>
                     <option value="triaged">Triaged</option>
@@ -207,7 +207,7 @@ export function BugsView({
                   </select>
                   <button
                     onClick={() => onDeleteBug(selected.id)}
-                    className="p-1.5 rounded text-[#6B728A] hover:text-rose-400 cursor-pointer"
+                    className="p-1.5 rounded text-[#5D796A] hover:text-rose-400 cursor-pointer"
                   >
                     <Trash2 className="w-4 h-4" />
                   </button>
@@ -215,7 +215,7 @@ export function BugsView({
               </div>
 
               <div>
-                <label className="block text-[11px] uppercase tracking-wider text-[#6F768E] mb-1.5">
+                <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
                   Description
                 </label>
                 <textarea
@@ -228,26 +228,26 @@ export function BugsView({
                     }
                   }}
                   placeholder="Describe the bug, what happened, or paste error logs..."
-                  className="w-full rounded-lg bg-[#0D0F16] border border-[#1E2231] p-3 text-xs text-[#CED3E6] placeholder-[#565D75] focus:outline-none focus:border-[#7C6AF6]"
+                  className="w-full rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3 text-xs text-[#C4DACF] placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
                 />
               </div>
 
               {/* Thread */}
-              <div className="space-y-2.5 pt-2 border-t border-[#1E2230]">
-                <div className="text-xs font-semibold text-[#C8CEE2]">
+              <div className="space-y-2.5 pt-2 border-t border-[#1D2F25]">
+                <div className="text-xs font-semibold text-[#BDD5C8]">
                   Discussion ({selected.comments.length})
                 </div>
                 <div className="space-y-2 max-h-44 overflow-y-auto">
                   {selected.comments.map((c) => (
                     <div
                       key={c.id}
-                      className="rounded-lg bg-[#0E1118] border border-[#1D2130] px-3.5 py-2 text-xs"
+                      className="rounded-lg bg-[#0B120E] border border-[#1B2D24] px-3.5 py-2 text-xs"
                     >
-                      <div className="flex items-center justify-between text-[11px] text-[#7D849C]">
-                        <span className="font-medium text-[#B8BFE0]">{c.author}</span>
+                      <div className="flex items-center justify-between text-[11px] text-[#6F8B7C]">
+                        <span className="font-medium text-[#A9C4B6]">{c.author}</span>
                         <span>{formatShortDateTime(c.createdAt)}</span>
                       </div>
-                      <p className="text-[#DDE1EE] mt-1">{c.body}</p>
+                      <p className="text-[#D7E8DF] mt-1">{c.body}</p>
                     </div>
                   ))}
                 </div>
@@ -257,11 +257,11 @@ export function BugsView({
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     placeholder="Add a comment or debug note..."
-                    className="flex-1 rounded-lg bg-[#0D0F16] border border-[#24293B] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#7C6AF6]"
+                    className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
                   />
                   <button
                     type="submit"
-                    className="px-3 py-2 rounded-lg bg-[#7C6AF6] hover:bg-[#6B58EB] text-white cursor-pointer"
+                    className="px-3 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white cursor-pointer"
                   >
                     <Send className="w-3.5 h-3.5" />
                   </button>
@@ -269,8 +269,8 @@ export function BugsView({
               </div>
             </div>
           ) : (
-            <div className="flex-1 flex flex-col items-center justify-center text-xs text-[#6B728A] gap-2">
-              <Bug className="w-6 h-6 text-[#3E455C]" />
+            <div className="flex-1 flex flex-col items-center justify-center text-xs text-[#5D796A] gap-2">
+              <Bug className="w-6 h-6 text-[#334B3E]" />
               <span>Select a bug report or type one above</span>
             </div>
           )}

@@ -55,7 +55,7 @@ impl Database {
                 id TEXT PRIMARY KEY,
                 name TEXT NOT NULL,
                 slug TEXT NOT NULL UNIQUE,
-                color TEXT NOT NULL DEFAULT '#7C6AF6',
+                color TEXT NOT NULL DEFAULT '#10B981',
                 weekly_target_hours REAL NOT NULL DEFAULT 20.0,
                 description TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
@@ -75,7 +75,7 @@ impl Database {
                 id TEXT PRIMARY KEY,
                 project_id TEXT REFERENCES approved_projects(id) ON DELETE SET NULL,
                 project_name TEXT NOT NULL,
-                project_color TEXT NOT NULL DEFAULT '#7C6AF6',
+                project_color TEXT NOT NULL DEFAULT '#10B981',
                 repo_identity TEXT,
                 app_name TEXT NOT NULL,
                 source TEXT NOT NULL,
@@ -1277,7 +1277,7 @@ pub fn default_board_columns() -> Vec<BoardColumn> {
         BoardColumn {
             id: "in_progress".to_string(),
             title: "In Progress".to_string(),
-            color: "#7C6AF6".to_string(),
+            color: "#10B981".to_string(),
         },
         BoardColumn {
             id: "done".to_string(),

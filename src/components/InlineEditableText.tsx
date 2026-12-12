@@ -64,7 +64,7 @@ export function InlineEditableText({
           }
         }}
         placeholder={placeholder}
-        className={`w-full rounded bg-[#0B0D14] border border-[#7C6AF6] px-1.5 py-0.5 text-white focus:outline-none ${inputClassName}`}
+        className={`w-full rounded bg-[#080C0A] border border-[#10B981] px-1.5 py-0.5 text-white focus:outline-none ${inputClassName}`}
       />
     );
   }
