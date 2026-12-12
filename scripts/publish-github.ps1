@@ -3,7 +3,7 @@
 $ErrorActionPreference = "Stop"
 
 $gh = "C:\Program Files\GitHub CLI\gh.exe"
-$repo = "Zinkenite/runetrack"
+$repo = "Zinkenite/team-manager"
 $root = Split-Path $PSScriptRoot -Parent
 $keyFile = "C:\Users\zinke\.gemini\antigravity\scratch\runetrack-updater.key"
 
