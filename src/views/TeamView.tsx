@@ -75,7 +75,7 @@ export function TeamView({
   const [inviteCode, setInviteCode] = useState<string | null>(null);
   const [copiedToken, setCopiedToken] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
-  const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [mode, setMode] = useState<'create' | 'join' | 'signin'>('create');
 
   // Join form
   const [joinInput, setJoinInput] = useState('');
@@ -206,22 +206,59 @@ export function TeamView({
     }
 
     if (isNewAccount) {
-      const res = await signUpSupabase(
-        targetUrl,
-        targetKey,
-        email.trim(),
-        password,
-        displayName.trim() || email.split('@')[0]
-      );
-      if (res.needsEmailConfirm || !res.session) {
-        throw new Error(
-          'Account created! Confirm your email (or disable Confirm Email in Supabase Auth), then try again.'
+      try {
+        const res = await signUpSupabase(
+          targetUrl,
+          targetKey,
+          email.trim(),
+          password,
+          displayName.trim() || email.split('@')[0]
         );
+        if (res.needsEmailConfirm || !res.session) {
+          throw new Error(
+            'Account created! Confirm your email (or disable Confirm Email in Supabase Auth), then try again.'
+          );
+        }
+        return res.session;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        // If user already exists on Supabase, seamlessly sign them in instead of failing!
+        if (/already registered|already exists/i.test(msg)) {
+          return await signInSupabase(targetUrl, targetKey, email.trim(), password);
+        }
+        throw err;
       }
-      return res.session;
     }
 
     return await signInSupabase(targetUrl, targetKey, email.trim(), password);
+  };
+
+  const handleSignInExisting = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const auth = await signInSupabase(cfg.url, cfg.anonKey, email.trim(), password);
+      await api.updateAppSettings({
+        supabaseUrl: cfg.url,
+        supabaseAnonKey: cfg.anonKey,
+        discordWebhookUrl: settings.discordWebhookUrl,
+        githubRepo: settings.githubRepo,
+        weeklyTargetHours: settings.weeklyTargetHours || 20,
+      });
+      await api.saveAuthSession(auth);
+      await onProjectConnected();
+      if (auth.teamId) {
+        onToast(`Welcome back! Restored project "${auth.teamName}".`);
+      } else {
+        setMode('create');
+        onToast(`Signed in as ${auth.displayName}. Now create or join a project.`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleCreateProject = async (e: React.FormEvent) => {
@@ -421,12 +458,18 @@ export function TeamView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-white">
-              {mode === 'create' ? 'Create Project' : 'Join Project'}
+              {mode === 'create'
+                ? 'Create Project'
+                : mode === 'join'
+                  ? 'Join Project'
+                  : 'Sign In to Existing Project'}
             </h1>
             <p className="text-xs text-[#779384] mt-0.5">
               {mode === 'create'
                 ? 'Set up your project and choose which Git repos to track for your team.'
-                : 'Enter an invite code from your project owner — tracked repos sync automatically.'}
+                : mode === 'join'
+                  ? 'Enter an invite code from your project owner — tracked repos sync automatically.'
+                  : 'Sign in with your existing HackTrack account to restore your project and tracked repos.'}
             </p>
           </div>
 
@@ -452,6 +495,17 @@ export function TeamView({
               }`}
             >
               Join Project
+            </button>
+            <button
+              onClick={() => {
+                setMode('signin');
+                setErrorMsg(null);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+                mode === 'signin' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
+              }`}
+            >
+              Sign In
             </button>
           </div>
         </div>
@@ -614,7 +668,7 @@ export function TeamView({
                 {busy ? 'Creating Project...' : 'Create Project'}
               </button>
             </form>
-          ) : (
+          ) : mode === 'join' ? (
             <form onSubmit={handleJoinProject} className="space-y-4">
               <div>
                 <label className="block text-[11px] text-[#7F9B8C] mb-1">
@@ -697,6 +751,41 @@ export function TeamView({
               >
                 <UserPlus className="w-3.5 h-3.5" />
                 {busy ? 'Joining Project...' : 'Join Project'}
+              </button>
+            </form>
+          ) : (
+            <form onSubmit={handleSignInExisting} className="space-y-4">
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] text-[#7F9B8C] mb-1">Email</label>
+                  <input
+                    type="email"
+                    required
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    placeholder="you@example.com"
+                    className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] text-[#7F9B8C] mb-1">Password</label>
+                  <input
+                    type="password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Password"
+                    className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                  />
+                </div>
+              </div>
+              <button
+                type="submit"
+                disabled={busy}
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              >
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                {busy ? 'Signing In...' : 'Sign In & Restore Project'}
               </button>
             </form>
           )}
