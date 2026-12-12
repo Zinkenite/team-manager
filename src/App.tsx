@@ -25,6 +25,7 @@ import {
   fetchCloudTasks,
   fetchTeamPresence,
   fetchTeamRoster,
+  fetchUserPrimaryProject,
   getSupabaseClient,
   pushCloudBoard,
   pushCloudBug,
@@ -87,6 +88,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 
 export function App() {
   const [section, setSection] = useState<NavSection>('tracker');
+  const [bootLoaded, setBootLoaded] = useState(false);
   const [status, setStatus] = useState<TrackerStatus>(DEFAULT_STATUS);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
   const [projects, setProjects] = useState<ApprovedProject[]>([]);
@@ -128,29 +130,53 @@ export function App() {
   const isTeamCloudActive = Boolean(sb.url && sb.anonKey && settings.userId && settings.teamId);
 
   const loadLocal = useCallback(async () => {
-    if (!isTauriRuntime()) return;
-    const [st, cfg, projs, sess, log, bl, brds, tsk, bgs, fb] = await Promise.all([
-      api.getTrackerStatus(),
-      api.getAppSettings(),
-      api.listProjects(),
-      api.listSessions(250),
-      api.listActivityLog(50),
-      api.getBlenderBridgeStatus(),
-      api.listBoards(),
-      api.listTasks(),
-      api.listBugs(),
-      api.listFeedback(),
-    ]);
-    setStatus(st);
-    setSettings(cfg);
-    setProjects(projs);
-    setSessions(sess);
-    setActivityLog(log);
-    setBlenderStatus(bl);
-    setBoards(brds);
-    setTasks(tsk);
-    setBugs(bgs);
-    setFeedback(fb);
+    if (!isTauriRuntime()) {
+      setBootLoaded(true);
+      return;
+    }
+    try {
+      const [st, cfg, projs, sess, log, bl, brds, tsk, bgs, fb] = await Promise.all([
+        api.getTrackerStatus(),
+        api.getAppSettings(),
+        api.listProjects(),
+        api.listSessions(250),
+        api.listActivityLog(50),
+        api.getBlenderBridgeStatus(),
+        api.listBoards(),
+        api.listTasks(),
+        api.listBugs(),
+        api.listFeedback(),
+      ]);
+      setStatus(st);
+      setSettings(cfg);
+      setProjects(projs);
+      setSessions(sess);
+      setActivityLog(log);
+      setBlenderStatus(bl);
+      setBoards(brds);
+      setTasks(tsk);
+      setBugs(bgs);
+      setFeedback(fb);
+
+      // If user is signed in but teamId is missing locally, recover their existing project from Supabase
+      if (cfg.userId && !cfg.teamId) {
+        const resolved = resolveSupabaseConfig(cfg.supabaseUrl, cfg.supabaseAnonKey);
+        const found = await fetchUserPrimaryProject(resolved.url, resolved.anonKey, cfg.userId);
+        if (found) {
+          await api.saveAuthSession({
+            userId: cfg.userId,
+            email: cfg.userEmail ?? '',
+            displayName: cfg.userDisplayName ?? 'Developer',
+            accessToken: found.accessToken || cfg.accessToken || '',
+            teamId: found.teamId,
+            teamName: found.teamName,
+          });
+          setSettings(await api.getAppSettings());
+        }
+      }
+    } finally {
+      setBootLoaded(true);
+    }
   }, []);
 
   const syncFromTeamCloud = useCallback(
@@ -579,37 +605,97 @@ export function App() {
 
   const currentUserName = settings.userDisplayName || 'Studio Dev';
 
+  const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
+
   return (
     <div className="flex flex-col h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden border border-[#1A2B22]">
       <TitleBar projectName={settings.teamName} />
 
-      <div className="flex flex-1 min-h-0 overflow-hidden">
-        <Sidebar
-          active={section}
-          onNavigate={setSection}
-          status={status}
-          onTogglePause={handleTogglePause}
-          onOpenPalette={() => setPaletteOpen(true)}
-          settings={settings}
-          counts={{
-            tasks: tasks.filter((t) => t.status !== 'done').length,
-            bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
-            feedback: feedback.filter((f) => f.status === 'open').length,
-          }}
+      {!updateDismissed && (
+        <UpdateBanner
+          update={availableUpdate}
+          installing={installingUpdate}
+          progress={updateProgress}
+          onInstall={handleInstallUpdate}
+          onDismiss={() => setUpdateDismissed(true)}
         />
+      )}
 
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {!updateDismissed && (
-          <UpdateBanner
-            update={availableUpdate}
-            installing={installingUpdate}
-            progress={updateProgress}
-            onInstall={handleInstallUpdate}
-            onDismiss={() => setUpdateDismissed(true)}
+      {!bootLoaded ? (
+        <div className="flex-1 pixel-grid-bg flex items-center justify-center text-xs font-mono text-[#698576]">
+          Loading HackTrack...
+        </div>
+      ) : !isReadyWorkspace ? (
+        /* Full-app Gate 1 (Sign In) & Gate 2 (Create / Join Project) */
+        <div className="flex-1 overflow-y-auto pixel-grid-bg px-6 py-8 flex flex-col">
+          {settings.userId && (
+            <div className="max-w-2xl w-full mx-auto flex items-center justify-between text-xs text-[#779384] pb-2">
+              <span>
+                Signed in as{' '}
+                <strong className="text-[#CFE2D8]">
+                  {settings.userDisplayName || settings.userEmail}
+                </strong>
+              </span>
+              <button
+                onClick={async () => {
+                  await api.clearAuthSession();
+                  setSettings(await api.getAppSettings());
+                  showToast('Signed out');
+                }}
+                className="text-[#779384] hover:text-white underline cursor-pointer"
+              >
+                Sign out
+              </button>
+            </div>
+          )}
+          <div className="flex-1 flex flex-col justify-center">
+            <TeamView
+              settings={settings}
+              projects={projects}
+              roster={roster}
+              onProjectConnected={async () => {
+                const fresh = await api.getAppSettings();
+                setSettings(fresh);
+                await syncFromTeamCloud(fresh);
+              }}
+              onAddRepo={handleAddRepo}
+              onRemoveRepo={handleRemoveRepo}
+              onEnsurePrimaryProject={async () => {
+                if (projects.length > 0) return projects[0].id;
+                const created = await api.createProject({
+                  name: settings.teamName || 'My Project',
+                  color: '#10B981',
+                  weeklyTargetHours: 20,
+                  description: '',
+                });
+                if (isTeamCloudActive && settings.teamId) {
+                  await pushCloudProject(sb.url, sb.anonKey, settings.teamId, created);
+                }
+                setProjects(await api.listProjects());
+                return created.id;
+              }}
+              onToast={showToast}
+            />
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-1 min-h-0 overflow-hidden">
+          <Sidebar
+            active={section}
+            onNavigate={setSection}
+            status={status}
+            onTogglePause={handleTogglePause}
+            onOpenPalette={() => setPaletteOpen(true)}
+            settings={settings}
+            counts={{
+              tasks: tasks.filter((t) => t.status !== 'done').length,
+              bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
+              feedback: feedback.filter((f) => f.status === 'open').length,
+            }}
           />
-        )}
 
-        <main className="flex-1 overflow-y-auto px-7 py-6 pixel-grid-bg">
+          <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            <main className="flex-1 overflow-y-auto px-7 py-6 pixel-grid-bg">
           {section === 'tracker' && (
             <TrackerView
               status={status}
@@ -736,9 +822,10 @@ export function App() {
               onInstallUpdate={handleInstallUpdate}
             />
           )}
-        </main>
-      </div>
-      </div>
+            </main>
+          </div>
+        </div>
+      )}
 
       <CommandPalette
         open={paletteOpen}

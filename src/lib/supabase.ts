@@ -262,6 +262,39 @@ export async function joinTeamByInviteCode(
   };
 }
 
+export async function fetchUserPrimaryProject(
+  url: string,
+  anonKey: string,
+  userId: string
+): Promise<{ teamId: string; teamName: string; accessToken?: string } | null> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client || !userId) return null;
+
+  const { data: sessData } = await client.auth.getSession();
+  const token = sessData.session?.access_token;
+
+  const { data: membership, error } = await client
+    .from('team_members')
+    .select('team_id, teams(name)')
+    .eq('user_id', userId)
+    .order('joined_at', { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  if (error || !membership?.team_id) return null;
+
+  const teamObj = membership.teams as { name?: string } | { name?: string }[] | null | undefined;
+  const teamName = Array.isArray(teamObj)
+    ? teamObj[0]?.name ?? 'Project'
+    : teamObj?.name ?? 'Project';
+
+  return {
+    teamId: String(membership.team_id),
+    teamName,
+    accessToken: token,
+  };
+}
+
 export async function fetchTeamInviteCode(
   url: string,
   anonKey: string,
