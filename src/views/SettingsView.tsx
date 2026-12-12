@@ -9,12 +9,14 @@ import {
   RefreshCw,
   Save,
   ShieldCheck,
+  Trash2,
   User,
 } from 'lucide-react';
 import type { AppSettings } from '../types';
 import type { UpdateInfo } from '../lib/updater';
+import { Modal } from '../components/Modal';
 import { api } from '../lib/tauri';
-import { resolveSupabaseConfig } from '../lib/supabase';
+import { deleteOwnAccount, resolveSupabaseConfig } from '../lib/supabase';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -37,6 +39,9 @@ export function SettingsView({
   const [weeklyTargetHours, setWeeklyTargetHours] = useState(settings.weeklyTargetHours || 20);
   const [notice, setNotice] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+  const [deleteModalOpen, setDeleteModalOpen] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState('');
+  const [deletingAccount, setDeletingAccount] = useState(false);
 
   const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
 
@@ -73,6 +78,25 @@ export function SettingsView({
     await api.clearAuthSession();
     await onRefreshSettings();
     setNotice('Signed out of project account.');
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
+    setDeletingAccount(true);
+    setErrMsg(null);
+    try {
+      await deleteOwnAccount(cfg.url, cfg.anonKey);
+      await api.clearAuthSession();
+      setDeleteModalOpen(false);
+      setDeleteConfirmText('');
+      await onRefreshSettings();
+      setNotice('Your account has been permanently deleted.');
+    } catch (err) {
+      setErrMsg(err instanceof Error ? err.message : String(err));
+      setDeleteModalOpen(false);
+    } finally {
+      setDeletingAccount(false);
+    }
   };
 
   const handleTestDiscord = async () => {
@@ -133,12 +157,23 @@ export function SettingsView({
           </div>
         </div>
         {settings.userId && (
-          <button
-            onClick={handleSignOut}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" /> Sign Out
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              onClick={handleSignOut}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] border border-[#2A4637] text-[#CEE1D7] text-xs cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" /> Sign Out
+            </button>
+            <button
+              onClick={() => {
+                setDeleteConfirmText('');
+                setDeleteModalOpen(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-xs cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" /> Delete Account
+            </button>
+          </div>
         )}
       </div>
 
@@ -148,7 +183,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.5.1</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.6.0</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -276,6 +311,50 @@ export function SettingsView({
           under 5 minutes, and the open project matches a tracked Git repository.
         </div>
       </div>
+      {/* Delete Account Confirmation Modal */}
+      <Modal
+        open={deleteModalOpen}
+        title="Delete Account Permanently"
+        onClose={() => setDeleteModalOpen(false)}
+        maxWidthClass="max-w-md"
+      >
+        <div className="space-y-4">
+          <p className="text-xs text-[#C4DACF] leading-relaxed">
+            This will permanently delete your HackTrack account (
+            <strong className="text-white">{settings.userEmail}</strong>), profile, and synced
+            cloud data. This action cannot be undone.
+          </p>
+          <div>
+            <label className="block text-[11px] text-[#7F9B8C] mb-1">
+              Type <span className="font-mono text-rose-300">DELETE</span> to confirm
+            </label>
+            <input
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="DELETE"
+              className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white focus:outline-none focus:border-rose-500"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-1">
+            <button
+              type="button"
+              onClick={() => setDeleteModalOpen(false)}
+              className="px-3.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              disabled={deleteConfirmText.trim().toUpperCase() !== 'DELETE' || deletingAccount}
+              onClick={() => void handleDeleteAccount()}
+              className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+            >
+              {deletingAccount ? 'Deleting...' : 'Delete My Account'}
+            </button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

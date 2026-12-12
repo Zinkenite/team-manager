@@ -9,12 +9,14 @@ import {
   GitCommit,
   GitPullRequest,
   KeyRound,
+  LogIn,
   Plus,
   RefreshCw,
   Settings2,
   Shield,
   Sparkles,
   Trash2,
+  UserMinus,
   UserPlus,
   Users,
 } from 'lucide-react';
@@ -25,6 +27,7 @@ import type {
   GitHubPullRequestItem,
   TeamMemberProfile,
 } from '../types';
+import { Modal } from '../components/Modal';
 import {
   createProjectWithRepos,
   decodeInviteToken,
@@ -32,6 +35,7 @@ import {
   fetchGitHubActivity,
   fetchTeamInviteCode,
   joinTeamByInviteCode,
+  kickProjectMember,
   regenerateTeamInviteCode,
   resolveSupabaseConfig,
   signInSupabase,
@@ -71,38 +75,36 @@ export function TeamView({
   const [pulls, setPulls] = useState<GitHubPullRequestItem[]>([]);
   const [loadingGh, setLoadingGh] = useState(false);
 
-  // Project invite & onboarding state
-  const [inviteCode, setInviteCode] = useState<string | null>(null);
-  const [copiedToken, setCopiedToken] = useState(false);
-  const [copiedCode, setCopiedCode] = useState(false);
-  const [mode, setMode] = useState<'create' | 'join' | 'signin'>('create');
-
-  // Join form
-  const [joinInput, setJoinInput] = useState('');
+  // Auth gate state (when not signed in)
+  const [authIsSignup, setAuthIsSignup] = useState(false);
   const [email, setEmail] = useState(settings.userEmail ?? '');
   const [password, setPassword] = useState('');
   const [displayName, setDisplayName] = useState(settings.userDisplayName ?? '');
-  const [isNewAccount, setIsNewAccount] = useState(!settings.userId);
 
-  // Create Project form + tracked repos
+  // Project create / join state (when signed in, no project yet)
+  const [mode, setMode] = useState<'create' | 'join'>('create');
+  const [joinInput, setJoinInput] = useState('');
   const [newProjectName, setNewProjectName] = useState('');
   const [draftRepos, setDraftRepos] = useState<DraftRepo[]>([]);
   const [draftRepoUrl, setDraftRepoUrl] = useState('');
 
-  // Owner Project Settings state
+  // Active project state
+  const [inviteCode, setInviteCode] = useState<string | null>(null);
+  const [copiedToken, setCopiedToken] = useState(false);
+  const [copiedCode, setCopiedCode] = useState(false);
   const [addRepoUrl, setAddRepoUrl] = useState('');
   const [projectGithubRepo, setProjectGithubRepo] = useState(settings.githubRepo);
+  const [kickTarget, setKickTarget] = useState<TeamMemberProfile | null>(null);
+  const [kicking, setKicking] = useState(false);
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
 
-  // Determine if current user is Owner of the active project
   const myMembership = roster.find((m) => m.userId === settings.userId);
   const isOwner = !myMembership || myMembership.role === 'owner' || myMembership.role === 'admin';
 
-  // Auto-derive a default GitHub repo from the first tracked github.com repo if not explicitly set
   const allTrackedRepos = projects.flatMap((p) => p.repos);
   const derivedGithubSlug = (() => {
     if (settings.githubRepo.trim()) return settings.githubRepo.trim();
@@ -143,6 +145,68 @@ export function TeamView({
 
   const decodedPreview = decodeInviteToken(joinInput);
 
+  // ============================================================================
+  // Auth Handler (State 1: Not Signed In)
+  // ============================================================================
+  const handleAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      await api.updateAppSettings({
+        supabaseUrl: cfg.url,
+        supabaseAnonKey: cfg.anonKey,
+        discordWebhookUrl: settings.discordWebhookUrl,
+        githubRepo: settings.githubRepo,
+        weeklyTargetHours: settings.weeklyTargetHours || 20,
+      });
+
+      let auth;
+      if (authIsSignup) {
+        try {
+          const res = await signUpSupabase(
+            cfg.url,
+            cfg.anonKey,
+            email.trim(),
+            password,
+            displayName.trim() || email.split('@')[0]
+          );
+          if (res.needsEmailConfirm || !res.session) {
+            throw new Error(
+              'Account created! Confirm your email (or disable Confirm Email in Supabase Auth), then sign in.'
+            );
+          }
+          auth = res.session;
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          if (/already registered|already exists/i.test(msg)) {
+            auth = await signInSupabase(cfg.url, cfg.anonKey, email.trim(), password);
+          } else {
+            throw err;
+          }
+        }
+      } else {
+        auth = await signInSupabase(cfg.url, cfg.anonKey, email.trim(), password);
+      }
+
+      await api.saveAuthSession(auth);
+      setPassword('');
+      await onProjectConnected();
+      if (auth.teamId) {
+        onToast(`Welcome back! Connected to "${auth.teamName}".`);
+      } else {
+        onToast(`Signed in as ${auth.displayName}.`);
+      }
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // ============================================================================
+  // Project Create / Join Handlers (State 2: Signed In, No Project)
+  // ============================================================================
   const handleScanDraftRepo = async () => {
     setErrorMsg(null);
     try {
@@ -195,88 +259,12 @@ export function TeamView({
     setDraftRepoUrl('');
   };
 
-  const ensureAuth = async (targetUrl: string, targetKey: string) => {
-    if (settings.userId && settings.accessToken && cfg.url === targetUrl) {
-      return {
-        userId: settings.userId,
-        email: settings.userEmail ?? email,
-        displayName: settings.userDisplayName ?? displayName,
-        accessToken: settings.accessToken,
-      };
-    }
-
-    if (isNewAccount) {
-      try {
-        const res = await signUpSupabase(
-          targetUrl,
-          targetKey,
-          email.trim(),
-          password,
-          displayName.trim() || email.split('@')[0]
-        );
-        if (res.needsEmailConfirm || !res.session) {
-          throw new Error(
-            'Account created! Confirm your email (or disable Confirm Email in Supabase Auth), then try again.'
-          );
-        }
-        return res.session;
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        // If user already exists on Supabase, seamlessly sign them in instead of failing!
-        if (/already registered|already exists/i.test(msg)) {
-          return await signInSupabase(targetUrl, targetKey, email.trim(), password);
-        }
-        throw err;
-      }
-    }
-
-    return await signInSupabase(targetUrl, targetKey, email.trim(), password);
-  };
-
-  const handleSignInExisting = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrorMsg(null);
-    setBusy(true);
-    try {
-      const auth = await signInSupabase(cfg.url, cfg.anonKey, email.trim(), password);
-      await api.updateAppSettings({
-        supabaseUrl: cfg.url,
-        supabaseAnonKey: cfg.anonKey,
-        discordWebhookUrl: settings.discordWebhookUrl,
-        githubRepo: settings.githubRepo,
-        weeklyTargetHours: settings.weeklyTargetHours || 20,
-      });
-      await api.saveAuthSession(auth);
-      await onProjectConnected();
-      if (auth.teamId) {
-        onToast(`Welcome back! Restored project "${auth.teamName}".`);
-      } else {
-        setMode('create');
-        onToast(`Signed in as ${auth.displayName}. Now create or join a project.`);
-      }
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : String(err));
-    } finally {
-      setBusy(false);
-    }
-  };
-
   const handleCreateProject = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg(null);
     setBusy(true);
     try {
       if (!newProjectName.trim()) throw new Error('Enter a project name.');
-
-      await api.updateAppSettings({
-        supabaseUrl: cfg.url,
-        supabaseAnonKey: cfg.anonKey,
-        discordWebhookUrl: settings.discordWebhookUrl,
-        githubRepo: settings.githubRepo,
-        weeklyTargetHours: settings.weeklyTargetHours || 20,
-      });
-
-      const auth = await ensureAuth(cfg.url, cfg.anonKey);
       const created = await createProjectWithRepos(
         cfg.url,
         cfg.anonKey,
@@ -285,10 +273,10 @@ export function TeamView({
       );
 
       await api.saveAuthSession({
-        userId: auth.userId,
-        email: auth.email,
-        displayName: auth.displayName,
-        accessToken: auth.accessToken,
+        userId: settings.userId!,
+        email: settings.userEmail ?? '',
+        displayName: settings.userDisplayName ?? 'Owner',
+        accessToken: settings.accessToken ?? '',
         teamId: created.teamId,
         teamName: created.teamName,
       });
@@ -320,7 +308,7 @@ export function TeamView({
       setNewProjectName('');
       setDraftRepos([]);
       await onProjectConnected();
-      onToast(`Project "${created.teamName}" is live! Share the invite code with your team.`);
+      onToast(`Project "${created.teamName}" is live!`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -340,22 +328,13 @@ export function TeamView({
 
       if (!code) throw new Error('Enter a project invite code or invite token.');
 
-      await api.updateAppSettings({
-        supabaseUrl: targetUrl,
-        supabaseAnonKey: targetKey,
-        discordWebhookUrl: settings.discordWebhookUrl,
-        githubRepo: settings.githubRepo,
-        weeklyTargetHours: settings.weeklyTargetHours || 20,
-      });
-
-      const auth = await ensureAuth(targetUrl, targetKey);
       const joined = await joinTeamByInviteCode(targetUrl, targetKey, code);
 
       await api.saveAuthSession({
-        userId: auth.userId,
-        email: auth.email,
-        displayName: auth.displayName,
-        accessToken: auth.accessToken,
+        userId: settings.userId!,
+        email: settings.userEmail ?? '',
+        displayName: settings.userDisplayName ?? 'Member',
+        accessToken: settings.accessToken ?? '',
         teamId: joined.teamId,
         teamName: joined.teamName,
       });
@@ -371,6 +350,9 @@ export function TeamView({
     }
   };
 
+  // ============================================================================
+  // Active Project Actions (State 3)
+  // ============================================================================
   const handleScanRepoIntoActiveProject = async () => {
     setErrorMsg(null);
     try {
@@ -416,6 +398,24 @@ export function TeamView({
     onToast('Project GitHub repository updated.');
   };
 
+  const handleConfirmKick = async () => {
+    if (!kickTarget || !settings.teamId) return;
+    setKicking(true);
+    setErrorMsg(null);
+    try {
+      await kickProjectMember(cfg.url, cfg.anonKey, settings.teamId, kickTarget.userId);
+      const kickedName = kickTarget.displayName;
+      setKickTarget(null);
+      await onProjectConnected();
+      onToast(`Removed ${kickedName} from the project.`);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : String(err));
+      setKickTarget(null);
+    } finally {
+      setKicking(false);
+    }
+  };
+
   const handleCopyInviteCode = async () => {
     if (!inviteCode) return;
     await navigator.clipboard.writeText(inviteCode);
@@ -450,7 +450,109 @@ export function TeamView({
   };
 
   // ============================================================================
-  // STATE A: NOT IN A PROJECT YET — Clean, focused Create / Join Project screen
+  // STATE 1: NOT SIGNED IN — Centered Sign In screen only (no Create/Join clutter)
+  // ============================================================================
+  if (!settings.userId) {
+    return (
+      <div className="h-full flex items-center justify-center p-4">
+        <div className="w-full max-w-sm rounded-xl bg-[#101814] border border-[#263F32] overflow-hidden pixel-surface">
+          <div className="h-[3px] w-full pixel-gradient-bar" />
+          <form onSubmit={handleAuthSubmit} className="p-6 space-y-4">
+            <div className="text-center space-y-1">
+              <div className="w-10 h-10 mx-auto rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center mb-2">
+                <LogIn className="w-5 h-5 text-[#34D399]" />
+              </div>
+              <h1 className="text-lg font-semibold text-white">
+                {authIsSignup ? 'Create HackTrack Account' : 'Sign In to HackTrack'}
+              </h1>
+              <p className="text-xs text-[#779384]">
+                {authIsSignup
+                  ? 'Sign up to create or join a project'
+                  : 'Sign in to access your project, boards, and team sync'}
+              </p>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-xs text-rose-300">
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="space-y-3">
+              {authIsSignup && (
+                <div>
+                  <label className="block text-[11px] text-[#7F9B8C] mb-1">Display Name</label>
+                  <input
+                    type="text"
+                    required
+                    value={displayName}
+                    onChange={(e) => setDisplayName(e.target.value)}
+                    placeholder="Your name"
+                    className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                  />
+                </div>
+              )}
+              <div>
+                <label className="block text-[11px] text-[#7F9B8C] mb-1">Email</label>
+                <input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] text-[#7F9B8C] mb-1">Password</label>
+                <input
+                  type="password"
+                  required
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  placeholder="••••••••"
+                  className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
+                />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              disabled={busy}
+              className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+            >
+              <LogIn className="w-3.5 h-3.5" />
+              {busy
+                ? authIsSignup
+                  ? 'Creating Account...'
+                  : 'Signing In...'
+                : authIsSignup
+                  ? 'Create Account'
+                  : 'Sign In'}
+            </button>
+
+            <div className="text-center pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setAuthIsSignup((v) => !v);
+                  setErrorMsg(null);
+                }}
+                className="text-xs text-[#779384] hover:text-[#A7F3D0] cursor-pointer"
+              >
+                {authIsSignup
+                  ? 'Already have an account? Sign in'
+                  : 'Need an account? Create one'}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // STATE 2: SIGNED IN, NO PROJECT YET — Clean Create Project / Join Project
   // ============================================================================
   if (!settings.teamId) {
     return (
@@ -458,18 +560,12 @@ export function TeamView({
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>
             <h1 className="text-xl font-semibold tracking-tight text-white">
-              {mode === 'create'
-                ? 'Create Project'
-                : mode === 'join'
-                  ? 'Join Project'
-                  : 'Sign In to Existing Project'}
+              {mode === 'create' ? 'Create Project' : 'Join Project'}
             </h1>
             <p className="text-xs text-[#779384] mt-0.5">
               {mode === 'create'
                 ? 'Set up your project and choose which Git repos to track for your team.'
-                : mode === 'join'
-                  ? 'Enter an invite code from your project owner — tracked repos sync automatically.'
-                  : 'Sign in with your existing HackTrack account to restore your project and tracked repos.'}
+                : 'Enter an invite code from your project owner — tracked repos sync automatically.'}
             </p>
           </div>
 
@@ -495,17 +591,6 @@ export function TeamView({
               }`}
             >
               Join Project
-            </button>
-            <button
-              onClick={() => {
-                setMode('signin');
-                setErrorMsg(null);
-              }}
-              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
-                mode === 'signin' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
-              }`}
-            >
-              Sign In
             </button>
           </div>
         </div>
@@ -605,60 +690,6 @@ export function TeamView({
                 </div>
               </div>
 
-              {!settings.userId && (
-                <div className="space-y-2 pt-1">
-                  <div className="flex items-center gap-3 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setIsNewAccount(true)}
-                      className={
-                        isNewAccount ? 'text-[#6EE7B7] font-medium' : 'text-[#678374] cursor-pointer'
-                      }
-                    >
-                      New account
-                    </button>
-                    <span className="text-[#2B4135]">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsNewAccount(false)}
-                      className={
-                        !isNewAccount ? 'text-[#6EE7B7] font-medium' : 'text-[#678374] cursor-pointer'
-                      }
-                    >
-                      Already have an account
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                    {isNewAccount && (
-                      <input
-                        type="text"
-                        required
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="Your Display Name"
-                        className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                      />
-                    )}
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Email"
-                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                    />
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Password"
-                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={busy}
@@ -668,7 +699,7 @@ export function TeamView({
                 {busy ? 'Creating Project...' : 'Create Project'}
               </button>
             </form>
-          ) : mode === 'join' ? (
+          ) : (
             <form onSubmit={handleJoinProject} className="space-y-4">
               <div>
                 <label className="block text-[11px] text-[#7F9B8C] mb-1">
@@ -690,60 +721,6 @@ export function TeamView({
                 )}
               </div>
 
-              {!settings.userId && (
-                <div className="space-y-2">
-                  <div className="flex items-center gap-3 text-xs">
-                    <button
-                      type="button"
-                      onClick={() => setIsNewAccount(true)}
-                      className={
-                        isNewAccount ? 'text-[#6EE7B7] font-medium' : 'text-[#678374] cursor-pointer'
-                      }
-                    >
-                      New account
-                    </button>
-                    <span className="text-[#2B4135]">·</span>
-                    <button
-                      type="button"
-                      onClick={() => setIsNewAccount(false)}
-                      className={
-                        !isNewAccount ? 'text-[#6EE7B7] font-medium' : 'text-[#678374] cursor-pointer'
-                      }
-                    >
-                      Already have an account
-                    </button>
-                  </div>
-                  <div className="grid grid-cols-1 md:grid-cols-3 gap-2.5">
-                    {isNewAccount && (
-                      <input
-                        type="text"
-                        required
-                        value={displayName}
-                        onChange={(e) => setDisplayName(e.target.value)}
-                        placeholder="Your Name"
-                        className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                      />
-                    )}
-                    <input
-                      type="email"
-                      required
-                      value={email}
-                      onChange={(e) => setEmail(e.target.value)}
-                      placeholder="Email"
-                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                    />
-                    <input
-                      type="password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                      placeholder="Password"
-                      className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                    />
-                  </div>
-                </div>
-              )}
-
               <button
                 type="submit"
                 disabled={busy}
@@ -753,41 +730,6 @@ export function TeamView({
                 {busy ? 'Joining Project...' : 'Join Project'}
               </button>
             </form>
-          ) : (
-            <form onSubmit={handleSignInExisting} className="space-y-4">
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-[11px] text-[#7F9B8C] mb-1">Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={email}
-                    onChange={(e) => setEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] text-[#7F9B8C] mb-1">Password</label>
-                  <input
-                    type="password"
-                    required
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Password"
-                    className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white focus:outline-none focus:border-[#10B981]"
-                  />
-                </div>
-              </div>
-              <button
-                type="submit"
-                disabled={busy}
-                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
-              >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                {busy ? 'Signing In...' : 'Sign In & Restore Project'}
-              </button>
-            </form>
           )}
         </div>
       </div>
@@ -795,7 +737,7 @@ export function TeamView({
   }
 
   // ============================================================================
-  // STATE B: ACTIVE PROJECT — Clear status banner, Members, and Owner-only Settings
+  // STATE 3: ACTIVE PROJECT — Connected Banner, Members (+ Owner Kick), Owner Project Settings
   // ============================================================================
   return (
     <div className="space-y-6">
@@ -863,7 +805,6 @@ export function TeamView({
           </div>
         </div>
 
-        {/* Non-owners see a clean read-only strip of which repos are being auto-tracked */}
         {!isOwner && allTrackedRepos.length > 0 && (
           <div className="px-5 py-3 border-t border-[#1C2E24] bg-[#0C130F] flex flex-wrap items-center gap-2 text-xs">
             <span className="text-[#708C7D] text-[11px]">Auto-tracked repos:</span>
@@ -880,7 +821,7 @@ export function TeamView({
         )}
       </div>
 
-      {/* Project Members */}
+      {/* Project Members (with Owner Kick button) */}
       <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface">
         <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
           <div className="flex items-center gap-2">
@@ -903,40 +844,53 @@ export function TeamView({
                   weeklyTargetHours: settings.weeklyTargetHours || 20,
                 },
               ]
-          ).map((member) => (
-            <div
-              key={member.userId}
-              className="px-5 py-3.5 flex items-center justify-between gap-4"
-            >
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="w-8 h-8 rounded-md bg-[#1D3026] border border-[#2D4B3B] flex items-center justify-center text-xs font-mono font-semibold text-[#A7F3D0] shrink-0">
-                  {member.displayName.slice(0, 2).toUpperCase()}
-                </div>
-                <div className="min-w-0">
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs font-medium text-white truncate">
-                      {member.displayName}
-                    </span>
-                    <span className="inline-flex items-center gap-1 text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#93AFA0]">
-                      <Shield className="w-2.5 h-2.5 text-[#10B981]" />
-                      {member.role}
-                    </span>
+          ).map((member) => {
+            const canKick =
+              isOwner && member.userId !== settings.userId && member.role !== 'owner';
+            return (
+              <div
+                key={member.userId}
+                className="px-5 py-3.5 flex items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-8 h-8 rounded-md bg-[#1D3026] border border-[#2D4B3B] flex items-center justify-center text-xs font-mono font-semibold text-[#A7F3D0] shrink-0">
+                    {member.displayName.slice(0, 2).toUpperCase()}
                   </div>
-                  <div className="text-[11px] text-[#678374] truncate">{member.email}</div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-2">
+                      <span className="text-xs font-medium text-white truncate">
+                        {member.displayName}
+                      </span>
+                      <span className="inline-flex items-center gap-1 text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#93AFA0]">
+                        <Shield className="w-2.5 h-2.5 text-[#10B981]" />
+                        {member.role}
+                      </span>
+                    </div>
+                    <div className="text-[11px] text-[#678374] truncate">{member.email}</div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-3 shrink-0 text-xs">
+                  <span className="capitalize text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
+                    {member.availability}
+                  </span>
+                  <span className="font-mono text-[#A8C3B5]">{member.weeklyTargetHours}h / wk</span>
+                  {canKick && (
+                    <button
+                      onClick={() => setKickTarget(member)}
+                      title={`Remove ${member.displayName} from project`}
+                      className="flex items-center gap-1 px-2 py-1 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-rose-300 text-[11px] cursor-pointer"
+                    >
+                      <UserMinus className="w-3 h-3" /> Kick
+                    </button>
+                  )}
                 </div>
               </div>
-              <div className="flex items-center gap-4 shrink-0 text-xs">
-                <span className="capitalize text-[11px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300">
-                  {member.availability}
-                </span>
-                <span className="font-mono text-[#A8C3B5]">{member.weeklyTargetHours}h / wk</span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
 
-      {/* Owner-Only Project Settings (Tracked Git Repos + Project GitHub Repo) */}
+      {/* Owner-Only Project Settings */}
       {isOwner && (
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-5 pixel-surface">
           <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1C2E24]">
@@ -949,7 +903,6 @@ export function TeamView({
             </div>
           </div>
 
-          {/* Tracked Repositories */}
           <div className="space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -1023,7 +976,6 @@ export function TeamView({
             </div>
           </div>
 
-          {/* Per-Project GitHub Activity Feed Repo */}
           <div className="pt-3 border-t border-[#1C2E24] space-y-2">
             <label className="block text-xs font-medium text-white">
               GitHub Activity Feed (<span className="font-mono text-[#708C7D]">owner/repo</span>)
@@ -1127,6 +1079,42 @@ export function TeamView({
           </div>
         </div>
       )}
+
+      {/* Kick Member Confirmation Modal */}
+      <Modal
+        open={Boolean(kickTarget)}
+        title="Remove Project Member"
+        onClose={() => setKickTarget(null)}
+        maxWidthClass="max-w-md"
+      >
+        {kickTarget && (
+          <div className="space-y-4">
+            <p className="text-xs text-[#C4DACF] leading-relaxed">
+              Are you sure you want to remove{' '}
+              <strong className="text-white">{kickTarget.displayName}</strong> ({kickTarget.email})
+              from <strong className="text-white">{settings.teamName}</strong>? They will lose
+              access to this project&apos;s boards, channels, and synced repositories.
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setKickTarget(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#243B2F] text-xs text-[#CFE2D8] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={kicking}
+                onClick={() => void handleConfirmKick()}
+                className="px-3.5 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              >
+                {kicking ? 'Removing...' : 'Remove Member'}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

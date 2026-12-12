@@ -291,6 +291,29 @@ export async function regenerateTeamInviteCode(
   return String(data);
 }
 
+export async function kickProjectMember(
+  url: string,
+  anonKey: string,
+  teamId: string,
+  targetUserId: string
+): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase not configured');
+  const { error } = await client.rpc('kick_project_member', {
+    p_team_id: teamId,
+    p_target_user_id: targetUserId,
+  });
+  if (error) throw new Error(error.message);
+}
+
+export async function deleteOwnAccount(url: string, anonKey: string): Promise<void> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase not configured');
+  const { error } = await client.rpc('delete_own_account');
+  if (error) throw new Error(error.message);
+  await client.auth.signOut().catch(() => {});
+}
+
 // ============================================================================
 // Live Team Presence & Roster
 // ============================================================================

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
 import { Sidebar } from './components/Sidebar';
+import { TitleBar } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { CommandPalette } from './components/CommandPalette';
 import { StillWorkingPopup } from './components/StillWorkingPopup';
@@ -579,22 +580,25 @@ export function App() {
   const currentUserName = settings.userDisplayName || 'Studio Dev';
 
   return (
-    <div className="flex h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden">
-      <Sidebar
-        active={section}
-        onNavigate={setSection}
-        status={status}
-        onTogglePause={handleTogglePause}
-        onOpenPalette={() => setPaletteOpen(true)}
-        settings={settings}
-        counts={{
-          tasks: tasks.filter((t) => t.status !== 'done').length,
-          bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
-          feedback: feedback.filter((f) => f.status === 'open').length,
-        }}
-      />
+    <div className="flex flex-col h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden border border-[#1A2B22]">
+      <TitleBar projectName={settings.teamName} />
 
-      <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
+        <Sidebar
+          active={section}
+          onNavigate={setSection}
+          status={status}
+          onTogglePause={handleTogglePause}
+          onOpenPalette={() => setPaletteOpen(true)}
+          settings={settings}
+          counts={{
+            tasks: tasks.filter((t) => t.status !== 'done').length,
+            bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
+            feedback: feedback.filter((f) => f.status === 'open').length,
+          }}
+        />
+
+        <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
         {!updateDismissed && (
           <UpdateBanner
             update={availableUpdate}
@@ -733,6 +737,7 @@ export function App() {
             />
           )}
         </main>
+      </div>
       </div>
 
       <CommandPalette

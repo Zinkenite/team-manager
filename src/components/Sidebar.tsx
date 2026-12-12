@@ -93,7 +93,7 @@ export function Sidebar({
   const isSyncedCloud = Boolean(settings.supabaseUrl && settings.userId);
 
   return (
-    <aside className="w-[244px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-screen">
+    <aside className="w-[244px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-full">
       {/* Studio Brand */}
       <div className="px-4 h-14 flex items-center justify-between border-b border-[#1A2B22] pixel-header-wash">
         <div className="flex items-center gap-2.5 min-w-0">
