@@ -1,0 +1,124 @@
+pub mod blender_ipc;
+pub mod commands;
+pub mod db;
+pub mod git_identity;
+pub mod models;
+pub mod sync;
+pub mod tracker;
+pub mod tray;
+pub mod windows_monitor;
+
+use std::sync::Arc;
+
+use tauri::{Manager, WindowEvent};
+use tauri_plugin_autostart::MacosLauncher;
+
+use crate::blender_ipc::BlenderBridge;
+use crate::db::Database;
+use crate::sync::SyncService;
+use crate::tracker::TrackerEngine;
+use crate::tray::{setup_tray, show_main_window};
+
+#[cfg_attr(mobile, tauri::mobile_entry_point)]
+pub fn run() {
+    let _ = tracing_subscriber::fmt()
+        .with_env_filter("runetrack=info")
+        .try_init();
+
+    let db = Arc::new(Database::open().expect("Failed initializing Runetrack SQLite database"));
+    let blender = BlenderBridge::new().expect("Failed initializing Blender IPC bridge");
+    let tracker = TrackerEngine::new(Arc::clone(&db), Arc::clone(&blender));
+    let sync = SyncService::new(Arc::clone(&db), Arc::clone(&tracker));
+
+    let db_state = Arc::clone(&db);
+    let blender_state = Arc::clone(&blender);
+    let tracker_state = Arc::clone(&tracker);
+    let sync_state = Arc::clone(&sync);
+
+    tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main_window(app);
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            MacosLauncher::LaunchAgent,
+            Some(vec!["--background"]),
+        ))
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_process::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .manage(db_state)
+        .manage(blender_state)
+        .manage(tracker_state)
+        .manage(sync_state)
+        .setup(move |app| {
+            // Start background services completely independent of the UI window
+            blender.start_server();
+            tracker.start_loop(app.handle().clone());
+            sync.start_loop();
+
+            // Setup system tray with live tooltip and quick pause/resume
+            setup_tray(app.handle(), Arc::clone(&tracker))?;
+
+            // If launched with --background (e.g. Windows login autostart), stay minimized in tray
+            let launched_in_bg = std::env::args().any(|a| a == "--background");
+            if launched_in_bg {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.hide();
+                }
+            }
+
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            // Minimize to system tray when the window close button is clicked;
+            // tracking keeps running in the background.
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            commands::get_tracker_status,
+            commands::set_tracking_paused,
+            commands::toggle_tracking_paused,
+            commands::list_activity_log,
+            commands::list_projects,
+            commands::create_project,
+            commands::update_project,
+            commands::sync_cloud_projects_to_local,
+            commands::delete_project,
+            commands::add_approved_repo,
+            commands::remove_approved_repo,
+            commands::inspect_local_git_folder,
+            commands::preview_normalized_git_url,
+            commands::list_sessions,
+            commands::add_manual_entry,
+            commands::delete_session,
+            commands::get_blender_bridge_status,
+            commands::install_blender_addon,
+            commands::export_blender_bridge_to_folder,
+            commands::get_blender_addon_source,
+            commands::get_app_settings,
+            commands::update_app_settings,
+            commands::set_autostart,
+            commands::save_auth_session,
+            commands::clear_auth_session,
+            commands::trigger_sync_now,
+            commands::send_discord_test,
+            commands::list_tasks,
+            commands::upsert_task,
+            commands::delete_task,
+            commands::list_bugs,
+            commands::upsert_bug,
+            commands::delete_bug,
+            commands::list_feedback,
+            commands::upsert_feedback,
+            commands::delete_feedback,
+            commands::list_milestones,
+            commands::upsert_milestone,
+            commands::delete_milestone,
+        ])
+        .run(tauri::generate_context!())
+        .expect("error while running Runetrack");
+}

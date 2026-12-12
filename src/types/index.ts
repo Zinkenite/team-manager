@@ -1,0 +1,248 @@
+export type TrackerStateKind =
+  | 'tracking'
+  | 'paused'
+  | 'idle'
+  | 'inactive'
+  | 'unverified'
+  | 'excluded_personal';
+
+export interface TrackerStatus {
+  state: TrackerStateKind;
+  isPaused: boolean;
+  idleSeconds: number;
+  idleThresholdSeconds: number;
+  activeApp: string | null;
+  activeProjectId: string | null;
+  activeProjectName: string | null;
+  activeProjectColor: string | null;
+  activeRepoIdentity: string | null;
+  activeSessionId: string | null;
+  activeSessionSeconds: number;
+  statusReason: string;
+  blenderConnectedInstances: number;
+  unsyncedCount: number;
+  lastSyncAt: string | null;
+  syncError: string | null;
+}
+
+export interface ApprovedRepo {
+  id: string;
+  projectId: string;
+  normalizedUrl: string;
+  rawUrl: string;
+  rootCommit: string | null;
+  label: string;
+  createdAt: string;
+}
+
+export interface ApprovedProject {
+  id: string;
+  name: string;
+  slug: string;
+  color: string;
+  weeklyTargetHours: number;
+  description: string;
+  createdAt: string;
+  repos: ApprovedRepo[];
+}
+
+export interface TimeSession {
+  id: string;
+  projectId: string | null;
+  projectName: string;
+  projectColor: string;
+  repoIdentity: string | null;
+  appName: string;
+  source: 'automatic' | 'manual' | string;
+  startedAt: string;
+  endedAt: string;
+  durationSeconds: number;
+  status: 'active' | 'completed' | 'recovered' | string;
+  verified: boolean;
+  category: string;
+  notes: string;
+  taskId: string | null;
+  syncedAt: string | null;
+  syncError: string | null;
+}
+
+export interface ManualEntryInput {
+  projectId: string;
+  startedAt: string;
+  durationMinutes: number;
+  category: string;
+  notes: string;
+  taskId: string | null;
+}
+
+export interface ActivityLogEntry {
+  id: number;
+  timestamp: string;
+  state: string;
+  appName: string | null;
+  projectName: string | null;
+  message: string;
+}
+
+export interface GitRepoInspection {
+  repoRoot: string;
+  normalizedUrl: string | null;
+  rawUrl: string | null;
+  rootCommit: string | null;
+  suggestedName: string;
+}
+
+export interface BlenderInstallTarget {
+  version: string;
+  addonsDir: string;
+  installed: boolean;
+  addonPath: string;
+}
+
+export interface BlenderBridgeStatus {
+  ipcPort: number;
+  ipcConfigPath: string;
+  connectedInstances: number;
+  targets: BlenderInstallTarget[];
+}
+
+export interface AppSettings {
+  supabaseUrl: string;
+  supabaseAnonKey: string;
+  userId: string | null;
+  userEmail: string | null;
+  userDisplayName: string | null;
+  teamId: string | null;
+  teamName: string | null;
+  accessToken: string | null;
+  discordWebhookUrl: string;
+  githubRepo: string;
+  weeklyTargetHours: number;
+  autostartEnabled: boolean;
+  trackingPaused: boolean;
+}
+
+export interface AuthSessionPayload {
+  userId: string;
+  email: string;
+  displayName: string;
+  accessToken: string;
+  teamId: string | null;
+  teamName: string | null;
+}
+
+export interface TaskSubtask {
+  id: string;
+  title: string;
+  done: boolean;
+}
+
+export interface StudioTask {
+  id: string;
+  projectId: string | null;
+  milestoneId: string | null;
+  title: string;
+  description: string;
+  status: 'backlog' | 'todo' | 'in_progress' | 'review' | 'done';
+  priority: 'urgent' | 'high' | 'medium' | 'low';
+  assignee: string;
+  dueDate: string | null;
+  estimatedHours: number;
+  trackedSeconds: number;
+  subtasks: TaskSubtask[];
+  githubPrUrl: string;
+  createdAt: string;
+}
+
+export interface BugComment {
+  id: string;
+  author: string;
+  body: string;
+  createdAt: string;
+}
+
+export interface BugReport {
+  id: string;
+  projectId: string | null;
+  title: string;
+  severity: 'critical' | 'high' | 'medium' | 'low';
+  status: 'open' | 'triaged' | 'in_progress' | 'fixed' | 'closed';
+  reproSteps: string;
+  expectedBehavior: string;
+  assignee: string;
+  reporter: string;
+  comments: BugComment[];
+  createdAt: string;
+}
+
+export interface FeedbackItem {
+  id: string;
+  projectId: string | null;
+  title: string;
+  body: string;
+  category: 'gameplay' | 'art' | 'audio' | 'ux' | 'performance' | 'other';
+  status: 'open' | 'under_review' | 'accepted' | 'converted' | 'declined';
+  upvotes: number;
+  author: string;
+  convertedTaskId: string | null;
+  createdAt: string;
+}
+
+export interface RoadmapMilestone {
+  id: string;
+  projectId: string | null;
+  title: string;
+  description: string;
+  status: 'planned' | 'in_progress' | 'completed' | 'delayed';
+  startDate: string | null;
+  targetDate: string | null;
+  progress: number;
+  createdAt: string;
+}
+
+export interface LivePresenceMember {
+  userId: string;
+  displayName: string;
+  state: string;
+  appName: string | null;
+  projectName: string | null;
+  updatedAt: string;
+}
+
+export interface TeamMemberProfile {
+  userId: string;
+  displayName: string;
+  email: string;
+  role: 'owner' | 'admin' | 'member';
+  availability: 'available' | 'busy' | 'away' | 'offline';
+  weeklyTargetHours: number;
+}
+
+export interface GitHubCommitItem {
+  sha: string;
+  message: string;
+  author: string;
+  date: string;
+  url: string;
+}
+
+export interface GitHubPullRequestItem {
+  number: number;
+  title: string;
+  state: string;
+  author: string;
+  updatedAt: string;
+  url: string;
+}
+
+export type NavSection =
+  | 'tracker'
+  | 'dashboard'
+  | 'projects'
+  | 'tasks'
+  | 'bugs'
+  | 'feedback'
+  | 'roadmap'
+  | 'team'
+  | 'reports'
+  | 'settings';

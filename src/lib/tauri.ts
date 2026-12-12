@@ -1,0 +1,110 @@
+import { invoke } from '@tauri-apps/api/core';
+import { listen, type UnlistenFn } from '@tauri-apps/api/event';
+import { open } from '@tauri-apps/plugin-dialog';
+import type {
+  ActivityLogEntry,
+  AppSettings,
+  ApprovedProject,
+  ApprovedRepo,
+  AuthSessionPayload,
+  BlenderBridgeStatus,
+  BugReport,
+  FeedbackItem,
+  GitRepoInspection,
+  ManualEntryInput,
+  RoadmapMilestone,
+  StudioTask,
+  TimeSession,
+  TrackerStatus,
+} from '../types';
+
+export const isTauriRuntime = (): boolean =>
+  typeof window !== 'undefined' && '__TAURI_INTERNALS__' in window;
+
+export const api = {
+  // Tracker
+  getTrackerStatus: () => invoke<TrackerStatus>('get_tracker_status'),
+  setTrackingPaused: (paused: boolean) =>
+    invoke<TrackerStatus>('set_tracking_paused', { paused }),
+  toggleTrackingPaused: () => invoke<TrackerStatus>('toggle_tracking_paused'),
+  listActivityLog: (limit = 50) => invoke<ActivityLogEntry[]>('list_activity_log', { limit }),
+  onTrackerStatus: (cb: (status: TrackerStatus) => void): Promise<UnlistenFn> =>
+    listen<TrackerStatus>('tracker:status', (event) => cb(event.payload)),
+
+  // Projects & Git Repos
+  listProjects: () => invoke<ApprovedProject[]>('list_projects'),
+  createProject: (args: {
+    name: string;
+    color: string;
+    weeklyTargetHours: number;
+    description: string;
+  }) => invoke<ApprovedProject>('create_project', args),
+  updateProject: (args: {
+    projectId: string;
+    name: string;
+    weeklyTargetHours: number;
+    description: string;
+  }) => invoke<void>('update_project', args),
+  syncCloudProjectsToLocal: (projects: ApprovedProject[]) =>
+    invoke<void>('sync_cloud_projects_to_local', { projects }),
+  deleteProject: (projectId: string) => invoke<void>('delete_project', { projectId }),
+  addApprovedRepo: (args: { projectId: string; rawUrl: string; label: string }) =>
+    invoke<ApprovedRepo>('add_approved_repo', args),
+  removeApprovedRepo: (repoId: string) => invoke<void>('remove_approved_repo', { repoId }),
+  inspectLocalGitFolder: (folderPath: string) =>
+    invoke<GitRepoInspection>('inspect_local_git_folder', { folderPath }),
+  previewNormalizedGitUrl: (rawUrl: string) =>
+    invoke<string | null>('preview_normalized_git_url', { rawUrl }),
+
+  pickFolder: async (title: string): Promise<string | null> => {
+    const selected = await open({ directory: true, multiple: false, title });
+    return typeof selected === 'string' ? selected : null;
+  },
+
+  // Sessions & Manual Time
+  listSessions: (limit = 200) => invoke<TimeSession[]>('list_sessions', { limit }),
+  addManualEntry: (input: ManualEntryInput) => invoke<TimeSession>('add_manual_entry', { input }),
+  deleteSession: (sessionId: string) => invoke<void>('delete_session', { sessionId }),
+
+  // Blender Bridge
+  getBlenderBridgeStatus: () => invoke<BlenderBridgeStatus>('get_blender_bridge_status'),
+  installBlenderAddon: (version: string) =>
+    invoke<string>('install_blender_addon', { version }),
+  exportBlenderBridgeToFolder: (folderPath: string) =>
+    invoke<string>('export_blender_bridge_to_folder', { folderPath }),
+  getBlenderAddonSource: () => invoke<string>('get_blender_addon_source'),
+
+  // Settings, Auth, Sync & Discord
+  getAppSettings: () => invoke<AppSettings>('get_app_settings'),
+  updateAppSettings: (args: {
+    supabaseUrl: string;
+    supabaseAnonKey: string;
+    discordWebhookUrl: string;
+    githubRepo: string;
+    weeklyTargetHours: number;
+  }) => invoke<AppSettings>('update_app_settings', args),
+  setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
+  saveAuthSession: (auth: AuthSessionPayload) => invoke<void>('save_auth_session', { auth }),
+  clearAuthSession: () => invoke<void>('clear_auth_session'),
+  triggerSyncNow: () => invoke<number>('trigger_sync_now'),
+  sendDiscordTest: (title: string, message: string) =>
+    invoke<void>('send_discord_test', { title, message }),
+
+  // Studio Collaboration
+  listTasks: () => invoke<StudioTask[]>('list_tasks'),
+  upsertTask: (task: StudioTask) => invoke<StudioTask>('upsert_task', { task }),
+  deleteTask: (taskId: string) => invoke<void>('delete_task', { taskId }),
+
+  listBugs: () => invoke<BugReport[]>('list_bugs'),
+  upsertBug: (bug: BugReport) => invoke<BugReport>('upsert_bug', { bug }),
+  deleteBug: (bugId: string) => invoke<void>('delete_bug', { bugId }),
+
+  listFeedback: () => invoke<FeedbackItem[]>('list_feedback'),
+  upsertFeedback: (item: FeedbackItem) => invoke<FeedbackItem>('upsert_feedback', { item }),
+  deleteFeedback: (feedbackId: string) => invoke<void>('delete_feedback', { feedbackId }),
+
+  listMilestones: () => invoke<RoadmapMilestone[]>('list_milestones'),
+  upsertMilestone: (milestone: RoadmapMilestone) =>
+    invoke<RoadmapMilestone>('upsert_milestone', { milestone }),
+  deleteMilestone: (milestoneId: string) => invoke<void>('delete_milestone', { milestoneId }),
+};
