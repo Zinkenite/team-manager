@@ -6,6 +6,7 @@ import {
   Cloud,
   CloudOff,
   FolderGit2,
+  GitBranch,
   LayoutDashboard,
   MessageSquarePlus,
   Pause,
@@ -27,12 +28,18 @@ interface SidebarProps {
     tasks: number;
     bugs: number;
     feedback: number;
+    github: number;
   };
 }
 
 const NAV_GROUPS: Array<{
   label: string;
-  items: Array<{ id: NavSection; label: string; icon: typeof Activity; badgeKey?: 'tasks' | 'bugs' | 'feedback' }>;
+  items: Array<{
+    id: NavSection;
+    label: string;
+    icon: typeof Activity;
+    badgeKey?: 'tasks' | 'bugs' | 'feedback' | 'github';
+  }>;
 }> = [
   {
     label: 'Tracking',
@@ -48,6 +55,7 @@ const NAV_GROUPS: Array<{
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },
       { id: 'feedback', label: 'Feedback', icon: MessageSquarePlus, badgeKey: 'feedback' },
+      { id: 'github', label: 'GitHub', icon: GitBranch, badgeKey: 'github' },
     ],
   },
   {

@@ -264,6 +264,41 @@ export interface GitHubPullRequestItem {
   url: string;
 }
 
+export interface GitFileChange {
+  path: string;
+  status: 'M' | 'A' | 'D' | 'R' | '?' | 'U' | string;
+  sizeBytes: number;
+  staged: boolean;
+}
+
+export interface GitRepoStatus {
+  localPath: string;
+  branch: string;
+  branches: string[];
+  remoteUrl: string | null;
+  hasRemote: boolean;
+  ahead: number;
+  behind: number;
+  hasConflicts: boolean;
+  conflictedFiles: string[];
+  changes: GitFileChange[];
+}
+
+export interface GitCommitEntry {
+  hash: string;
+  shortHash: string;
+  authorName: string;
+  authorEmail: string;
+  dateIso: string;
+  subject: string;
+  body: string;
+  isLocalUnpushed: boolean;
+  filesChanged: number;
+  insertions: number;
+  deletions: number;
+  files: string[];
+}
+
 export type NavSection =
   | 'tracker'
   | 'dashboard'
@@ -271,6 +306,7 @@ export type NavSection =
   | 'tasks'
   | 'bugs'
   | 'feedback'
+  | 'github'
   | 'team'
   | 'reports'
   | 'settings';

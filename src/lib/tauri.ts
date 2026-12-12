@@ -10,7 +10,9 @@ import type {
   BlenderBridgeStatus,
   BugReport,
   FeedbackItem,
+  GitCommitEntry,
   GitRepoInspection,
+  GitRepoStatus,
   ManualEntryInput,
   RoadmapMilestone,
   StudioTask,
@@ -113,4 +115,27 @@ export const api = {
   upsertMilestone: (milestone: RoadmapMilestone) =>
     invoke<RoadmapMilestone>('upsert_milestone', { milestone }),
   deleteMilestone: (milestoneId: string) => invoke<void>('delete_milestone', { milestoneId }),
+
+  // GitHub / Local Git Operations
+  getLocalRepoPath: (normalizedUrl: string) =>
+    invoke<string | null>('get_local_repo_path', { normalizedUrl }),
+  setLocalRepoPath: (normalizedUrl: string, localPath: string) =>
+    invoke<void>('set_local_repo_path', { normalizedUrl, localPath }),
+  gitRepoStatus: (localPath: string) => invoke<GitRepoStatus>('git_repo_status', { localPath }),
+  gitCommitLog: (localPath: string, limit = 100) =>
+    invoke<GitCommitEntry[]>('git_commit_log', { localPath, limit }),
+  gitFetch: (localPath: string) => invoke<string>('git_fetch', { localPath }),
+  gitPull: (localPath: string, stashFirst: boolean) =>
+    invoke<string>('git_pull', { localPath, stashFirst }),
+  gitCommitAndPush: (localPath: string, files: string[], message: string, push: boolean) =>
+    invoke<string>('git_commit_and_push', { localPath, files, message, push }),
+  gitPush: (localPath: string) => invoke<string>('git_push', { localPath }),
+  gitDiscardFile: (localPath: string, filePath: string, isUntracked: boolean) =>
+    invoke<void>('git_discard_file', { localPath, filePath, isUntracked }),
+  gitSwitchBranch: (localPath: string, branch: string) =>
+    invoke<string>('git_switch_branch', { localPath, branch }),
+  gitAbortMerge: (localPath: string) => invoke<string>('git_abort_merge', { localPath }),
+  gitCloneRepo: (remoteUrl: string, targetParentDir: string, normalizedUrl: string) =>
+    invoke<string>('git_clone_repo', { remoteUrl, targetParentDir, normalizedUrl }),
+  openFolderInExplorer: (path: string) => invoke<void>('open_folder_in_explorer', { path }),
 };

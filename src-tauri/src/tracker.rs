@@ -265,11 +265,15 @@ impl TrackerEngine {
         };
 
         match self.db.find_project_by_normalized_repo(&normalized) {
-            Ok(Some((project, _repo))) => EvaluatedActivity::Tracking {
-                app_name: app_name.to_string(),
-                project,
-                repo_identity: normalized,
-            },
+            Ok(Some((project, _repo))) => {
+                // Remember this teammate's local folder for the GitHub tab (strictly local SQLite)
+                let _ = self.db.set_local_repo_path(&normalized, &inspection.repo_root);
+                EvaluatedActivity::Tracking {
+                    app_name: app_name.to_string(),
+                    project,
+                    repo_identity: normalized,
+                }
+            }
             Ok(None) => {
                 // Privacy guarantee: never log or store personal repo names or paths.
                 EvaluatedActivity::ExcludedPersonal {

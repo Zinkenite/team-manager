@@ -71,6 +71,12 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
+            CREATE TABLE IF NOT EXISTS local_repo_paths (
+                normalized_url TEXT PRIMARY KEY,
+                local_path TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            );
+
             CREATE TABLE IF NOT EXISTS time_sessions (
                 id TEXT PRIMARY KEY,
                 project_id TEXT REFERENCES approved_projects(id) ON DELETE SET NULL,
@@ -1276,6 +1282,41 @@ impl Database {
         )
         .map_err(|e| e.to_string())?;
         Ok(())
+    }
+
+    // ------------------------------------------------------------------------
+    // Local Repo Path Registry (strictly per-PC, never synced to cloud)
+    // ------------------------------------------------------------------------
+
+    pub fn set_local_repo_path(&self, normalized_url: &str, local_path: &str) -> Result<(), String> {
+        let key = normalized_url.trim().to_ascii_lowercase();
+        let val = local_path.trim();
+        if key.is_empty() || val.is_empty() {
+            return Ok(());
+        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute(
+            "INSERT INTO local_repo_paths (normalized_url, local_path, updated_at)
+             VALUES (?1, ?2, ?3)
+             ON CONFLICT(normalized_url) DO UPDATE SET
+               local_path = excluded.local_path,
+               updated_at = excluded.updated_at",
+            params![key, val, Utc::now().to_rfc3339()],
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn get_local_repo_path(&self, normalized_url: &str) -> Result<Option<String>, String> {
+        let key = normalized_url.trim().to_ascii_lowercase();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.query_row(
+            "SELECT local_path FROM local_repo_paths WHERE normalized_url = ?1",
+            params![key],
+            |row| row.get::<_, String>(0),
+        )
+        .optional()
+        .map_err(|e| e.to_string())
     }
 }
 

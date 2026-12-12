@@ -1,6 +1,6 @@
 import { useMemo, useState } from 'react';
-import { BarChart3, Clock, Download, FileJson, Filter, Users } from 'lucide-react';
-import type { TeamMemberProfile, TeamTimeEntry } from '../types';
+import { BarChart3, Clock, Download, FileJson, Filter, GitCommit, Users } from 'lucide-react';
+import type { GitCommitEntry, TeamMemberProfile, TeamTimeEntry } from '../types';
 import {
   exportTeamEntriesToCsv,
   exportTeamEntriesToJson,
@@ -10,12 +10,16 @@ import {
   isToday,
   isWithinDays,
 } from '../lib/format';
+import { matchCommitToUserId } from '../lib/gitMatch';
 
 interface ReportsViewProps {
   teamEntries: TeamTimeEntry[];
   roster: TeamMemberProfile[];
   currentUserId: string | null;
+  currentUserEmail: string | null;
+  currentUserDisplayName: string | null;
   defaultWeeklyTarget: number;
+  gitCommits: GitCommitEntry[];
 }
 
 type RangeKey = 'day' | 'week' | 'month' | 'all';
@@ -37,7 +41,10 @@ export function ReportsView({
   teamEntries,
   roster,
   currentUserId,
+  currentUserEmail,
+  currentUserDisplayName,
   defaultWeeklyTarget,
+  gitCommits,
 }: ReportsViewProps) {
   const [range, setRange] = useState<RangeKey>('week');
   const [memberFilter, setMemberFilter] = useState<string>('all');
@@ -100,6 +107,34 @@ export function ReportsView({
     return null;
   }, [range, totalSeconds]);
 
+  // Filter commits by range + member
+  const rangeCommits = useMemo(() => {
+    return gitCommits.filter((c) => {
+      if (range === 'day') return isToday(c.dateIso);
+      if (range === 'week') return isWithinDays(c.dateIso, 7);
+      if (range === 'month') return isWithinDays(c.dateIso, 30);
+      return true;
+    });
+  }, [gitCommits, range]);
+
+  const currentUserRef = useMemo(
+    () => ({
+      userId: currentUserId,
+      email: currentUserEmail,
+      displayName: currentUserDisplayName,
+    }),
+    [currentUserId, currentUserEmail, currentUserDisplayName]
+  );
+
+  const filteredCommits = useMemo(() => {
+    if (memberFilter === 'all') return rangeCommits;
+    return rangeCommits.filter(
+      (c) => matchCommitToUserId(c, roster, currentUserRef) === memberFilter
+    );
+  }, [rangeCommits, memberFilter, roster, currentUserRef]);
+
+  const totalFilesTouched = filteredCommits.reduce((acc, c) => acc + c.filesChanged, 0);
+
   // Breakdown by Team Member (always computed across rangeEntries so you can compare/click)
   const rangeTotalSeconds = rangeEntries.reduce((acc, e) => acc + e.durationSeconds, 0);
   const byMember = useMemo(() => {
@@ -113,6 +148,8 @@ export function ReportsView({
         blender: number;
         manual: number;
         count: number;
+        commits: number;
+        filesTouched: number;
         weeklyTargetHours: number;
       }
     >();
@@ -126,6 +163,8 @@ export function ReportsView({
         blender: 0,
         manual: 0,
         count: 0,
+        commits: 0,
+        filesTouched: 0,
         weeklyTargetHours: m.weeklyTargetHours,
       });
     }
@@ -139,6 +178,8 @@ export function ReportsView({
         blender: 0,
         manual: 0,
         count: 0,
+        commits: 0,
+        filesTouched: 0,
         weeklyTargetHours: defaultWeeklyTarget,
       };
       existing.seconds += e.durationSeconds;
@@ -150,8 +191,18 @@ export function ReportsView({
       map.set(e.userId, existing);
     }
 
+    for (const c of rangeCommits) {
+      const uid = matchCommitToUserId(c, roster, currentUserRef);
+      if (!uid) continue;
+      const existing = map.get(uid);
+      if (existing) {
+        existing.commits += 1;
+        existing.filesTouched += c.filesChanged;
+      }
+    }
+
     return Array.from(map.values()).sort((a, b) => b.seconds - a.seconds);
-  }, [rangeEntries, memberOptions, defaultWeeklyTarget]);
+  }, [rangeEntries, rangeCommits, roster, currentUserRef, memberOptions, defaultWeeklyTarget]);
 
   // Breakdown by Tool (Godot / Blender / Manual)
   const byTool = useMemo(() => {
@@ -199,9 +250,10 @@ export function ReportsView({
         else if (tool === 'blender') blender += e.durationSeconds;
         else manual += e.durationSeconds;
       }
-      return { key, label, godot, blender, manual, total: godot + blender + manual };
+      const commits = filteredCommits.filter((c) => c.dateIso.slice(0, 10) === key).length;
+      return { key, label, godot, blender, manual, total: godot + blender + manual, commits };
     });
-  }, [filtered, range]);
+  }, [filtered, filteredCommits, range]);
 
   const maxTrendSecs = Math.max(1800, ...dailyTrend.map((d) => d.total));
   const visibleRows = showAllRows ? filtered : filtered.slice(0, 30);
@@ -281,7 +333,7 @@ export function ReportsView({
       </div>
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Total Tracked Time</span>
@@ -332,6 +384,19 @@ export function ReportsView({
           </div>
           <div className="text-[11px] text-[#678374] mt-1">
             Avg session: {avgSessionSecs > 0 ? formatDurationShort(avgSessionSecs) : '—'}
+          </div>
+        </div>
+
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+          <div className="flex items-center justify-between text-xs text-[#779384]">
+            <span>GitHub Commits</span>
+            <GitCommit className="w-4 h-4 text-[#34D399]" />
+          </div>
+          <div className="text-2xl font-mono font-semibold text-white mt-1.5 tabular-nums">
+            {filteredCommits.length}
+          </div>
+          <div className="text-[11px] text-[#678374] mt-1">
+            {totalFilesTouched} file{totalFilesTouched === 1 ? '' : 's'} touched
           </div>
         </div>
       </div>
@@ -385,6 +450,7 @@ export function ReportsView({
                         )}
                         <span className="text-[10px] text-[#5D796A]">
                           {m.count} sess
+                          {m.commits > 0 ? ` · ${m.commits} commits` : ''}
                         </span>
                       </div>
                       <div className="flex items-center gap-2 shrink-0 font-mono">
@@ -524,9 +590,14 @@ export function ReportsView({
               return (
                 <div
                   key={day.key}
-                  title={`${day.label}: ${formatDurationShort(day.total)} (Godot ${formatDurationShort(day.godot)}, Blender ${formatDurationShort(day.blender)}, Manual ${formatDurationShort(day.manual)})`}
+                  title={`${day.label}: ${formatDurationShort(day.total)} (Godot ${formatDurationShort(day.godot)}, Blender ${formatDurationShort(day.blender)}, Manual ${formatDurationShort(day.manual)})${day.commits > 0 ? ` · ${day.commits} commit${day.commits === 1 ? '' : 's'}` : ''}`}
                   className="flex flex-col items-center gap-1.5 h-full justify-end"
                 >
+                  {range === 'week' && (
+                    <span className="text-[10px] font-mono text-[#6E8A7B] h-3.5">
+                      {day.commits > 0 ? `${day.commits}c` : ''}
+                    </span>
+                  )}
                   <div className="w-full flex-1 flex items-end bg-[#121D17] border border-[#1B2C22] rounded-[2px] overflow-hidden p-[1px]">
                     {day.total > 0 && (
                       <div

@@ -7,10 +7,12 @@ use tauri_plugin_autostart::ManagerExt;
 use crate::blender_ipc::BlenderBridge;
 use crate::db::Database;
 use crate::git_identity::{inspect_git_repo, normalize_git_url};
+use crate::git_ops;
 use crate::models::{
     ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload,
-    BlenderBridgeStatus, BugReport, FeedbackItem, GitRepoInspection, ManualEntryInput,
-    RoadmapMilestone, StudioTask, TaskBoard, TimeSession, TrackerStatus,
+    BlenderBridgeStatus, BugReport, FeedbackItem, GitCommitEntry, GitRepoInspection,
+    GitRepoStatus, ManualEntryInput, RoadmapMilestone, StudioTask, TaskBoard, TimeSession,
+    TrackerStatus,
 };
 use crate::sync::SyncService;
 use crate::tracker::TrackerEngine;
@@ -344,4 +346,126 @@ pub fn upsert_milestone(
 #[tauri::command]
 pub fn delete_milestone(milestone_id: String, db: State<'_, Arc<Database>>) -> Result<(), String> {
     db.delete_milestone(&milestone_id)
+}
+
+// ----------------------------------------------------------------------------
+// GitHub / Local Git Operations
+// ----------------------------------------------------------------------------
+
+#[tauri::command]
+pub fn get_local_repo_path(
+    normalized_url: String,
+    db: State<'_, Arc<Database>>,
+) -> Result<Option<String>, String> {
+    db.get_local_repo_path(&normalized_url)
+}
+
+#[tauri::command]
+pub fn set_local_repo_path(
+    normalized_url: String,
+    local_path: String,
+    db: State<'_, Arc<Database>>,
+) -> Result<(), String> {
+    db.set_local_repo_path(&normalized_url, &local_path)
+}
+
+#[tauri::command]
+pub async fn git_repo_status(local_path: String) -> Result<GitRepoStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::get_repo_status(&local_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_commit_log(
+    local_path: String,
+    limit: Option<u32>,
+) -> Result<Vec<GitCommitEntry>, String> {
+    let n = limit.unwrap_or(80);
+    tauri::async_runtime::spawn_blocking(move || git_ops::get_commit_log(&local_path, n))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_fetch(local_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::fetch_repo(&local_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_pull(local_path: String, stash_first: bool) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::pull_repo(&local_path, stash_first))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_commit_and_push(
+    local_path: String,
+    files: Vec<String>,
+    message: String,
+    push: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_ops::commit_and_push(&local_path, files, message, push)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_push(local_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::push_only(&local_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_discard_file(
+    local_path: String,
+    file_path: String,
+    is_untracked: bool,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_ops::discard_file(&local_path, &file_path, is_untracked)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_switch_branch(local_path: String, branch: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::switch_branch(&local_path, &branch))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_abort_merge(local_path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || git_ops::abort_merge(&local_path))
+        .await
+        .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
+pub async fn git_clone_repo(
+    remote_url: String,
+    target_parent_dir: String,
+    normalized_url: String,
+    db: State<'_, Arc<Database>>,
+) -> Result<String, String> {
+    let cloned = tauri::async_runtime::spawn_blocking(move || {
+        git_ops::clone_repo(&remote_url, &target_parent_dir)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))??;
+    let _ = db.set_local_repo_path(&normalized_url, &cloned);
+    Ok(cloned)
+}
+
+#[tauri::command]
+pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
+    git_ops::open_folder(&path)
 }

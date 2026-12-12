@@ -10,6 +10,7 @@ import { ProjectsView } from './views/ProjectsView';
 import { TasksView } from './views/TasksView';
 import { BugsView } from './views/BugsView';
 import { FeedbackView } from './views/FeedbackView';
+import { GitHubView } from './views/GitHubView';
 import { TeamView } from './views/TeamView';
 import { ReportsView } from './views/ReportsView';
 import { SettingsView } from './views/SettingsView';
@@ -43,6 +44,8 @@ import type {
   BlenderBridgeStatus,
   BugReport,
   FeedbackItem,
+  GitCommitEntry,
+  GitRepoStatus,
   LivePresenceMember,
   NavSection,
   StudioTask,
@@ -104,6 +107,14 @@ export function App() {
   const [livePresence, setLivePresence] = useState<LivePresenceMember[]>([]);
   const [roster, setRoster] = useState<TeamMemberProfile[]>([]);
   const [cloudTimeEntries, setCloudTimeEntries] = useState<TeamTimeEntry[]>([]);
+
+  // GitHub / Local Git state shared across GitHub tab, Dashboard, Reports, and Live Tracker
+  const [selectedRepoUrl, setSelectedRepoUrl] = useState<string | null>(null);
+  const [repoLocalPath, setRepoLocalPath] = useState<string | null>(null);
+  const [gitStatus, setGitStatus] = useState<GitRepoStatus | null>(null);
+  const [gitCommits, setGitCommits] = useState<GitCommitEntry[]>([]);
+  const [gitLoading, setGitLoading] = useState(false);
+  const [gitError, setGitError] = useState<string | null>(null);
 
   // UX polish: Command Palette, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -622,6 +633,88 @@ export function App() {
 
   const currentUserName = settings.userDisplayName || 'Studio Dev';
 
+  const allTrackedRepos = useMemo(() => projects.flatMap((p) => p.repos), [projects]);
+  const activeRepoUrl = useMemo(() => {
+    if (selectedRepoUrl && allTrackedRepos.some((r) => r.normalizedUrl === selectedRepoUrl)) {
+      return selectedRepoUrl;
+    }
+    return allTrackedRepos[0]?.normalizedUrl ?? null;
+  }, [selectedRepoUrl, allTrackedRepos]);
+
+  const refreshGitData = useCallback(
+    async (doFetch = false, overridePath?: string) => {
+      if (!isTauriRuntime()) return;
+      const pathToUse = overridePath ?? repoLocalPath;
+      if (!pathToUse) {
+        setGitStatus(null);
+        setGitCommits([]);
+        return;
+      }
+      setGitLoading(true);
+      setGitError(null);
+      try {
+        if (doFetch) {
+          await api.gitFetch(pathToUse).catch(() => {});
+        }
+        const [st, log] = await Promise.all([
+          api.gitRepoStatus(pathToUse),
+          api.gitCommitLog(pathToUse, 100),
+        ]);
+        setGitStatus(st);
+        setGitCommits(log);
+      } catch (err) {
+        setGitError(err instanceof Error ? err.message : String(err));
+      } finally {
+        setGitLoading(false);
+      }
+    },
+    [repoLocalPath]
+  );
+
+  // Resolve local repo path whenever active tracked repo changes
+  useEffect(() => {
+    if (!isTauriRuntime() || !activeRepoUrl) {
+      setRepoLocalPath(null);
+      setGitStatus(null);
+      setGitCommits([]);
+      return;
+    }
+    let cancelled = false;
+    api
+      .getLocalRepoPath(activeRepoUrl)
+      .then((found) => {
+        if (cancelled) return;
+        setRepoLocalPath(found);
+        if (found) {
+          void refreshGitData(false, found);
+        } else {
+          setGitStatus(null);
+          setGitCommits([]);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [activeRepoUrl, refreshGitData]);
+
+  // Auto-refresh Git status when switching to GitHub/Dashboard/Reports (with fetch on GitHub tab)
+  useEffect(() => {
+    if (!repoLocalPath) return;
+    if (section === 'github') {
+      void refreshGitData(true);
+    } else if (section === 'dashboard' || section === 'reports') {
+      void refreshGitData(false);
+    }
+  }, [section, repoLocalPath, refreshGitData]);
+
+  const handleSetLocalRepoPath = async (normalizedUrl: string, path: string) => {
+    await api.setLocalRepoPath(normalizedUrl, path);
+    setSelectedRepoUrl(normalizedUrl);
+    setRepoLocalPath(path);
+    await refreshGitData(false, path);
+  };
+
   const mergedTeamEntries = useMemo<TeamTimeEntry[]>(() => {
     const rosterMap = new Map(roster.map((m) => [m.userId, m.displayName]));
     const byId = new Map<string, TeamTimeEntry>();
@@ -743,6 +836,7 @@ export function App() {
               tasks: tasks.filter((t) => t.status !== 'done').length,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
               feedback: feedback.filter((f) => f.status === 'open').length,
+              github: (gitStatus?.changes.length ?? 0) + (gitStatus?.behind ?? 0),
             }}
           />
 
@@ -767,6 +861,13 @@ export function App() {
               onDeleteSession={handleDeleteSession}
               onSyncNow={handleSyncNow}
               onGoToProjects={() => setSection('team')}
+              gitCommits={gitCommits}
+              roster={roster}
+              currentUser={{
+                userId: settings.userId,
+                email: settings.userEmail,
+                displayName: settings.userDisplayName,
+              }}
             />
           )}
 
@@ -781,6 +882,8 @@ export function App() {
               livePresence={livePresence}
               manualActive={manualActive}
               manualElapsedSeconds={manualElapsedSeconds}
+              gitStatus={gitStatus}
+              gitCommits={gitCommits}
               onNavigate={setSection}
             />
           )}
@@ -832,6 +935,22 @@ export function App() {
             />
           )}
 
+          {section === 'github' && (
+            <GitHubView
+              repos={allTrackedRepos}
+              selectedRepoUrl={activeRepoUrl}
+              onSelectRepoUrl={setSelectedRepoUrl}
+              localPath={repoLocalPath}
+              gitStatus={gitStatus}
+              commits={gitCommits}
+              loading={gitLoading}
+              error={gitError}
+              onLocalPathSet={handleSetLocalRepoPath}
+              onRefresh={(doFetch) => refreshGitData(Boolean(doFetch))}
+              onToast={showToast}
+            />
+          )}
+
           {section === 'team' && (
             <TeamView
               settings={settings}
@@ -867,7 +986,10 @@ export function App() {
               teamEntries={mergedTeamEntries}
               roster={roster}
               currentUserId={settings.userId}
+              currentUserEmail={settings.userEmail}
+              currentUserDisplayName={settings.userDisplayName}
               defaultWeeklyTarget={settings.weeklyTargetHours || 20}
+              gitCommits={gitCommits}
             />
           )}
 

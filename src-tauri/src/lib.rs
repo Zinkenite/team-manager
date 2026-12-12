@@ -2,6 +2,7 @@ pub mod blender_ipc;
 pub mod commands;
 pub mod db;
 pub mod git_identity;
+pub mod git_ops;
 pub mod models;
 pub mod sync;
 pub mod tracker;
@@ -131,6 +132,19 @@ pub fn run() {
             commands::list_milestones,
             commands::upsert_milestone,
             commands::delete_milestone,
+            commands::get_local_repo_path,
+            commands::set_local_repo_path,
+            commands::git_repo_status,
+            commands::git_commit_log,
+            commands::git_fetch,
+            commands::git_pull,
+            commands::git_commit_and_push,
+            commands::git_push,
+            commands::git_discard_file,
+            commands::git_switch_branch,
+            commands::git_abort_merge,
+            commands::git_clone_repo,
+            commands::open_folder_in_explorer,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HackTrack");

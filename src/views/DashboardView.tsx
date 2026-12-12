@@ -5,11 +5,15 @@ import {
   Bug,
   CheckSquare,
   Clock,
+  GitBranch,
+  GitCommit,
   Users,
 } from 'lucide-react';
 import type {
   AppSettings,
   BugReport,
+  GitCommitEntry,
+  GitRepoStatus,
   LivePresenceMember,
   NavSection,
   StudioTask,
@@ -18,6 +22,7 @@ import type {
   TrackerStatus,
 } from '../types';
 import { formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
+import { formatRelativeTime, matchCommitToUserId } from '../lib/gitMatch';
 
 interface DashboardViewProps {
   status: TrackerStatus;
@@ -29,6 +34,8 @@ interface DashboardViewProps {
   livePresence: LivePresenceMember[];
   manualActive: boolean;
   manualElapsedSeconds: number;
+  gitStatus: GitRepoStatus | null;
+  gitCommits: GitCommitEntry[];
   onNavigate: (section: NavSection) => void;
 }
 
@@ -70,6 +77,8 @@ export function DashboardView({
   livePresence,
   manualActive,
   manualElapsedSeconds,
+  gitStatus,
+  gitCommits,
   onNavigate,
 }: DashboardViewProps) {
   const [chartScope, setChartScope] = useState<'team' | 'me'>('team');
@@ -161,7 +170,22 @@ export function DashboardView({
 
   const maxDaySecs = Math.max(3600, ...last7Days.map((d) => d.total));
 
-  // Team Roster merged with Live Presence + 7d hours
+  // Team Roster merged with Live Presence + 7d hours + 7d commits
+  const commitsByUser7d = useMemo(() => {
+    const map = new Map<string, number>();
+    const currentUser = {
+      userId: settings.userId,
+      email: settings.userEmail,
+      displayName: settings.userDisplayName,
+    };
+    for (const c of gitCommits) {
+      if (!isWithinDays(c.dateIso, 7)) continue;
+      const uid = matchCommitToUserId(c, roster, currentUser);
+      if (uid) map.set(uid, (map.get(uid) ?? 0) + 1);
+    }
+    return map;
+  }, [gitCommits, roster, settings.userId, settings.userEmail, settings.userDisplayName]);
+
   const memberRows = useMemo(() => {
     const presenceMap = new Map(livePresence.map((p) => [p.userId, p]));
     const weekByUser = new Map<string, number>();
@@ -217,6 +241,7 @@ export function DashboardView({
           liveApp,
           isOnline,
           weekSecs,
+          weekCommits: commitsByUser7d.get(m.userId) ?? 0,
         };
       })
       .sort((a, b) => {
@@ -235,6 +260,7 @@ export function DashboardView({
     status.state,
     status.activeApp,
     myLiveTotalSecs,
+    commitsByUser7d,
   ]);
 
   const onlineCount = memberRows.filter((m) => m.liveState === 'tracking' || m.isOnline).length;
@@ -295,6 +321,30 @@ export function DashboardView({
             Real-time team pulse, weekly hours, and what needs attention
           </p>
         </div>
+
+        {/* Repo Sync Pill */}
+        {gitStatus && (
+          <button
+            type="button"
+            onClick={() => onNavigate('github')}
+            className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#101814] hover:bg-[#15221B] border border-[#21362B] text-xs cursor-pointer transition-colors"
+          >
+            <GitBranch className="w-3.5 h-3.5 text-[#34D399]" />
+            <span className="font-mono text-[#A7F3D0]">{gitStatus.branch}</span>
+            <span className="text-[#4E695B]">·</span>
+            {gitStatus.behind > 0 ? (
+              <span className="text-amber-300 font-medium">↓ {gitStatus.behind} to pull</span>
+            ) : gitStatus.ahead > 0 ? (
+              <span className="text-emerald-300 font-medium">↑ {gitStatus.ahead} to push</span>
+            ) : gitStatus.changes.length > 0 ? (
+              <span className="text-sky-300 font-medium">
+                {gitStatus.changes.length} uncommitted
+              </span>
+            ) : (
+              <span className="text-[#779384]">Up to date</span>
+            )}
+          </button>
+        )}
       </div>
 
       {/* KPI Strip */}
@@ -590,7 +640,11 @@ export function DashboardView({
                     <div className="text-xs font-mono tabular-nums text-[#C4DBD0]">
                       {formatHoursDecimal(member.weekSecs)}h
                     </div>
-                    <div className="text-[10px] text-[#5D796A]">7d</div>
+                    <div className="text-[10px] text-[#5D796A]">
+                      {member.weekCommits > 0
+                        ? `${member.weekCommits} commit${member.weekCommits === 1 ? '' : 's'}`
+                        : '7d'}
+                    </div>
                   </div>
                 </div>
               );
@@ -699,6 +753,51 @@ export function DashboardView({
           )}
         </div>
       </div>
+
+      {/* Recent GitHub Commits */}
+      {gitCommits.length > 0 && (
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+          <div className="flex items-center justify-between mb-3.5">
+            <div className="flex items-center gap-2">
+              <GitCommit className="w-4 h-4 text-[#34D399]" />
+              <h2 className="text-sm font-semibold text-white">Recent GitHub Commits</h2>
+            </div>
+            <button
+              type="button"
+              onClick={() => onNavigate('github')}
+              className="flex items-center gap-1 text-xs text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+            >
+              Open GitHub <ArrowUpRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+          <div className="space-y-2">
+            {gitCommits.slice(0, 5).map((c) => (
+              <button
+                key={c.hash}
+                type="button"
+                onClick={() => onNavigate('github')}
+                className="w-full text-left rounded-lg bg-[#0A100D] hover:bg-[#0F1813] border border-[#1D2F25] px-3 py-2 flex items-center justify-between gap-3 transition-colors cursor-pointer"
+              >
+                <div className="min-w-0 flex items-center gap-2">
+                  {c.isLocalUnpushed && (
+                    <span className="px-1.5 py-0.5 rounded text-[9px] font-mono bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
+                      LOCAL
+                    </span>
+                  )}
+                  <span className="text-xs font-medium text-white truncate">{c.subject}</span>
+                </div>
+                <div className="flex items-center gap-2.5 text-[11px] text-[#6E8A7B] shrink-0">
+                  <span className="text-[#9AB5A6] hidden sm:inline">{c.authorName}</span>
+                  <span>{formatRelativeTime(c.dateIso)}</span>
+                  <span className="font-mono text-[10px] text-[#5D796A]">
+                    {c.filesChanged}f
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
     </div>
   );
 }

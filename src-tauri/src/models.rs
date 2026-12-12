@@ -299,3 +299,44 @@ pub struct RoadmapMilestone {
     pub progress: i64,
     pub created_at: String,
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitFileChange {
+    pub path: String,
+    pub status: String, // M | A | D | R | ? | U
+    pub size_bytes: u64,
+    pub staged: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitRepoStatus {
+    pub local_path: String,
+    pub branch: String,
+    pub branches: Vec<String>,
+    pub remote_url: Option<String>,
+    pub has_remote: bool,
+    pub ahead: u32,
+    pub behind: u32,
+    pub has_conflicts: bool,
+    pub conflicted_files: Vec<String>,
+    pub changes: Vec<GitFileChange>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GitCommitEntry {
+    pub hash: String,
+    pub short_hash: String,
+    pub author_name: String,
+    pub author_email: String,
+    pub date_iso: String,
+    pub subject: String,
+    pub body: String,
+    pub is_local_unpushed: bool,
+    pub files_changed: u32,
+    pub insertions: u32,
+    pub deletions: u32,
+    pub files: Vec<String>,
+}

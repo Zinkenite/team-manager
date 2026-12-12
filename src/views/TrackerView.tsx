@@ -4,6 +4,7 @@ import {
   Clock,
   Cpu,
   GitBranch,
+  GitCommit,
   Pause,
   Play,
   RefreshCw,
@@ -16,10 +17,13 @@ import type {
   ActivityLogEntry,
   ApprovedProject,
   BlenderBridgeStatus,
+  GitCommitEntry,
+  TeamMemberProfile,
   TimeSession,
   TrackerStatus,
 } from '../types';
 import { formatDurationShort, formatShortDateTime, formatTimer, isToday } from '../lib/format';
+import { findCommitsForSession } from '../lib/gitMatch';
 
 interface TrackerViewProps {
   status: TrackerStatus;
@@ -36,6 +40,9 @@ interface TrackerViewProps {
   onDeleteSession: (id: string) => Promise<void>;
   onSyncNow: () => Promise<void>;
   onGoToProjects: () => void;
+  gitCommits: GitCommitEntry[];
+  roster: TeamMemberProfile[];
+  currentUser: { userId: string | null; email: string | null; displayName: string | null };
 }
 
 export function TrackerView({
@@ -53,8 +60,12 @@ export function TrackerView({
   onDeleteSession,
   onSyncNow,
   onGoToProjects,
+  gitCommits,
+  roster,
+  currentUser,
 }: TrackerViewProps) {
   const [syncBusy, setSyncBusy] = useState(false);
+  const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
 
   const todaySeconds =
     sessions
@@ -277,52 +288,90 @@ export function TrackerView({
                 session above.
               </div>
             ) : (
-              sessions.map((s) => (
-                <div
-                  key={s.id}
-                  className="px-5 py-3 flex items-center justify-between gap-3 hover:bg-[#15211B] transition-colors"
-                >
-                  <div className="flex items-center gap-3 min-w-0">
-                    <span
-                      className="w-2.5 h-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: s.projectColor || '#10B981' }}
-                    />
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <span className="text-xs font-medium text-white truncate">
-                          {s.projectName}
+              sessions.map((s) => {
+                const matchedCommits = findCommitsForSession(
+                  gitCommits,
+                  s.startedAt,
+                  s.endedAt,
+                  roster,
+                  currentUser
+                );
+                const isExpanded = expandedSessionId === s.id;
+                return (
+                  <div key={s.id} className="hover:bg-[#15211B] transition-colors">
+                    <div className="px-5 py-3 flex items-center justify-between gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-2.5 h-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: s.projectColor || '#10B981' }}
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span className="text-xs font-medium text-white truncate">
+                              {s.projectName}
+                            </span>
+                            <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#8FAB9C]">
+                              {s.appName}
+                            </span>
+                            {matchedCommits.length > 0 && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  setExpandedSessionId(isExpanded ? null : s.id)
+                                }
+                                className="inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/30 text-emerald-300 cursor-pointer"
+                              >
+                                <GitCommit className="w-2.5 h-2.5" />
+                                {matchedCommits.length}{' '}
+                                {matchedCommits.length === 1 ? 'commit' : 'commits'}
+                              </button>
+                            )}
+                            {s.status === 'recovered' && (
+                              <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
+                                recovered
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[11px] text-[#698576] mt-0.5 truncate">
+                            {formatShortDateTime(s.startedAt)}
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-3 shrink-0">
+                        <span className="text-xs font-mono tabular-nums text-[#DDECE4]">
+                          {formatDurationShort(s.durationSeconds)}
                         </span>
-                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#8FAB9C]">
-                          {s.appName}
-                        </span>
-                        {s.status === 'recovered' && (
-                          <span className="text-[10px] px-1.5 py-0.5 rounded bg-amber-500/15 text-amber-300">
-                            recovered
-                          </span>
+                        {s.status !== 'active' && (
+                          <button
+                            onClick={() => onDeleteSession(s.id)}
+                            title="Delete session"
+                            className="p-1 rounded text-[#547061] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
                         )}
                       </div>
-                      <div className="text-[11px] text-[#698576] mt-0.5 truncate">
-                        {formatShortDateTime(s.startedAt)}
-                      </div>
                     </div>
-                  </div>
 
-                  <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-xs font-mono tabular-nums text-[#DDECE4]">
-                      {formatDurationShort(s.durationSeconds)}
-                    </span>
-                    {s.status !== 'active' && (
-                      <button
-                        onClick={() => onDeleteSession(s.id)}
-                        title="Delete session"
-                        className="p-1 rounded text-[#547061] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                    {isExpanded && matchedCommits.length > 0 && (
+                      <div className="px-10 pb-3 space-y-1">
+                        {matchedCommits.map((c) => (
+                          <div
+                            key={c.hash}
+                            className="flex items-center justify-between gap-2 text-[11px] text-[#9BB5A7] bg-[#0B120E] border border-[#1B2C22] rounded px-2.5 py-1"
+                          >
+                            <span className="truncate">{c.subject}</span>
+                            <span className="font-mono text-[10px] text-[#627E6F] shrink-0">
+                              {c.shortHash}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
                     )}
                   </div>
-                </div>
-              ))
+                );
+              })
             )}
           </div>
         </div>
