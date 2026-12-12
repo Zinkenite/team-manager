@@ -260,7 +260,7 @@ export function ReportsView({
   const visibleRows = showAllRows ? filtered : filtered.slice(0, 30);
 
   return (
-    <div className="h-full min-h-[560px] flex flex-col gap-3.5">
+    <div className="h-full min-h-[560px] max-w-6xl mx-auto w-full flex flex-col gap-3.5">
       {/* Header & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>

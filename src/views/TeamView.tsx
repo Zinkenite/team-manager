@@ -815,7 +815,7 @@ export function TeamView({
   // STATE 3: ACTIVE PROJECT — Clean Invite Code, Members, Owner Repos, Leave/Delete
   // ============================================================================
   return (
-    <div className="space-y-4">
+    <div className="space-y-4 max-w-4xl mx-auto w-full">
       {errorMsg && (
         <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
           {errorMsg}

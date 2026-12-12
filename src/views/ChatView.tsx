@@ -174,7 +174,7 @@ export function ChatView({
   };
 
   return (
-    <div className="h-full flex flex-col gap-3 min-h-0">
+    <div className="h-full max-w-4xl mx-auto w-full flex flex-col gap-3 min-h-0">
       {/* Header */}
       <div className="flex items-center justify-between gap-3 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">

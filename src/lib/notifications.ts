@@ -1,16 +1,70 @@
 import { api, isTauriRuntime } from './tauri';
 import type { NavSection } from '../types';
 
+let sharedAudioCtx: AudioContext | null = null;
+
+function getAudioContext(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  const Ctor =
+    window.AudioContext ||
+    (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+  if (!Ctor) return null;
+  if (!sharedAudioCtx) {
+    sharedAudioCtx = new Ctor();
+  }
+  if (sharedAudioCtx.state === 'suspended') {
+    void sharedAudioCtx.resume().catch(() => {});
+  }
+  return sharedAudioCtx;
+}
+
+/**
+ * Plays a soft, modern two-tone studio chime using the Web Audio API (zero external audio files).
+ * Uses a slightly brighter 3-note ping for direct @mentions.
+ */
+export function playNotificationSound(isMention = false): void {
+  try {
+    const ctx = getAudioContext();
+    if (!ctx) return;
+
+    const now = ctx.currentTime;
+    const notes = isMention ? [659.25, 880.0, 1046.5] : [587.33, 880.0]; // E5-A5-C6 or D5-A5
+
+    notes.forEach((freq, idx) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + idx * 0.085);
+
+      const start = now + idx * 0.085;
+      gain.gain.setValueAtTime(0.0001, start);
+      gain.gain.exponentialRampToValueAtTime(0.09, start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.22);
+
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+
+      osc.start(start);
+      osc.stop(start + 0.24);
+    });
+  } catch {
+    // Ignore audio context errors gracefully
+  }
+}
+
 /**
  * Displays HackTrack's floating, always-on-top dark-emerald desktop overlay notification
- * right over the screen (Godot, Blender, or any active window) without stealing focus.
+ * right over the screen (Godot, Blender, or any active window) without stealing focus,
+ * and plays a subtle notification chime.
  */
 export async function sendDesktopNotification(
   title: string,
   body: string,
-  kind: 'bug' | 'feedback' | 'task' | 'chat' = 'chat',
+  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github' = 'chat',
   section: NavSection = 'dashboard'
 ): Promise<void> {
+  playNotificationSound(title.startsWith('@Mention'));
   if (!isTauriRuntime()) return;
   try {
     await api.showDesktopOverlay({ title, body, kind, section });

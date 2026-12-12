@@ -8,6 +8,7 @@ import {
   ChevronDown,
   Copy,
   FolderGit2,
+  GitBranch,
   KeyRound,
   MessageSquare,
   MessageSquarePlus,
@@ -328,7 +329,9 @@ export function TitleBar({
                             ? CheckSquare
                             : n.kind === 'feedback'
                               ? MessageSquarePlus
-                              : MessageSquare;
+                              : n.kind === 'github'
+                                ? GitBranch
+                                : MessageSquare;
                       return (
                         <button
                           key={n.id}

@@ -393,7 +393,7 @@ export function GitHubView({
   const isBusy = Boolean(busyAction) || loading;
 
   return (
-    <div className="h-full min-h-[500px] flex flex-col gap-3.5">
+    <div className="h-full min-h-[500px] max-w-[1480px] mx-auto w-full flex flex-col gap-3.5">
       {/* Top Sync Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div className="min-w-0">

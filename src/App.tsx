@@ -152,6 +152,7 @@ export function App() {
   const [gitCommits, setGitCommits] = useState<GitCommitEntry[]>([]);
   const [gitLoading, setGitLoading] = useState(false);
   const [gitError, setGitError] = useState<string | null>(null);
+  const lastKnownBehindRef = useRef<number | null>(null);
 
   // UX polish: Command Palette, Context Menu, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -1151,6 +1152,16 @@ export function App() {
           api.gitRepoStatus(pathToUse),
           api.gitCommitLog(pathToUse, 100),
         ]);
+        if (lastKnownBehindRef.current !== null && st.behind > lastKnownBehindRef.current) {
+          const added = st.behind - lastKnownBehindRef.current;
+          dispatchNotification(
+            added === 1 ? 'New Commit Ready to Pull' : `${added} New Commits Ready to Pull`,
+            `${st.behind} commit${st.behind === 1 ? '' : 's'} behind on ${st.branch} — click to open GitHub & pull`,
+            'github',
+            'github'
+          );
+        }
+        lastKnownBehindRef.current = st.behind;
         setGitStatus(st);
         setGitCommits(log);
       } catch (err) {
@@ -1159,8 +1170,17 @@ export function App() {
         setGitLoading(false);
       }
     },
-    [repoLocalPath]
+    [repoLocalPath, dispatchNotification]
   );
+
+  // Quiet background git fetch every 60s so teammates get notified when new commits can be pulled
+  useEffect(() => {
+    if (!isTauriRuntime() || !repoLocalPath || !isTeamCloudActive) return;
+    const interval = setInterval(() => {
+      void refreshGitData(true);
+    }, 60 * 1000);
+    return () => clearInterval(interval);
+  }, [repoLocalPath, isTeamCloudActive, refreshGitData]);
 
   // Resolve local repo path whenever active tracked repo changes
   useEffect(() => {
@@ -1168,9 +1188,11 @@ export function App() {
       setRepoLocalPath(null);
       setGitStatus(null);
       setGitCommits([]);
+      lastKnownBehindRef.current = null;
       return;
     }
     let cancelled = false;
+    lastKnownBehindRef.current = null;
     api
       .getLocalRepoPath(activeRepoUrl)
       .then((found) => {

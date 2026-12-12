@@ -125,7 +125,7 @@ export function BugsView({
   };
 
   return (
-    <div className="h-full min-h-[480px] flex flex-col gap-3">
+    <div className="h-full min-h-[480px] max-w-6xl mx-auto w-full flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Bugs Channel</h1>

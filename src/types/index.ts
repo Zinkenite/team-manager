@@ -327,7 +327,7 @@ export interface AppNotification {
   id: string;
   title: string;
   body: string;
-  kind: 'bug' | 'feedback' | 'task' | 'chat';
+  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github';
   section: NavSection;
   createdAt: string;
   read: boolean;
@@ -337,7 +337,7 @@ export interface OverlayNotificationPayload {
   id: string;
   title: string;
   body: string;
-  kind: 'bug' | 'feedback' | 'task' | 'chat' | string;
+  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github' | string;
   section: string;
 }
 

@@ -367,7 +367,7 @@ export function TasksView({
     effectiveBoards[0];
 
   return (
-    <div className="relative flex flex-col space-y-5 pb-10">
+    <div className="relative flex flex-col space-y-4 pb-8 max-w-[1720px] mx-auto w-full">
       {/* Header + Filter + Quick New Board */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>

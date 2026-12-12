@@ -175,7 +175,7 @@ export function SettingsView({
   };
 
   return (
-    <div className="space-y-3.5 max-w-3xl">
+    <div className="space-y-3.5 max-w-3xl mx-auto w-full">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">App Settings</h1>
         <p className="text-xs text-[#779384] mt-0.5">
@@ -236,7 +236,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.8.0</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.8.1</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate

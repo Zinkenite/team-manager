@@ -102,7 +102,7 @@ export function TrackerView({
   const nextCheckSecs = manualNextCheckInSeconds % 60;
 
   return (
-    <div className="h-full min-h-[500px] flex flex-col gap-3.5">
+    <div className="h-full min-h-[500px] max-w-5xl mx-auto w-full flex flex-col gap-3.5">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>

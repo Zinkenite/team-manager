@@ -308,7 +308,7 @@ export function DashboardView({
   ).length;
 
   return (
-    <div className="h-full min-h-[540px] flex flex-col gap-3.5">
+    <div className="h-full min-h-[540px] max-w-[1600px] mx-auto w-full flex flex-col gap-3.5">
       {/* Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
