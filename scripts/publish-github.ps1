@@ -36,19 +36,19 @@ if (Test-Path $keyFile) {
 }
 
 # 4. Generate latest.json for v0.2.0 auto-updater and publish release
-$nsisExe = Join-Path $root "src-tauri\target\release\bundle\nsis\HackTrack_0.4.0_x64-setup.exe"
+$nsisExe = Join-Path $root "src-tauri\target\release\bundle\nsis\HackTrack_0.4.1_x64-setup.exe"
 $nsisSig = "$nsisExe.sig"
 
 if ((Test-Path $nsisExe) -and (Test-Path $nsisSig)) {
     $sigContent = (Get-Content -Raw $nsisSig).Trim()
     $latestJson = @{
-        version   = "0.4.0"
-        notes     = "HackTrack v0.4.0 — Unified Project + Tracked Repos onboarding (teammates inherit tracked Git repos automatically), Supabase pre-configured, green pixel theme, and 4x faster builds."
+        version   = "0.4.1"
+        notes     = "HackTrack v0.4.1 — Clear Project connected/unconnected states, owner-only Project Settings for tracked repos & GitHub, clean App Settings, and Windows autostart enabled by default."
         pub_date  = (Get-Date).ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ssZ")
         platforms = @{
             "windows-x86_64" = @{
                 signature = $sigContent
-                url       = "https://github.com/$repo/releases/download/v0.4.0/HackTrack_0.4.0_x64-setup.exe"
+                url       = "https://github.com/$repo/releases/download/v0.4.1/HackTrack_0.4.1_x64-setup.exe"
             }
         }
     } | ConvertTo-Json -Depth 5
@@ -56,11 +56,11 @@ if ((Test-Path $nsisExe) -and (Test-Path $nsisSig)) {
     $latestPath = Join-Path $root "src-tauri\target\release\bundle\latest.json"
     Set-Content -Path $latestPath -Value $latestJson -Encoding UTF8
 
-    & $gh release create v0.4.0 `
+    & $gh release create v0.4.1 `
         $nsisExe $nsisSig $latestPath `
         --repo $repo `
-        --title "HackTrack v0.4.0" `
-        --notes "HackTrack v0.4.0 — Unified Project creation with tracked Git repos, automatic teammate repo sync, and signed auto-updater."
+        --title "HackTrack v0.4.1" `
+        --notes "HackTrack v0.4.1 — Clear Project status, owner-only Project Settings, clean App Settings, and Windows autostart enabled by default."
 }
 
 Write-Host "Done! Releases page: https://github.com/$repo/releases" -ForegroundColor Green

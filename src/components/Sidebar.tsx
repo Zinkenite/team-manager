@@ -53,7 +53,7 @@ const NAV_GROUPS: Array<{
   {
     label: 'Project',
     items: [
-      { id: 'team', label: 'Project & Repos', icon: FolderGit2 },
+      { id: 'team', label: 'Project', icon: FolderGit2 },
       { id: 'settings', label: 'Settings', icon: Settings },
     ],
   },
@@ -106,8 +106,15 @@ export function Sidebar({
             <div className="text-[13px] font-semibold font-mono tracking-tight text-white truncate">
               HackTrack
             </div>
-            <div className="text-[11px] text-[#708C7D] truncate">
-              {settings.teamName || 'Local Studio Mode'}
+            <div className="text-[11px] flex items-center gap-1.5 truncate">
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  settings.teamId ? 'bg-emerald-400' : 'bg-[#486355]'
+                }`}
+              />
+              <span className={settings.teamId ? 'text-[#A7F3D0] truncate' : 'text-[#708C7D] truncate'}>
+                {settings.teamName || 'No Project Joined'}
+              </span>
             </div>
           </div>
         </div>

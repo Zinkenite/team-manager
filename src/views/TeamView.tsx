@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   Check,
+  CheckCircle2,
   Copy,
   FolderGit2,
   FolderSearch,
@@ -10,6 +11,7 @@ import {
   KeyRound,
   Plus,
   RefreshCw,
+  Settings2,
   Shield,
   Sparkles,
   Trash2,
@@ -75,7 +77,7 @@ export function TeamView({
   const [copiedCode, setCopiedCode] = useState(false);
   const [mode, setMode] = useState<'create' | 'join'>('create');
 
-  // Join form (paste invite code HACK-XXXX-XXXX or HT1:... token)
+  // Join form
   const [joinInput, setJoinInput] = useState('');
   const [email, setEmail] = useState(settings.userEmail ?? '');
   const [password, setPassword] = useState('');
@@ -87,13 +89,30 @@ export function TeamView({
   const [draftRepos, setDraftRepos] = useState<DraftRepo[]>([]);
   const [draftRepoUrl, setDraftRepoUrl] = useState('');
 
-  // Add repo to existing connected project
+  // Owner Project Settings state
   const [addRepoUrl, setAddRepoUrl] = useState('');
+  const [projectGithubRepo, setProjectGithubRepo] = useState(settings.githubRepo);
 
   const [busy, setBusy] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
+
+  // Determine if current user is Owner of the active project
+  const myMembership = roster.find((m) => m.userId === settings.userId);
+  const isOwner = !myMembership || myMembership.role === 'owner' || myMembership.role === 'admin';
+
+  // Auto-derive a default GitHub repo from the first tracked github.com repo if not explicitly set
+  const allTrackedRepos = projects.flatMap((p) => p.repos);
+  const derivedGithubSlug = (() => {
+    if (settings.githubRepo.trim()) return settings.githubRepo.trim();
+    const ghRepo = allTrackedRepos.find((r) => r.normalizedUrl.startsWith('github.com/'));
+    return ghRepo ? ghRepo.normalizedUrl.replace(/^github\.com\//, '') : '';
+  })();
+
+  useEffect(() => {
+    setProjectGithubRepo(settings.githubRepo);
+  }, [settings.githubRepo]);
 
   useEffect(() => {
     if (settings.teamId && cfg.url && cfg.anonKey) {
@@ -104,10 +123,10 @@ export function TeamView({
   }, [settings.teamId, cfg.url, cfg.anonKey]);
 
   const loadGitHub = async () => {
-    if (!settings.githubRepo.trim()) return;
+    if (!derivedGithubSlug) return;
     setLoadingGh(true);
     try {
-      const data = await fetchGitHubActivity(settings.githubRepo);
+      const data = await fetchGitHubActivity(derivedGithubSlug);
       setCommits(data.commits);
       setPulls(data.pulls);
     } finally {
@@ -116,19 +135,20 @@ export function TeamView({
   };
 
   useEffect(() => {
-    loadGitHub();
+    if (settings.teamId && derivedGithubSlug) {
+      void loadGitHub();
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.githubRepo]);
+  }, [settings.teamId, derivedGithubSlug]);
 
   const decodedPreview = decodeInviteToken(joinInput);
-
-  // Flatten all tracked repos across the project
-  const allTrackedRepos = projects.flatMap((p) => p.repos);
 
   const handleScanDraftRepo = async () => {
     setErrorMsg(null);
     try {
-      const folder = await api.pickFolder('Select a Git repository folder to track (Godot / Blender)');
+      const folder = await api.pickFolder(
+        'Select a Git repository folder to track (Godot / Blender)'
+      );
       if (!folder) return;
       const info = await api.inspectLocalGitFolder(folder);
       if (!info.rawUrl || !info.normalizedUrl) {
@@ -209,9 +229,6 @@ export function TeamView({
     setErrorMsg(null);
     setBusy(true);
     try {
-      if (!cfg.url || !cfg.anonKey) {
-        throw new Error('Configure Supabase URL and Anon Key in Settings first.');
-      }
       if (!newProjectName.trim()) throw new Error('Enter a project name.');
 
       await api.updateAppSettings({
@@ -239,7 +256,6 @@ export function TeamView({
         teamName: created.teamName,
       });
 
-      // Also ensure local SQLite immediately has the project & repos if fallback path was used
       if (created.projectId && draftRepos.length > 0) {
         await api.syncCloudProjectsToLocal([
           {
@@ -267,9 +283,7 @@ export function TeamView({
       setNewProjectName('');
       setDraftRepos([]);
       await onProjectConnected();
-      onToast(
-        `Project "${created.teamName}" created! Share the invite code — teammates get all tracked repos automatically.`
-      );
+      onToast(`Project "${created.teamName}" is live! Share the invite code with your team.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -287,9 +301,6 @@ export function TeamView({
       const targetKey = decoded ? decoded.supabaseAnonKey : cfg.anonKey;
       const code = decoded ? decoded.inviteCode : joinInput.trim().toUpperCase();
 
-      if (!targetUrl || !targetKey) {
-        throw new Error('Paste a 1-click Invite Token (HT1:...) or configure Supabase in Settings.');
-      }
       if (!code) throw new Error('Enter a project invite code or invite token.');
 
       await api.updateAppSettings({
@@ -315,9 +326,7 @@ export function TeamView({
       setInviteCode(joined.inviteCode);
       setJoinInput('');
       await onProjectConnected();
-      onToast(
-        `Joined "${joined.teamName}"! All tracked Git repos synced automatically — just open Godot or Blender.`
-      );
+      onToast(`Joined "${joined.teamName}"! Tracked repos synced automatically.`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     } finally {
@@ -337,7 +346,7 @@ export function TeamView({
       }
       const projId = await onEnsurePrimaryProject();
       const norm = await onAddRepo(projId, info.rawUrl, info.suggestedName);
-      onToast(`Tracking "${norm}" — synced to all project members!`);
+      onToast(`Now tracking "${norm}" for all project members.`);
     } catch (err) {
       setErrorMsg(String(err));
     }
@@ -352,10 +361,22 @@ export function TeamView({
       const label = raw.split('/').pop()?.replace(/\.git$/i, '') || 'Tracked Repo';
       const norm = await onAddRepo(projId, raw, label);
       setAddRepoUrl('');
-      onToast(`Tracking "${norm}" — synced to all project members!`);
+      onToast(`Now tracking "${norm}" for all project members.`);
     } catch (err) {
       setErrorMsg(String(err));
     }
+  };
+
+  const handleSaveProjectGithub = async () => {
+    await api.updateAppSettings({
+      supabaseUrl: cfg.url,
+      supabaseAnonKey: cfg.anonKey,
+      discordWebhookUrl: settings.discordWebhookUrl,
+      githubRepo: projectGithubRepo.trim(),
+      weeklyTargetHours: settings.weeklyTargetHours || 20,
+    });
+    await onProjectConnected();
+    onToast('Project GitHub repository updated.');
   };
 
   const handleCopyInviteCode = async () => {
@@ -376,7 +397,7 @@ export function TeamView({
     });
     await navigator.clipboard.writeText(token);
     setCopiedToken(true);
-    onToast('Copied 1-click Invite Token! Send it in Discord for teammates.');
+    onToast('Copied 1-click Invite Token!');
     setTimeout(() => setCopiedToken(false), 2500);
   };
 
@@ -385,97 +406,63 @@ export function TeamView({
     try {
       const next = await regenerateTeamInviteCode(cfg.url, cfg.anonKey, settings.teamId);
       setInviteCode(next);
-      onToast(`Project invite code rotated to ${next}`);
+      onToast(`Invite code rotated to ${next}`);
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : String(err));
     }
   };
 
-  const effectiveRoster: TeamMemberProfile[] =
-    roster.length > 0
-      ? roster
-      : [
-          {
-            userId: settings.userId ?? 'local',
-            displayName: settings.userDisplayName || 'Project Owner (Local)',
-            email: settings.userEmail || 'Offline SQLite mode',
-            role: 'owner',
-            availability: 'available',
-            weeklyTargetHours: settings.weeklyTargetHours || 20,
-          },
-        ];
-
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">
-            Project &amp; Tracked Repos
-          </h1>
-          <p className="text-xs text-[#779384] mt-0.5">
-            Set which Git repos to track once — teammates inherit them automatically when they join the project
-          </p>
-        </div>
-        {settings.githubRepo && (
-          <button
-            onClick={loadGitHub}
-            disabled={loadingGh}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#BAD2C5] cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingGh ? 'animate-spin' : ''}`} />
-            Refresh GitHub
-          </button>
-        )}
-      </div>
-
-      {errorMsg && (
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
-          {errorMsg}
-        </div>
-      )}
-
-      {/* Not connected to a cloud Project yet: Create Project (with tracked repos!) or Join Project */}
-      {!settings.teamId ? (
-        <div className="rounded-xl bg-[#101814] border border-[#263F32] p-5 space-y-4 pixel-surface">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-md bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center">
-                <Sparkles className="w-4 h-4 text-[#6EE7B7]" />
-              </div>
-              <div>
-                <h2 className="text-sm font-semibold text-white">Create or Join a Project</h2>
-                <p className="text-xs text-[#779384]">
-                  Choose which Godot / Blender Git repos to track — teammates don&apos;t need to set repos after joining
-                </p>
-              </div>
-            </div>
-
-            <div className="flex rounded-lg bg-[#0A100D] border border-[#21362B] p-0.5">
-              <button
-                onClick={() => {
-                  setMode('create');
-                  setErrorMsg(null);
-                }}
-                className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                  mode === 'create' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
-                }`}
-              >
-                Create Project
-              </button>
-              <button
-                onClick={() => {
-                  setMode('join');
-                  setErrorMsg(null);
-                }}
-                className={`px-3 py-1 rounded-md text-xs font-medium cursor-pointer ${
-                  mode === 'join' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
-                }`}
-              >
-                Join Project
-              </button>
-            </div>
+  // ============================================================================
+  // STATE A: NOT IN A PROJECT YET — Clean, focused Create / Join Project screen
+  // ============================================================================
+  if (!settings.teamId) {
+    return (
+      <div className="max-w-2xl mx-auto space-y-5 pt-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="text-xl font-semibold tracking-tight text-white">
+              {mode === 'create' ? 'Create Project' : 'Join Project'}
+            </h1>
+            <p className="text-xs text-[#779384] mt-0.5">
+              {mode === 'create'
+                ? 'Set up your project and choose which Git repos to track for your team.'
+                : 'Enter an invite code from your project owner — tracked repos sync automatically.'}
+            </p>
           </div>
 
+          <div className="flex rounded-lg bg-[#0C120F] border border-[#21362B] p-0.5">
+            <button
+              onClick={() => {
+                setMode('create');
+                setErrorMsg(null);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+                mode === 'create' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
+              }`}
+            >
+              Create Project
+            </button>
+            <button
+              onClick={() => {
+                setMode('join');
+                setErrorMsg(null);
+              }}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium cursor-pointer ${
+                mode === 'join' ? 'bg-[#10B981] text-[#05140C] font-semibold' : 'text-[#7F9B8C]'
+              }`}
+            >
+              Join Project
+            </button>
+          </div>
+        </div>
+
+        {errorMsg && (
+          <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
+            {errorMsg}
+          </div>
+        )}
+
+        <div className="rounded-xl bg-[#101814] border border-[#263F32] p-5 pixel-surface">
           {mode === 'create' ? (
             <form onSubmit={handleCreateProject} className="space-y-4">
               <div>
@@ -490,16 +477,15 @@ export function TeamView({
                 />
               </div>
 
-              {/* Tracked Repositories Picker right inside Create Project! */}
               <div className="rounded-lg bg-[#0B120E] border border-[#1E3127] p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
                   <div>
                     <div className="text-xs font-medium text-white flex items-center gap-1.5">
                       <FolderGit2 className="w-3.5 h-3.5 text-[#34D399]" />
-                      Tracked Git Repositories (Godot &amp; Blender)
+                      Repositories to Track (Godot &amp; Blender)
                     </div>
                     <div className="text-[11px] text-[#698576]">
-                      Working inside any Godot project or .blend file in these repos will automatically track for everyone on the project.
+                      Teammates won&apos;t need to set these — they sync automatically on join.
                     </div>
                   </div>
                   <button
@@ -566,7 +552,7 @@ export function TeamView({
               </div>
 
               {!settings.userId && (
-                <div className="space-y-2">
+                <div className="space-y-2 pt-1">
                   <div className="flex items-center gap-3 text-xs">
                     <button
                       type="button"
@@ -622,17 +608,17 @@ export function TeamView({
               <button
                 type="submit"
                 disabled={busy}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
               >
                 <Sparkles className="w-3.5 h-3.5" />
-                {busy ? 'Creating Project...' : 'Create Project & Generate Invite'}
+                {busy ? 'Creating Project...' : 'Create Project'}
               </button>
             </form>
           ) : (
-            <form onSubmit={handleJoinProject} className="space-y-3.5">
+            <form onSubmit={handleJoinProject} className="space-y-4">
               <div>
                 <label className="block text-[11px] text-[#7F9B8C] mb-1">
-                  Enter Project Invite Code (<span className="font-mono">HACK-XXXX-XXXX</span>) or 1-Click Invite Token (<span className="font-mono">HT1:...</span>)
+                  Project Invite Code (<span className="font-mono">HACK-XXXX-XXXX</span>) or Invite Token
                 </label>
                 <input
                   type="text"
@@ -645,8 +631,7 @@ export function TeamView({
                 {decodedPreview && (
                   <div className="mt-1.5 text-[11px] text-emerald-300 flex items-center gap-1.5">
                     <Check className="w-3.5 h-3.5" />
-                    Project <strong>{decodedPreview.teamName}</strong> (code{' '}
-                    <span className="font-mono">{decodedPreview.inviteCode}</span>) — tracked repos will sync automatically!
+                    Joining <strong>{decodedPreview.teamName}</strong> — tracked repos sync automatically.
                   </div>
                 )}
               </div>
@@ -708,36 +693,63 @@ export function TeamView({
               <button
                 type="submit"
                 disabled={busy}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+                className="w-full flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
               >
                 <UserPlus className="w-3.5 h-3.5" />
-                {busy ? 'Joining Project...' : 'Join Project & Sync Tracked Repos'}
+                {busy ? 'Joining Project...' : 'Join Project'}
               </button>
             </form>
           )}
         </div>
-      ) : (
-        /* Connected Project Invite Header */
-        <div className="rounded-xl bg-[#111B16] border border-[#294335] p-4 flex flex-wrap items-center justify-between gap-4 pixel-surface">
-          <div className="flex items-center gap-3">
-            <div className="w-9 h-9 rounded-md bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center">
-              <KeyRound className="w-4 h-4 text-[#6EE7B7]" />
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // STATE B: ACTIVE PROJECT — Clear status banner, Members, and Owner-only Settings
+  // ============================================================================
+  return (
+    <div className="space-y-6">
+      {errorMsg && (
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300">
+          {errorMsg}
+        </div>
+      )}
+
+      {/* Active Project Connected Status Card */}
+      <div className="rounded-xl bg-[#101814] border border-[#264234] overflow-hidden pixel-surface">
+        <div className="h-[3px] w-full pixel-gradient-bar" />
+        <div className="p-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-1.5">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-emerald-500/15 text-emerald-300 border border-emerald-500/35">
+                <CheckCircle2 className="w-3.5 h-3.5" />
+                Connected to Project
+              </span>
+              <span className="inline-flex items-center gap-1 text-[10px] uppercase px-2 py-0.5 rounded bg-[#1A2B22] text-[#A7F3D0] font-mono">
+                <Shield className="w-3 h-3 text-[#34D399]" />
+                {isOwner ? 'Owner' : 'Member'}
+              </span>
+              <span className="text-[11px] text-[#708C7D]">
+                · Auto-tracking {allTrackedRepos.length} repo{allTrackedRepos.length === 1 ? '' : 's'}
+              </span>
             </div>
-            <div>
-              <div className="text-sm font-semibold text-white">
-                {settings.teamName || 'Active Project'}
-              </div>
-              <div className="text-xs text-[#7C9889]">
-                Invite Code:{' '}
-                <button
-                  onClick={handleCopyInviteCode}
-                  title="Click to copy invite code"
-                  className="font-mono text-[#A7F3D0] font-semibold hover:underline cursor-pointer"
-                >
-                  {inviteCode || 'Loading...'}
-                </button>
-                {copiedCode && <span className="ml-1.5 text-emerald-400">Copied!</span>} · Teammates automatically inherit all tracked repos when they join.
-              </div>
+
+            <h1 className="text-xl font-semibold tracking-tight text-white">
+              {settings.teamName || 'Active Project'}
+            </h1>
+
+            <div className="flex items-center gap-2 text-xs text-[#7C9889]">
+              <KeyRound className="w-3.5 h-3.5 text-[#34D399]" />
+              <span>Invite Code:</span>
+              <button
+                onClick={handleCopyInviteCode}
+                title="Click to copy invite code"
+                className="font-mono text-[#A7F3D0] font-semibold hover:underline cursor-pointer"
+              >
+                {inviteCode || 'Loading...'}
+              </button>
+              {copiedCode && <span className="text-emerald-400">Copied!</span>}
             </div>
           </div>
 
@@ -745,100 +757,38 @@ export function TeamView({
             <button
               onClick={handleCopyInviteToken}
               disabled={!inviteCode}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               {copiedToken ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
-              {copiedToken ? 'Copied Invite Token!' : 'Copy Invite Token'}
+              {copiedToken ? 'Copied Invite!' : 'Copy Invite Token'}
             </button>
-            <button
-              onClick={handleRotateCode}
-              title="Rotate invite code"
-              className="px-2.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2C493A] text-xs text-[#B8D0C3] cursor-pointer"
-            >
-              Rotate
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Tracked Git Repositories for this Project (synced automatically to all members) */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-3.5 pixel-surface">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div>
-            <h2 className="text-sm font-semibold text-white flex items-center gap-2">
-              <FolderGit2 className="w-4 h-4 text-[#34D399]" />
-              Tracked Git Repositories ({allTrackedRepos.length})
-            </h2>
-            <p className="text-xs text-[#708C7D] mt-0.5">
-              Working in Godot or Blender inside any repo below automatically tracks time — regardless of where each teammate cloned it.
-            </p>
-          </div>
-          <button
-            onClick={handleScanRepoIntoActiveProject}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] cursor-pointer"
-          >
-            <FolderSearch className="w-3.5 h-3.5" />
-            Scan Local Folder
-          </button>
-        </div>
-
-        {allTrackedRepos.length === 0 ? (
-          <div className="rounded-lg bg-[#0A100D] border border-[#1D2F25] p-4 text-xs text-[#698576]">
-            No repositories bound yet. Click <strong>Scan Local Folder</strong> (e.g. your Godot repo) or paste a Git URL below.
-          </div>
-        ) : (
-          <div className="space-y-2">
-            {allTrackedRepos.map((repo) => (
-              <div
-                key={repo.id}
-                className="flex items-center justify-between rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3.5 py-2.5"
+            {isOwner && (
+              <button
+                onClick={handleRotateCode}
+                title="Rotate invite code"
+                className="px-3 py-2 rounded-lg bg-[#1A2B22] hover:bg-[#263E31] border border-[#2C493A] text-xs text-[#B8D0C3] cursor-pointer"
               >
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <GitBranch className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
-                  <div className="min-w-0">
-                    <div className="text-xs font-mono text-[#DDECE4] truncate">
-                      {repo.normalizedUrl}
-                    </div>
-                    <div className="text-[11px] text-[#607C6D] truncate">
-                      {repo.label} · {repo.rawUrl}
-                    </div>
-                  </div>
-                </div>
-                <button
-                  onClick={() => onRemoveRepo(repo.id)}
-                  className="p-1 text-[#5A7667] hover:text-rose-400 cursor-pointer"
-                  title="Stop tracking repository"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
-              </div>
+                Rotate
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Non-owners see a clean read-only strip of which repos are being auto-tracked */}
+        {!isOwner && allTrackedRepos.length > 0 && (
+          <div className="px-5 py-3 border-t border-[#1C2E24] bg-[#0C130F] flex flex-wrap items-center gap-2 text-xs">
+            <span className="text-[#708C7D] text-[11px]">Auto-tracked repos:</span>
+            {allTrackedRepos.map((r) => (
+              <span
+                key={r.id}
+                className="inline-flex items-center gap-1.5 font-mono text-[11px] px-2 py-0.5 rounded bg-[#132019] border border-[#22382C] text-[#BDD5C8]"
+              >
+                <GitBranch className="w-3 h-3 text-[#34D399]" />
+                {r.normalizedUrl}
+              </span>
             ))}
           </div>
         )}
-
-        <div className="flex gap-2 pt-1">
-          <input
-            type="text"
-            value={addRepoUrl}
-            onChange={(e) => setAddRepoUrl(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter') {
-                e.preventDefault();
-                void handleBindRepoUrlIntoActiveProject();
-              }
-            }}
-            placeholder="Paste Git URL (https://github.com/org/repo.git) and press Enter..."
-            className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
-          />
-          <button
-            type="button"
-            onClick={handleBindRepoUrlIntoActiveProject}
-            disabled={!addRepoUrl.trim()}
-            className="px-3.5 py-1.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
-          >
-            Add Repo
-          </button>
-        </div>
       </div>
 
       {/* Project Members */}
@@ -847,12 +797,24 @@ export function TeamView({
           <div className="flex items-center gap-2">
             <Users className="w-4 h-4 text-[#34D399]" />
             <h2 className="text-sm font-semibold text-white">
-              Project Members ({effectiveRoster.length})
+              Members ({roster.length || 1})
             </h2>
           </div>
         </div>
         <div className="divide-y divide-[#1A2B22]">
-          {effectiveRoster.map((member) => (
+          {(roster.length > 0
+            ? roster
+            : [
+                {
+                  userId: settings.userId ?? 'me',
+                  displayName: settings.userDisplayName || 'You',
+                  email: settings.userEmail || '',
+                  role: 'owner' as const,
+                  availability: 'available' as const,
+                  weeklyTargetHours: settings.weeklyTargetHours || 20,
+                },
+              ]
+          ).map((member) => (
             <div
               key={member.userId}
               className="px-5 py-3.5 flex items-center justify-between gap-4"
@@ -885,8 +847,120 @@ export function TeamView({
         </div>
       </div>
 
-      {/* GitHub Integration Feed */}
-      {settings.githubRepo && (
+      {/* Owner-Only Project Settings (Tracked Git Repos + Project GitHub Repo) */}
+      {isOwner && (
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-5 pixel-surface">
+          <div className="flex items-center justify-between gap-2 pb-3 border-b border-[#1C2E24]">
+            <div className="flex items-center gap-2">
+              <Settings2 className="w-4 h-4 text-[#34D399]" />
+              <h2 className="text-sm font-semibold text-white">Project Settings</h2>
+              <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#6EE7B7] font-mono">
+                Owner Only
+              </span>
+            </div>
+          </div>
+
+          {/* Tracked Repositories */}
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <div className="text-xs font-medium text-white flex items-center gap-1.5">
+                  <FolderGit2 className="w-3.5 h-3.5 text-[#34D399]" />
+                  Tracked Git Repositories ({allTrackedRepos.length})
+                </div>
+                <p className="text-[11px] text-[#698576] mt-0.5">
+                  Godot and Blender work inside these repositories is automatically credited for everyone in this project.
+                </p>
+              </div>
+              <button
+                onClick={handleScanRepoIntoActiveProject}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#10B981]/15 hover:bg-[#10B981]/25 border border-[#10B981]/40 text-xs font-medium text-[#A7F3D0] cursor-pointer"
+              >
+                <FolderSearch className="w-3.5 h-3.5" />
+                Scan Local Folder
+              </button>
+            </div>
+
+            {allTrackedRepos.length > 0 && (
+              <div className="space-y-2">
+                {allTrackedRepos.map((repo) => (
+                  <div
+                    key={repo.id}
+                    className="flex items-center justify-between rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3.5 py-2"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <GitBranch className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-xs font-mono text-[#DDECE4] truncate">
+                          {repo.normalizedUrl}
+                        </div>
+                        <div className="text-[11px] text-[#607C6D] truncate">{repo.rawUrl}</div>
+                      </div>
+                    </div>
+                    <button
+                      onClick={() => onRemoveRepo(repo.id)}
+                      className="p-1 text-[#5A7667] hover:text-rose-400 cursor-pointer"
+                      title="Remove tracked repository"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={addRepoUrl}
+                onChange={(e) => setAddRepoUrl(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') {
+                    e.preventDefault();
+                    void handleBindRepoUrlIntoActiveProject();
+                  }
+                }}
+                placeholder="Add Git URL (https://github.com/org/repo.git) and press Enter..."
+                className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
+              />
+              <button
+                type="button"
+                onClick={handleBindRepoUrlIntoActiveProject}
+                disabled={!addRepoUrl.trim()}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] disabled:opacity-40 text-xs font-medium text-white cursor-pointer"
+              >
+                Add Repo
+              </button>
+            </div>
+          </div>
+
+          {/* Per-Project GitHub Activity Feed Repo */}
+          <div className="pt-3 border-t border-[#1C2E24] space-y-2">
+            <label className="block text-xs font-medium text-white">
+              GitHub Activity Feed (<span className="font-mono text-[#708C7D]">owner/repo</span>)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="text"
+                value={projectGithubRepo}
+                onChange={(e) => setProjectGithubRepo(e.target.value)}
+                placeholder={derivedGithubSlug || 'e.g. Zinkenite/1v1-Multiplayer'}
+                className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
+              />
+              <button
+                type="button"
+                onClick={handleSaveProjectGithub}
+                className="px-3.5 py-1.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] text-xs font-medium text-white cursor-pointer"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* GitHub Commits & PRs Feed */}
+      {derivedGithubSlug && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
           <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
             <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
@@ -894,7 +968,14 @@ export function TeamView({
                 <GitCommit className="w-4 h-4 text-emerald-400" />
                 <h2 className="text-sm font-semibold text-white">Recent Commits</h2>
               </div>
-              <span className="text-[11px] font-mono text-[#708C7D]">{settings.githubRepo}</span>
+              <button
+                onClick={loadGitHub}
+                disabled={loadingGh}
+                className="text-[11px] font-mono text-[#708C7D] hover:text-white flex items-center gap-1 cursor-pointer"
+              >
+                <RefreshCw className={`w-3 h-3 ${loadingGh ? 'animate-spin' : ''}`} />
+                {derivedGithubSlug}
+              </button>
             </div>
             <div className="divide-y divide-[#1A2B22] max-h-72 overflow-y-auto">
               {commits.length === 0 ? (

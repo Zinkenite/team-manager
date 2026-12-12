@@ -3,18 +3,18 @@ import {
   ArrowDownToLine,
   Bell,
   CheckCircle2,
-  Cloud,
   Code2,
   LogOut,
   Power,
   RefreshCw,
   Save,
   ShieldCheck,
+  User,
 } from 'lucide-react';
 import type { AppSettings } from '../types';
 import type { UpdateInfo } from '../lib/updater';
 import { api } from '../lib/tauri';
-import { signInSupabase, signUpSupabase } from '../lib/supabase';
+import { resolveSupabaseConfig } from '../lib/supabase';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -33,18 +33,12 @@ export function SettingsView({
   onCheckUpdates,
   onInstallUpdate,
 }: SettingsViewProps) {
-  const [supabaseUrl, setSupabaseUrl] = useState(settings.supabaseUrl);
-  const [supabaseAnonKey, setSupabaseAnonKey] = useState(settings.supabaseAnonKey);
   const [discordWebhookUrl, setDiscordWebhookUrl] = useState(settings.discordWebhookUrl);
-  const [githubRepo, setGithubRepo] = useState(settings.githubRepo);
   const [weeklyTargetHours, setWeeklyTargetHours] = useState(settings.weeklyTargetHours || 20);
-
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signin');
-  const [email, setEmail] = useState('');
-  const [password, setPassword] = useState('');
-  const [displayName, setDisplayName] = useState('');
   const [notice, setNotice] = useState<string | null>(null);
   const [errMsg, setErrMsg] = useState<string | null>(null);
+
+  const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
 
   const handleSaveSettings = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -52,14 +46,14 @@ export function SettingsView({
     setNotice(null);
     try {
       await api.updateAppSettings({
-        supabaseUrl,
-        supabaseAnonKey,
+        supabaseUrl: cfg.url,
+        supabaseAnonKey: cfg.anonKey,
         discordWebhookUrl,
-        githubRepo,
+        githubRepo: settings.githubRepo,
         weeklyTargetHours,
       });
       await onRefreshSettings();
-      setNotice('Settings saved to local SQLite.');
+      setNotice('Preferences saved.');
     } catch (err) {
       setErrMsg(String(err));
     }
@@ -75,51 +69,10 @@ export function SettingsView({
     }
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setErrMsg(null);
-    setNotice(null);
-    try {
-      // Save latest Supabase credentials first
-      await api.updateAppSettings({
-        supabaseUrl,
-        supabaseAnonKey,
-        discordWebhookUrl,
-        githubRepo,
-        weeklyTargetHours,
-      });
-
-      if (authMode === 'signin') {
-        const session = await signInSupabase(supabaseUrl, supabaseAnonKey, email, password);
-        await api.saveAuthSession(session);
-        await onRefreshSettings();
-        setNotice(`Signed in as ${session.displayName}. Background Supabase sync enabled.`);
-      } else {
-        const res = await signUpSupabase(
-          supabaseUrl,
-          supabaseAnonKey,
-          email,
-          password,
-          displayName
-        );
-        if (res.session) {
-          await api.saveAuthSession(res.session);
-          await onRefreshSettings();
-          setNotice(`Account created & signed in as ${res.session.displayName}.`);
-        } else if (res.needsEmailConfirm) {
-          setNotice('Account created! Check your email to confirm, then sign in.');
-        }
-      }
-      setPassword('');
-    } catch (err) {
-      setErrMsg(err instanceof Error ? err.message : String(err));
-    }
-  };
-
   const handleSignOut = async () => {
     await api.clearAuthSession();
     await onRefreshSettings();
-    setNotice('Signed out. Local SQLite tracking continues offline.');
+    setNotice('Signed out of project account.');
   };
 
   const handleTestDiscord = async () => {
@@ -127,15 +80,15 @@ export function SettingsView({
     setNotice(null);
     try {
       await api.updateAppSettings({
-        supabaseUrl,
-        supabaseAnonKey,
+        supabaseUrl: cfg.url,
+        supabaseAnonKey: cfg.anonKey,
         discordWebhookUrl,
-        githubRepo,
+        githubRepo: settings.githubRepo,
         weeklyTargetHours,
       });
       await api.sendDiscordTest(
         'HackTrack Connected',
-        'Studio tracking notifications are active for your game development team.'
+        'Studio tracking notifications are active for your project.'
       );
       setNotice('Test notification delivered to Discord!');
     } catch (err) {
@@ -144,11 +97,11 @@ export function SettingsView({
   };
 
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6 max-w-3xl">
       <div>
-        <h1 className="text-xl font-semibold tracking-tight text-white">Settings &amp; Integrations</h1>
+        <h1 className="text-xl font-semibold tracking-tight text-white">App Settings</h1>
         <p className="text-xs text-[#779384] mt-0.5">
-          Windows startup, Supabase cloud sync, Discord webhooks, and Team Tools Blender bridge
+          Startup behavior, automatic updates, personal weekly target, and Discord notifications
         </p>
       </div>
 
@@ -164,13 +117,38 @@ export function SettingsView({
         </div>
       )}
 
+      {/* Account Card */}
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4 pixel-surface">
+        <div className="flex items-center gap-3">
+          <User className="w-4 h-4 text-[#34D399]" />
+          <div>
+            <div className="text-sm font-medium text-white">
+              {settings.userDisplayName || 'Not signed in'}
+            </div>
+            <div className="text-xs text-[#708C7D]">
+              {settings.userId
+                ? `${settings.userEmail ?? ''} · ${settings.teamName ? `In project "${settings.teamName}"` : 'No project joined'}`
+                : 'Sign in or create an account from the Project tab.'}
+            </div>
+          </div>
+        </div>
+        {settings.userId && (
+          <button
+            onClick={handleSignOut}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs cursor-pointer"
+          >
+            <LogOut className="w-3.5 h-3.5" /> Sign Out
+          </button>
+        )}
+      </div>
+
       {/* Auto-Updater & Version */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-wrap items-center justify-between gap-4">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-wrap items-center justify-between gap-4 pixel-surface">
         <div className="flex items-center gap-3">
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.4.0</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.4.1</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -183,7 +161,7 @@ export function SettingsView({
           {availableUpdate ? (
             <button
               onClick={onInstallUpdate}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-medium cursor-pointer"
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
               Update to v{availableUpdate.version}
@@ -202,13 +180,13 @@ export function SettingsView({
       </div>
 
       {/* Windows Desktop Behavior */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4 pixel-surface">
         <div className="flex items-center gap-3">
           <Power className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">Start Automatically on Windows Login</div>
             <div className="text-xs text-[#708C7D]">
-              Launches minimized in the system tray with background tracking active
+              Enabled by default — launches minimized in the system tray with background tracking active
             </div>
           </div>
         </div>
@@ -224,49 +202,12 @@ export function SettingsView({
         </button>
       </div>
 
-      {/* Supabase + Integrations Form */}
+      {/* Personal Target & Discord Webhook */}
       <form
         onSubmit={handleSaveSettings}
-        className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-4"
+        className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-4 pixel-surface"
       >
-        <div className="flex items-center gap-2">
-          <Cloud className="w-4 h-4 text-[#34D399]" />
-          <h2 className="text-sm font-semibold text-white">Supabase, GitHub &amp; Discord</h2>
-        </div>
-
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-          <div>
-            <label className="block text-[11px] text-[#7F9B8C] mb-1">Supabase Project URL</label>
-            <input
-              type="url"
-              value={supabaseUrl}
-              onChange={(e) => setSupabaseUrl(e.target.value)}
-              placeholder="https://xxxx.supabase.co"
-              className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] text-[#7F9B8C] mb-1">Supabase Anon Key</label>
-            <input
-              type="password"
-              value={supabaseAnonKey}
-              onChange={(e) => setSupabaseAnonKey(e.target.value)}
-              placeholder="eyJhbGciOiJIUzI1NiIs..."
-              className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
-            />
-          </div>
-          <div>
-            <label className="block text-[11px] text-[#7F9B8C] mb-1">
-              GitHub Repository (<span className="font-mono">owner/repo</span>)
-            </label>
-            <input
-              type="text"
-              value={githubRepo}
-              onChange={(e) => setGithubRepo(e.target.value)}
-              placeholder="wizard-studio/wizard-game"
-              className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
-            />
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
           <div>
             <label className="block text-[11px] text-[#7F9B8C] mb-1">
               Personal Weekly Target (Hours)
@@ -280,149 +221,49 @@ export function SettingsView({
               className="w-full rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
             />
           </div>
-        </div>
-
-        <div>
-          <label className="block text-[11px] text-[#7F9B8C] mb-1">
-            Discord Webhook URL (Optional)
-          </label>
-          <div className="flex gap-2">
-            <input
-              type="url"
-              value={discordWebhookUrl}
-              onChange={(e) => setDiscordWebhookUrl(e.target.value)}
-              placeholder="https://discord.com/api/webhooks/..."
-              className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
-            />
-            <button
-              type="button"
-              onClick={handleTestDiscord}
-              className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1A2B22] hover:bg-[#263F32] border border-[#2E4C3C] text-xs text-[#CEE1D7] cursor-pointer"
-            >
-              <Bell className="w-3.5 h-3.5" /> Test
-            </button>
+          <div className="md:col-span-2">
+            <label className="block text-[11px] text-[#7F9B8C] mb-1">
+              Discord Webhook URL (Optional)
+            </label>
+            <div className="flex gap-2">
+              <input
+                type="url"
+                value={discordWebhookUrl}
+                onChange={(e) => setDiscordWebhookUrl(e.target.value)}
+                placeholder="https://discord.com/api/webhooks/..."
+                className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs font-mono text-white"
+              />
+              <button
+                type="button"
+                onClick={handleTestDiscord}
+                className="flex items-center gap-1.5 px-3 py-2 rounded-lg bg-[#1A2B22] hover:bg-[#263F32] border border-[#2E4C3C] text-xs text-[#CEE1D7] cursor-pointer"
+              >
+                <Bell className="w-3.5 h-3.5" /> Test
+              </button>
+            </div>
           </div>
         </div>
 
         <div className="flex justify-end">
           <button
             type="submit"
-            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-medium cursor-pointer"
+            className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
           >
-            <Save className="w-3.5 h-3.5" /> Save Configuration
+            <Save className="w-3.5 h-3.5" /> Save Preferences
           </button>
         </div>
       </form>
 
-      {/* Supabase Account Auth */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-4">
-        <div className="flex items-center justify-between">
-          <h2 className="text-sm font-semibold text-white">Team Authentication (Supabase)</h2>
-          {settings.userId && (
-            <button
-              onClick={handleSignOut}
-              className="flex items-center gap-1.5 px-3 py-1 rounded-lg bg-rose-500/10 hover:bg-rose-500/20 text-rose-300 text-xs cursor-pointer"
-            >
-              <LogOut className="w-3.5 h-3.5" /> Sign Out
-            </button>
-          )}
-        </div>
-
-        {settings.userId ? (
-          <div className="rounded-lg bg-[#0A100D] border border-[#1D2F25] p-3.5 text-xs space-y-1">
-            <div className="text-white font-medium">{settings.userDisplayName}</div>
-            <div className="text-[#779384]">{settings.userEmail}</div>
-            <div className="text-emerald-400 text-[11px] pt-1">
-              Authenticated — offline SQLite sessions sync automatically every 20s.
-            </div>
-          </div>
-        ) : (
-          <form onSubmit={handleAuthSubmit} className="space-y-3">
-            <div className="flex gap-2">
-              <button
-                type="button"
-                onClick={() => setAuthMode('signin')}
-                className={`px-3 py-1 rounded-md text-xs cursor-pointer ${
-                  authMode === 'signin' ? 'bg-[#22382C] text-white' : 'text-[#779384]'
-                }`}
-              >
-                Sign In
-              </button>
-              <button
-                type="button"
-                onClick={() => setAuthMode('signup')}
-                className={`px-3 py-1 rounded-md text-xs cursor-pointer ${
-                  authMode === 'signup' ? 'bg-[#22382C] text-white' : 'text-[#779384]'
-                }`}
-              >
-                Create Account
-              </button>
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-              {authMode === 'signup' && (
-                <input
-                  type="text"
-                  required
-                  value={displayName}
-                  onChange={(e) => setDisplayName(e.target.value)}
-                  placeholder="Display Name"
-                  className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-                />
-              )}
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="Email address"
-                className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-              />
-              <input
-                type="password"
-                required
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                placeholder="Password"
-                className="rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-2 text-xs text-white"
-              />
-            </div>
-
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-white text-xs font-medium cursor-pointer"
-            >
-              {authMode === 'signin' ? 'Sign In to Studio' : 'Register Account'}
-            </button>
-          </form>
-        )}
-      </div>
-
-      {/* Extending Existing Blender Team Tools Add-on */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-3">
+      {/* Blender Team Tools Integration Info */}
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-2.5">
         <div className="flex items-center gap-2">
           <Code2 className="w-4 h-4 text-[#34D399]" />
-          <h2 className="text-sm font-semibold text-white">
-            Extending Your Existing Blender Team Tools Add-on
-          </h2>
+          <h2 className="text-sm font-semibold text-white">Blender Team Tools Bridge</h2>
         </div>
         <p className="text-xs text-[#85A192] leading-relaxed">
-          Use &ldquo;Export Bridge Module to Team Tools Add-on Folder&rdquo; in Live Tracker to drop{' '}
-          <code className="font-mono text-[#A7F3D0]">hacktrack_bridge.py</code> directly into your
-          existing Blender add-on package, then add 2 lines to your{' '}
-          <code className="font-mono text-[#A7F3D0]">__init__.py</code>:
+          HackTrack connects automatically to your Blender <strong>Team Tools</strong> add-on over
+          authenticated localhost IPC (<code className="font-mono text-[#A7F3D0]">hacktrack_bridge.py</code>).
         </p>
-        <pre className="rounded-lg bg-[#080C0A] border border-[#1E3127] p-3 text-[11px] font-mono text-[#BDD5C8] overflow-x-auto">
-{`from . import hacktrack_bridge
-
-def register():
-    ...
-    hacktrack_bridge.register()
-
-def unregister():
-    hacktrack_bridge.unregister()
-    ...`}
-        </pre>
       </div>
 
       {/* Privacy Guarantee */}
@@ -432,7 +273,7 @@ def unregister():
           <strong className="text-white">Privacy &amp; Transparency Guarantee:</strong> HackTrack
           never captures screenshots, keystrokes, clipboard data, or personal repository names.
           Automatic tracking only credits hours when Godot or Blender is focused, input idle time is
-          under 5 minutes, and the open project matches an approved Git repository identity.
+          under 5 minutes, and the open project matches a tracked Git repository.
         </div>
       </div>
     </div>

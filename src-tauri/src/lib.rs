@@ -11,7 +11,7 @@ pub mod windows_monitor;
 use std::sync::Arc;
 
 use tauri::{Manager, WindowEvent};
-use tauri_plugin_autostart::MacosLauncher;
+use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use crate::blender_ipc::BlenderBridge;
 use crate::db::Database;
@@ -31,6 +31,7 @@ pub fn run() {
     let sync = SyncService::new(Arc::clone(&db), Arc::clone(&tracker));
 
     let db_state = Arc::clone(&db);
+    let db_setup = Arc::clone(&db);
     let blender_state = Arc::clone(&blender);
     let tracker_state = Arc::clone(&tracker);
     let sync_state = Arc::clone(&sync);
@@ -52,6 +53,14 @@ pub fn run() {
         .manage(tracker_state)
         .manage(sync_state)
         .setup(move |app| {
+            // Enable Windows login autostart by default on first launch
+            if db_setup.get_setting("autostart_initialized").ok().flatten().as_deref() != Some("true") {
+                if app.autolaunch().enable().is_ok() {
+                    let _ = db_setup.set_setting("autostart_enabled", "true");
+                }
+                let _ = db_setup.set_setting("autostart_initialized", "true");
+            }
+
             // Start background services completely independent of the UI window
             blender.start_server();
             tracker.start_loop(app.handle().clone());
