@@ -4,12 +4,14 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronRight,
+  FileText,
   GripVertical,
   Plus,
   Trash2,
 } from 'lucide-react';
 import type { ApprovedProject, FeedbackItem } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import type { ContextMenuState } from '../components/ContextMenu';
 
 interface FeedbackViewProps {
   items: FeedbackItem[];
@@ -19,6 +21,7 @@ interface FeedbackViewProps {
   onReorderItems: (reordered: FeedbackItem[]) => Promise<void>;
   onDeleteItem: (id: string) => Promise<void>;
   onConvertToTask: (item: FeedbackItem) => Promise<void>;
+  onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
 interface FeedbackPointerDrag {
@@ -43,6 +46,7 @@ export function FeedbackView({
   onReorderItems,
   onDeleteItem,
   onConvertToTask,
+  onOpenContextMenu,
 }: FeedbackViewProps) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<FeedbackItem['category']>('gameplay');
@@ -262,7 +266,42 @@ export function FeedbackView({
                   >
                     <div
                       onPointerDown={(e) => startDrag(e, item)}
-                      className="group hover:bg-[#15211B] px-4 py-3.5 flex items-center gap-3 select-none cursor-grab active:cursor-grabbing transition-colors"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          title: item.title,
+                          items: [
+                            {
+                              id: 'notes',
+                              label: isExpanded ? 'Hide Notes' : 'Add / Edit Notes',
+                              icon: <FileText className="w-3.5 h-3.5" />,
+                              onSelect: () => setExpandedId(isExpanded ? null : item.id),
+                            },
+                            ...(!item.convertedTaskId
+                              ? [
+                                  {
+                                    id: 'convert',
+                                    label: 'Convert to Task',
+                                    icon: <ArrowRightCircle className="w-3.5 h-3.5" />,
+                                    onSelect: () => void onConvertToTask(item),
+                                  },
+                                ]
+                              : []),
+                            {
+                              id: 'delete',
+                              label: 'Delete Feedback',
+                              icon: <Trash2 className="w-3.5 h-3.5" />,
+                              danger: true,
+                              dividerBefore: true,
+                              onSelect: () => void onDeleteItem(item.id),
+                            },
+                          ],
+                        });
+                      }}
+                      className="group hover:bg-[#15211B] px-3.5 py-2.5 flex items-center gap-3 select-none cursor-grab active:cursor-grabbing transition-colors"
                     >
                       <GripVertical className="w-4 h-4 text-[#3E584A] group-hover:text-[#87A394] shrink-0" />
 

@@ -7,6 +7,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Copy,
   DownloadCloud,
   FolderOpen,
   FolderSearch,
@@ -20,6 +21,7 @@ import type { ApprovedRepo, GitCommitEntry, GitRepoStatus } from '../types';
 import { api } from '../lib/tauri';
 import { formatBytes, formatRelativeTime } from '../lib/gitMatch';
 import { Modal } from '../components/Modal';
+import type { ContextMenuState } from '../components/ContextMenu';
 
 interface GitHubViewProps {
   repos: ApprovedRepo[];
@@ -33,6 +35,7 @@ interface GitHubViewProps {
   onLocalPathSet: (normalizedUrl: string, path: string) => Promise<void>;
   onRefresh: (doFetch?: boolean) => Promise<void>;
   onToast: (msg: string) => void;
+  onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
 const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
@@ -58,6 +61,7 @@ export function GitHubView({
   onLocalPathSet,
   onRefresh,
   onToast,
+  onOpenContextMenu,
 }: GitHubViewProps) {
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const [commitSummary, setCommitSummary] = useState('');
@@ -360,7 +364,7 @@ export function GitHubView({
   const isBusy = Boolean(busyAction) || loading;
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       {/* Top Sync Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="min-w-0">
@@ -508,9 +512,9 @@ export function GitHubView({
       )}
 
       {/* Main 2-Column Workspace */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
         {/* Left Column: Local Changes & Commit & Push */}
-        <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex flex-col gap-4">
+        <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 flex flex-col gap-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Local Changes</h2>
@@ -544,7 +548,7 @@ export function GitHubView({
               </div>
             </div>
           ) : (
-            <div className="space-y-1 max-h-[300px] overflow-y-auto pr-0.5">
+            <div className="space-y-1 max-h-[calc(100vh-24rem)] overflow-y-auto pr-0.5">
               {gitStatus.changes.map((file) => {
                 const checked = selectedFiles.has(file.path);
                 const badge = STATUS_BADGE[file.status] ?? STATUS_BADGE.M;
@@ -554,7 +558,47 @@ export function GitHubView({
                 return (
                   <div
                     key={file.path}
-                    className="group rounded-lg bg-[#0A100D] hover:bg-[#0F1813] border border-[#1B2C22] px-2.5 py-2 flex items-center justify-between gap-2"
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        title: file.path.split('/').pop() || file.path,
+                        items: [
+                          {
+                            id: 'toggle',
+                            label: checked ? 'Uncheck File' : 'Check File',
+                            icon: <Check className="w-3.5 h-3.5" />,
+                            onSelect: () => toggleFile(file.path),
+                          },
+                          {
+                            id: 'copy-path',
+                            label: 'Copy File Path',
+                            icon: <Copy className="w-3.5 h-3.5" />,
+                            onSelect: () => {
+                              void navigator.clipboard.writeText(file.path);
+                              onToast('Copied file path');
+                            },
+                          },
+                          {
+                            id: 'open-folder',
+                            label: 'Open Repo Folder',
+                            icon: <FolderOpen className="w-3.5 h-3.5" />,
+                            onSelect: () => void api.openFolderInExplorer(gitStatus.localPath),
+                          },
+                          {
+                            id: 'discard',
+                            label: 'Discard Changes',
+                            icon: <RotateCcw className="w-3.5 h-3.5" />,
+                            danger: true,
+                            dividerBefore: true,
+                            onSelect: () => setConfirmDiscard(file.path),
+                          },
+                        ],
+                      });
+                    }}
+                    className="group rounded-lg bg-[#0A100D] hover:bg-[#0F1813] border border-[#1B2C22] px-2.5 py-1.5 flex items-center justify-between gap-2"
                   >
                     <label className="flex items-center gap-2 min-w-0 flex-1 cursor-pointer">
                       <input
@@ -665,7 +709,7 @@ export function GitHubView({
         </div>
 
         {/* Right Column: Team Commit Feed */}
-        <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 space-y-3">
+        <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 space-y-2.5">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <GitCommit className="w-4 h-4 text-[#34D399]" />
@@ -679,7 +723,7 @@ export function GitHubView({
           {commits.length === 0 ? (
             <div className="text-xs text-[#607C6D] py-8 text-center">No commits yet.</div>
           ) : (
-            <div className="space-y-1.5 max-h-[520px] overflow-y-auto pr-0.5">
+            <div className="space-y-1.5 max-h-[calc(100vh-12rem)] overflow-y-auto pr-0.5">
               {commits.map((c) => {
                 const isExpanded = expandedCommit === c.hash;
                 return (
@@ -690,7 +734,33 @@ export function GitHubView({
                     <button
                       type="button"
                       onClick={() => setExpandedCommit(isExpanded ? null : c.hash)}
-                      className="w-full text-left px-3 py-2.5 hover:bg-[#0F1813] transition-colors cursor-pointer flex items-start justify-between gap-3"
+                      onContextMenu={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        onOpenContextMenu({
+                          x: e.clientX,
+                          y: e.clientY,
+                          title: c.shortHash,
+                          items: [
+                            {
+                              id: 'expand',
+                              label: isExpanded ? 'Hide Files' : 'Inspect Changed Files',
+                              icon: <ChevronDown className="w-3.5 h-3.5" />,
+                              onSelect: () => setExpandedCommit(isExpanded ? null : c.hash),
+                            },
+                            {
+                              id: 'copy-hash',
+                              label: `Copy Hash (${c.shortHash})`,
+                              icon: <Copy className="w-3.5 h-3.5" />,
+                              onSelect: () => {
+                                void navigator.clipboard.writeText(c.shortHash);
+                                onToast(`Copied ${c.shortHash}`);
+                              },
+                            },
+                          ],
+                        });
+                      }}
+                      className="w-full text-left px-3 py-2 hover:bg-[#0F1813] transition-colors cursor-pointer flex items-start justify-between gap-3"
                     >
                       <div className="flex items-start gap-2 min-w-0">
                         <span className="mt-0.5 text-[#5D796A] shrink-0">

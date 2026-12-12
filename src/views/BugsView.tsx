@@ -1,7 +1,8 @@
 import { useMemo, useState } from 'react';
-import { Bug, MessageSquare, Plus, Search, Send, Trash2, User } from 'lucide-react';
+import { Bug, CheckCircle2, Flag, MessageSquare, Plus, Search, Send, Trash2, User } from 'lucide-react';
 import type { ApprovedProject, BugReport, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import type { ContextMenuState } from '../components/ContextMenu';
 import { formatShortDateTime } from '../lib/format';
 
 interface BugsViewProps {
@@ -11,6 +12,7 @@ interface BugsViewProps {
   currentUserName: string;
   onSaveBug: (bug: BugReport) => Promise<void>;
   onDeleteBug: (id: string) => Promise<void>;
+  onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
 const SEVERITY_ORDER: BugReport['severity'][] = ['low', 'medium', 'high', 'critical'];
@@ -31,12 +33,14 @@ export function BugsView({
   currentUserName,
   onSaveBug,
   onDeleteBug,
+  onOpenContextMenu,
 }: BugsViewProps) {
   const [selectedId, setSelectedId] = useState<string | null>(bugs[0]?.id ?? null);
   const [filter, setFilter] = useState<BugFilter>('open');
   const [search, setSearch] = useState('');
   const [quickTitle, setQuickTitle] = useState('');
   const [quickSeverity, setQuickSeverity] = useState<BugReport['severity']>('high');
+  const [quickAssignee, setQuickAssignee] = useState('Unassigned');
   const [commentText, setCommentText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
@@ -75,7 +79,9 @@ export function BugsView({
     e.preventDefault();
     const title = quickTitle.trim();
     if (!title) return;
+    const assignedTo = quickAssignee || 'Unassigned';
     setQuickTitle('');
+    setQuickAssignee('Unassigned');
     const newId = crypto.randomUUID();
     await onSaveBug({
       id: newId,
@@ -84,7 +90,7 @@ export function BugsView({
       severity: quickSeverity,
       status: 'open',
       description: '',
-      assignee: 'Unassigned',
+      assignee: assignedTo,
       reporter: currentUserName,
       comments: [],
       createdAt: new Date().toISOString(),
@@ -118,7 +124,7 @@ export function BugsView({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Bugs Channel</h1>
@@ -187,6 +193,21 @@ export function BugsView({
           <option value="medium">Medium</option>
           <option value="low">Low</option>
         </select>
+        <div className="inline-flex items-center gap-1 rounded-md bg-[#0A100D] border border-[#243B2F] px-2 py-1">
+          <User className="w-3 h-3 text-[#6E8A7B] shrink-0" />
+          <select
+            value={quickAssignee}
+            onChange={(e) => setQuickAssignee(e.target.value)}
+            title="Assign bug to team member"
+            className="bg-transparent text-xs text-white focus:outline-none cursor-pointer max-w-[120px]"
+          >
+            {assigneeOptions.map((name) => (
+              <option key={name} value={name} className="bg-[#0A100D] text-white">
+                {name}
+              </option>
+            ))}
+          </select>
+        </div>
         <button
           type="submit"
           disabled={!quickTitle.trim()}
@@ -196,9 +217,9 @@ export function BugsView({
         </button>
       </form>
 
-      <div className="grid grid-cols-1 lg:grid-cols-5 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* Bug list */}
-        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] divide-y divide-[#1A2B22] max-h-[600px] overflow-y-auto pixel-surface">
+        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] divide-y divide-[#1A2B22] max-h-[calc(100vh-12.5rem)] overflow-y-auto pixel-surface">
           {filteredBugs.length === 0 ? (
             <div className="p-8 text-center text-xs text-[#607C6D]">
               {bugs.length === 0
@@ -213,7 +234,58 @@ export function BugsView({
                   setSelectedId(b.id);
                   setConfirmDeleteId(null);
                 }}
-                className={`p-3.5 transition-colors cursor-pointer ${
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  const nextSev =
+                    SEVERITY_ORDER[
+                      (SEVERITY_ORDER.indexOf(b.severity) + 1) % SEVERITY_ORDER.length
+                    ];
+                  const isClosed = b.status === 'fixed' || b.status === 'closed';
+                  onOpenContextMenu({
+                    x: e.clientX,
+                    y: e.clientY,
+                    title: b.title,
+                    items: [
+                      {
+                        id: 'sev',
+                        label: `Cycle Severity (${nextSev})`,
+                        icon: <Flag className="w-3.5 h-3.5" />,
+                        onSelect: () => void onSaveBug({ ...b, severity: nextSev }),
+                      },
+                      {
+                        id: 'toggle-status',
+                        label: isClosed ? 'Reopen Bug' : 'Mark as Fixed',
+                        icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                        onSelect: () =>
+                          void onSaveBug({ ...b, status: isClosed ? 'open' : 'fixed' }),
+                      },
+                      {
+                        id: 'assign-me',
+                        label:
+                          b.assignee === currentUserName
+                            ? 'Unassign'
+                            : `Assign to ${currentUserName}`,
+                        icon: <User className="w-3.5 h-3.5" />,
+                        onSelect: () =>
+                          void onSaveBug({
+                            ...b,
+                            assignee:
+                              b.assignee === currentUserName ? 'Unassigned' : currentUserName,
+                          }),
+                      },
+                      {
+                        id: 'delete',
+                        label: 'Delete Bug',
+                        icon: <Trash2 className="w-3.5 h-3.5" />,
+                        danger: true,
+                        dividerBefore: true,
+                        onSelect: () => void onDeleteBug(b.id),
+                      },
+                    ],
+                  });
+                }}
+                className={`p-3 transition-colors cursor-pointer ${
                   selected?.id === b.id ? 'bg-[#17261E]' : 'hover:bg-[#131D18]'
                 }`}
               >
@@ -247,7 +319,7 @@ export function BugsView({
         </div>
 
         {/* Clean Single Description + Threaded Discussion */}
-        <div className="lg:col-span-3 rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col justify-between min-h-[440px] pixel-surface">
+        <div className="lg:col-span-3 rounded-xl bg-[#101814] border border-[#1F3228] p-4 flex flex-col justify-between min-h-[360px] max-h-[calc(100vh-12.5rem)] overflow-y-auto pixel-surface">
           {selected ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3 flex-wrap">

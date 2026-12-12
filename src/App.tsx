@@ -3,6 +3,7 @@ import { Sidebar } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { CommandPalette } from './components/CommandPalette';
+import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
 import { StillWorkingPopup } from './components/StillWorkingPopup';
 import { TrackerView } from './views/TrackerView';
 import { DashboardView } from './views/DashboardView';
@@ -116,8 +117,9 @@ export function App() {
   const [gitLoading, setGitLoading] = useState(false);
   const [gitError, setGitError] = useState<string | null>(null);
 
-  // UX polish: Command Palette, Toast notifications, Auto-Updater, and Live Manual Session
+  // UX polish: Command Palette, Context Menu, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [contextMenu, setContextMenu] = useState<ContextMenuState | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -753,7 +755,14 @@ export function App() {
   const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
 
   return (
-    <div className="flex flex-col h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden border border-[#1A2B22]">
+    <div
+      onContextMenu={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+        e.preventDefault();
+      }}
+      className="flex flex-col h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden border border-[#1A2B22]"
+    >
       <TitleBar
         projectName={settings.teamName}
         onOpenPalette={isReadyWorkspace ? () => setPaletteOpen(true) : undefined}
@@ -843,10 +852,11 @@ export function App() {
               feedback: feedback.filter((f) => f.status === 'open').length,
               github: (gitStatus?.changes.length ?? 0) + (gitStatus?.behind ?? 0),
             }}
+            onOpenContextMenu={setContextMenu}
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <main className="flex-1 overflow-y-auto px-7 py-6 pixel-grid-bg">
+            <main className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg">
           {section === 'tracker' && (
             <TrackerView
               status={status}
@@ -873,6 +883,7 @@ export function App() {
                 email: settings.userEmail,
                 displayName: settings.userDisplayName,
               }}
+              onOpenContextMenu={setContextMenu}
             />
           )}
 
@@ -915,6 +926,7 @@ export function App() {
               onDeleteBoard={removeBoard}
               onSaveTask={saveTask}
               onDeleteTask={removeTask}
+              onOpenContextMenu={setContextMenu}
             />
           )}
 
@@ -926,6 +938,7 @@ export function App() {
               currentUserName={currentUserName}
               onSaveBug={saveBug}
               onDeleteBug={removeBug}
+              onOpenContextMenu={setContextMenu}
             />
           )}
 
@@ -938,6 +951,7 @@ export function App() {
               onReorderItems={reorderFeedbackItems}
               onDeleteItem={removeFeedback}
               onConvertToTask={handleConvertFeedbackToTask}
+              onOpenContextMenu={setContextMenu}
             />
           )}
 
@@ -954,6 +968,7 @@ export function App() {
               onLocalPathSet={handleSetLocalRepoPath}
               onRefresh={(doFetch) => refreshGitData(Boolean(doFetch))}
               onToast={showToast}
+              onOpenContextMenu={setContextMenu}
             />
           )}
 
@@ -1027,6 +1042,8 @@ export function App() {
         onCheckUpdates={() => void runUpdateCheck(true)}
         isPaused={status.isPaused}
       />
+
+      <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
 
       <StillWorkingPopup
         open={stillWorkingOpen}

@@ -123,7 +123,7 @@ export function SettingsView({
   };
 
   return (
-    <div className="space-y-6 max-w-3xl">
+    <div className="space-y-3.5 max-w-3xl">
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">App Settings</h1>
         <p className="text-xs text-[#779384] mt-0.5">
@@ -144,7 +144,7 @@ export function SettingsView({
       )}
 
       {/* Account Card */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4 pixel-surface">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-4 pixel-surface">
         <div className="flex items-center gap-3">
           <User className="w-4 h-4 text-[#34D399]" />
           <div>
@@ -180,12 +180,12 @@ export function SettingsView({
       </div>
 
       {/* Auto-Updater & Version */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-wrap items-center justify-between gap-4 pixel-surface">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex flex-wrap items-center justify-between gap-4 pixel-surface">
         <div className="flex items-center gap-3">
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.6.4</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.6.5</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -217,7 +217,7 @@ export function SettingsView({
       </div>
 
       {/* Windows Desktop Behavior */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4 pixel-surface">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-4 pixel-surface">
         <div className="flex items-center gap-3">
           <Power className="w-4 h-4 text-[#34D399]" />
           <div>
@@ -292,7 +292,7 @@ export function SettingsView({
       </form>
 
       {/* Live Blender Team Tools Bridge Status */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4 pixel-surface">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-4 pixel-surface">
         <div className="flex items-center gap-3">
           <Code2 className="w-4 h-4 text-[#34D399]" />
           <div>

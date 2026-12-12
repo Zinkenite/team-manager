@@ -1,9 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
+  Flag,
   GitPullRequest,
   GripVertical,
   LayoutGrid,
@@ -12,10 +15,12 @@ import {
   SlidersHorizontal,
   Square,
   Trash2,
+  User,
   X,
 } from 'lucide-react';
 import type { ApprovedProject, BoardColumn, StudioTask, TaskBoard, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import type { ContextMenuState } from '../components/ContextMenu';
 import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
 import { formatDurationShort } from '../lib/format';
 
@@ -29,6 +34,7 @@ interface TasksViewProps {
   onDeleteBoard: (boardId: string) => Promise<void>;
   onSaveTask: (task: StudioTask) => Promise<void>;
   onDeleteTask: (id: string) => Promise<void>;
+  onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
 const PRIORITY_ORDER: StudioTask['priority'][] = ['low', 'medium', 'high', 'urgent'];
@@ -64,6 +70,7 @@ export function TasksView({
   onDeleteBoard,
   onSaveTask,
   onDeleteTask,
+  onOpenContextMenu,
 }: TasksViewProps) {
   const [search, setSearch] = useState('');
   const [onlyMine, setOnlyMine] = useState(false);
@@ -77,6 +84,7 @@ export function TasksView({
   // Inline task creation inside a specific (boardId, colId)
   const [creatingIn, setCreatingIn] = useState<{ boardId: string; colId: string } | null>(null);
   const [inlineDraftTitle, setInlineDraftTitle] = useState('');
+  const [inlineDraftAssignee, setInlineDraftAssignee] = useState('Unassigned');
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   // Inline add column per board
@@ -96,7 +104,9 @@ export function TasksView({
   const inspectedTask = tasks.find((t) => t.id === inspectedId) ?? null;
 
   const effectiveBoards = useMemo<TaskBoard[]>(() => {
-    if (boards.length > 0) return boards;
+    if (boards.length > 0) {
+      return [...boards].sort((a, b) => a.sortOrder - b.sortOrder);
+    }
     return [
       {
         id: 'default-board',
@@ -279,10 +289,24 @@ export function TasksView({
     await onSaveBoard({ ...board, columns: [...board.columns, nextCol] });
   };
 
+  const handleMoveBoard = async (boardIndex: number, direction: -1 | 1) => {
+    const targetIndex = boardIndex + direction;
+    if (targetIndex < 0 || targetIndex >= effectiveBoards.length) return;
+    const reordered = [...effectiveBoards];
+    const [moved] = reordered.splice(boardIndex, 1);
+    reordered.splice(targetIndex, 0, moved);
+    await Promise.all(
+      reordered.map((b, idx) =>
+        b.sortOrder !== idx ? onSaveBoard({ ...b, sortOrder: idx }) : Promise.resolve()
+      )
+    );
+  };
+
   // Inline Task Create
   const openInlineCreate = (boardId: string, colId: string) => {
     setCreatingIn({ boardId, colId });
     setInlineDraftTitle('');
+    setInlineDraftAssignee('Unassigned');
     setTimeout(() => inlineInputRef.current?.focus(), 0);
   };
 
@@ -293,7 +317,9 @@ export function TasksView({
       if (!keepOpen) setCreatingIn(null);
       return;
     }
+    const chosenAssignee = inlineDraftAssignee || 'Unassigned';
     setInlineDraftTitle('');
+    setInlineDraftAssignee('Unassigned');
     await onSaveTask({
       id: '',
       boardId: creatingIn.boardId,
@@ -303,7 +329,7 @@ export function TasksView({
       description: '',
       status: creatingIn.colId,
       priority: 'medium',
-      assignee: currentUserName || 'Unassigned',
+      assignee: chosenAssignee,
       dueDate: null,
       estimatedHours: 0,
       trackedSeconds: 0,
@@ -419,21 +445,88 @@ export function TasksView({
       </div>
 
       {/* Vertical Stack of Boards */}
-      <div className="space-y-6">
-        {effectiveBoards.map((board) => {
+      <div className="space-y-4">
+        {effectiveBoards.map((board, boardIndex) => {
           const boardTasks = filteredTasks.filter(
             (t) => (t.boardId || firstBoardId) === board.id
           );
 
           const isCollapsed = collapsedBoards.has(board.id);
 
+          const openBoardMenu = (e: React.MouseEvent) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              title: board.name,
+              items: [
+                {
+                  id: 'toggle-collapse',
+                  label: isCollapsed ? 'Expand Board' : 'Collapse Board',
+                  icon: isCollapsed ? (
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  ) : (
+                    <ChevronRight className="w-3.5 h-3.5" />
+                  ),
+                  onSelect: () =>
+                    setCollapsedBoards((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(board.id)) next.delete(board.id);
+                      else next.add(board.id);
+                      return next;
+                    }),
+                },
+                {
+                  id: 'add-col',
+                  label: 'Add Column',
+                  icon: <Plus className="w-3.5 h-3.5" />,
+                  onSelect: () => {
+                    setAddingColBoardId(board.id);
+                    setNewColTitle('');
+                  },
+                },
+                ...(effectiveBoards.length > 1
+                  ? [
+                      {
+                        id: 'move-up',
+                        label: 'Move Board Up',
+                        icon: <ArrowUp className="w-3.5 h-3.5" />,
+                        disabled: boardIndex === 0,
+                        dividerBefore: true,
+                        onSelect: () => void handleMoveBoard(boardIndex, -1),
+                      },
+                      {
+                        id: 'move-down',
+                        label: 'Move Board Down',
+                        icon: <ArrowDown className="w-3.5 h-3.5" />,
+                        disabled: boardIndex === effectiveBoards.length - 1,
+                        onSelect: () => void handleMoveBoard(boardIndex, 1),
+                      },
+                      {
+                        id: 'delete-board',
+                        label: 'Delete Board',
+                        icon: <Trash2 className="w-3.5 h-3.5" />,
+                        danger: true,
+                        dividerBefore: true,
+                        onSelect: () => setConfirmDeleteBoardId(board.id),
+                      },
+                    ]
+                  : []),
+              ],
+            });
+          };
+
           return (
             <section
               key={board.id}
-              className="rounded-2xl bg-[#0B110E] border border-[#1D2F25] p-4 space-y-3.5 pixel-surface"
+              className="rounded-xl bg-[#0B110E] border border-[#1D2F25] p-3.5 space-y-3 pixel-surface"
             >
               {/* Board Header */}
-              <div className="flex items-center justify-between gap-3 px-1">
+              <div
+                onContextMenu={openBoardMenu}
+                className="flex items-center justify-between gap-3 px-1"
+              >
                 <div className="flex items-center gap-2 min-w-0">
                   <button
                     type="button"
@@ -570,18 +663,49 @@ export function TasksView({
                   const isCreatingHere =
                     creatingIn?.boardId === board.id && creatingIn?.colId === col.id;
 
+                  const openColumnMenu = (e: React.MouseEvent) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    onOpenContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      title: col.title,
+                      items: [
+                        {
+                          id: 'add-task',
+                          label: 'Add Task',
+                          icon: <Plus className="w-3.5 h-3.5" />,
+                          onSelect: () => openInlineCreate(board.id, col.id),
+                        },
+                        ...(board.columns.length > 1
+                          ? [
+                              {
+                                id: 'delete-col',
+                                label: 'Delete Column',
+                                icon: <Trash2 className="w-3.5 h-3.5" />,
+                                danger: true,
+                                dividerBefore: true,
+                                onSelect: () => void handleDeleteColumn(board, col.id),
+                              },
+                            ]
+                          : []),
+                      ],
+                    });
+                  };
+
                   return (
                     <div
                       key={col.id}
                       data-drop-board={board.id}
                       data-drop-col={col.id}
-                      className={`group/col rounded-xl border p-2.5 space-y-2 min-h-[210px] transition-colors ${
+                      onContextMenu={openColumnMenu}
+                      className={`group/col rounded-xl border p-2.5 space-y-2 min-h-[160px] transition-colors ${
                         isDropTarget
-                          ? 'bg-[#162920] border-[#10B981] shadow-[0_0_0_1px_rgba(124,106,246,0.4)]'
+                          ? 'bg-[#162920] border-[#10B981] shadow-[0_0_0_1px_rgba(16,185,129,0.4)]'
                           : 'bg-[#101814] border-[#1E3127]'
                       }`}
                     >
-                      {/* Editable Column Header */}
+                      {/* Editable Column Header (Delete Column lives in right-click menu) */}
                       <div className="flex items-center justify-between gap-1.5 px-1 py-0.5">
                         <div className="flex items-center gap-2 min-w-0 flex-1">
                           <span
@@ -592,7 +716,7 @@ export function TasksView({
                             <InlineEditableText
                               value={col.title}
                               onSave={(next) => handleRenameColumn(board, col.id, next)}
-                              titleHint="Double-click to rename column"
+                              titleHint="Double-click to rename · Right-click for options"
                             />
                           </span>
                           <span className="text-[11px] font-mono text-[#5A7667] shrink-0">
@@ -608,21 +732,22 @@ export function TasksView({
                           >
                             <Plus className="w-3.5 h-3.5" />
                           </button>
-                          {board.columns.length > 1 && (
-                            <button
-                              onClick={() => handleDeleteColumn(board, col.id)}
-                              title={`Delete "${col.title}" column`}
-                              className="p-1 rounded-md text-[#547061] hover:text-rose-400 hover:bg-rose-500/10 opacity-0 group-hover/col:opacity-100 transition-opacity cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
                         </div>
                       </div>
 
-                      {/* Inline Draft Task Card */}
+                      {/* Inline Draft Task Card with Assignee Picker */}
                       {isCreatingHere && (
-                        <div className="rounded-lg bg-[#16261E] border border-[#10B981] p-2.5 space-y-1.5 shadow-lg">
+                        <div
+                          onBlur={(e) => {
+                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                            if (inlineDraftTitle.trim()) {
+                              void submitColumnInline(false);
+                            } else {
+                              setCreatingIn(null);
+                            }
+                          }}
+                          className="rounded-lg bg-[#16261E] border border-[#10B981] p-2.5 space-y-2 shadow-lg"
+                        >
                           <input
                             ref={inlineInputRef}
                             type="text"
@@ -637,18 +762,36 @@ export function TasksView({
                                 setInlineDraftTitle('');
                               }
                             }}
-                            onBlur={() => {
-                              if (inlineDraftTitle.trim()) {
-                                void submitColumnInline(false);
-                              } else {
-                                setCreatingIn(null);
-                              }
-                            }}
                             placeholder="Type task title, press Enter..."
                             className="w-full bg-transparent text-xs text-white placeholder-[#5A7667] focus:outline-none"
                           />
-                          <div className="text-[10px] text-[#6C8879]">
-                            Enter to add · Esc to close
+                          <div className="flex items-center justify-between gap-2 pt-1 border-t border-[#1F382B]">
+                            <div className="inline-flex items-center gap-1 min-w-0">
+                              <User className="w-3 h-3 text-[#6E8A7B] shrink-0" />
+                              <select
+                                value={inlineDraftAssignee}
+                                onChange={(e) => setInlineDraftAssignee(e.target.value)}
+                                onKeyDown={(e) => {
+                                  if (e.key === 'Enter') {
+                                    e.preventDefault();
+                                    void submitColumnInline(true);
+                                  } else if (e.key === 'Escape') {
+                                    setCreatingIn(null);
+                                    setInlineDraftTitle('');
+                                  }
+                                }}
+                                className="bg-[#0B140F] border border-[#243B2F] rounded px-1.5 py-0.5 text-[11px] text-[#CFE2D8] focus:outline-none focus:border-[#34D399] cursor-pointer max-w-[120px]"
+                              >
+                                {assigneeOptions.map((name) => (
+                                  <option key={name} value={name} className="bg-[#0A100D] text-white">
+                                    {name}
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                            <span className="text-[10px] text-[#6C8879] shrink-0">
+                              Enter · Esc
+                            </span>
                           </div>
                         </div>
                       )}
@@ -660,11 +803,75 @@ export function TasksView({
                           const isBeingDragged = drag?.active && drag.task.id === task.id;
                           const isSelected = inspectedId === task.id;
 
+                          const openTaskMenu = (e: React.MouseEvent) => {
+                            e.preventDefault();
+                            e.stopPropagation();
+                            const nextPrio =
+                              PRIORITY_ORDER[
+                                (PRIORITY_ORDER.indexOf(task.priority) + 1) % PRIORITY_ORDER.length
+                              ];
+                            onOpenContextMenu({
+                              x: e.clientX,
+                              y: e.clientY,
+                              title: task.title,
+                              items: [
+                                {
+                                  id: 'details',
+                                  label: 'Open Details',
+                                  icon: <SlidersHorizontal className="w-3.5 h-3.5" />,
+                                  onSelect: () => setInspectedId(task.id),
+                                },
+                                {
+                                  id: 'priority',
+                                  label: `Set Priority: ${nextPrio}`,
+                                  icon: <Flag className="w-3.5 h-3.5" />,
+                                  onSelect: () => void onSaveTask({ ...task, priority: nextPrio }),
+                                },
+                                {
+                                  id: 'assign-me',
+                                  label:
+                                    task.assignee === currentUserName
+                                      ? 'Unassign'
+                                      : `Assign to ${currentUserName}`,
+                                  icon: <User className="w-3.5 h-3.5" />,
+                                  onSelect: () =>
+                                    void onSaveTask({
+                                      ...task,
+                                      assignee:
+                                        task.assignee === currentUserName
+                                          ? 'Unassigned'
+                                          : currentUserName,
+                                    }),
+                                },
+                                ...board.columns
+                                  .filter((c) => c.id !== col.id)
+                                  .map((c, idx) => ({
+                                    id: `move-${c.id}`,
+                                    label: `Move to ${c.title}`,
+                                    dividerBefore: idx === 0,
+                                    onSelect: () => void onSaveTask({ ...task, status: c.id }),
+                                  })),
+                                {
+                                  id: 'delete-task',
+                                  label: 'Delete Task',
+                                  icon: <Trash2 className="w-3.5 h-3.5" />,
+                                  danger: true,
+                                  dividerBefore: true,
+                                  onSelect: () => {
+                                    if (inspectedId === task.id) setInspectedId(null);
+                                    void onDeleteTask(task.id);
+                                  },
+                                },
+                              ],
+                            });
+                          };
+
                           return (
                             <div
                               key={task.id}
                               onPointerDown={(e) => startCardDrag(e, task)}
-                              className={`group rounded-lg bg-[#15221B] hover:bg-[#1B2C23] border p-3 space-y-2 transition-colors select-none cursor-grab active:cursor-grabbing ${
+                              onContextMenu={openTaskMenu}
+                              className={`group rounded-lg bg-[#15221B] hover:bg-[#1B2C23] border p-2.5 space-y-1.5 transition-colors select-none cursor-grab active:cursor-grabbing ${
                                 isSelected
                                   ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
                                   : 'border-[#253D30]'

@@ -25,6 +25,7 @@ import type {
 } from '../types';
 import { formatDurationShort, formatShortDateTime, formatTimer, isToday } from '../lib/format';
 import { findCommitsForSession } from '../lib/gitMatch';
+import type { ContextMenuState } from '../components/ContextMenu';
 
 interface TrackerViewProps {
   status: TrackerStatus;
@@ -44,6 +45,7 @@ interface TrackerViewProps {
   gitCommits: GitCommitEntry[];
   roster: TeamMemberProfile[];
   currentUser: { userId: string | null; email: string | null; displayName: string | null };
+  onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
 export function TrackerView({
@@ -64,6 +66,7 @@ export function TrackerView({
   gitCommits,
   roster,
   currentUser,
+  onOpenContextMenu,
 }: TrackerViewProps) {
   const [syncBusy, setSyncBusy] = useState(false);
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
@@ -99,7 +102,7 @@ export function TrackerView({
   const nextCheckSecs = manualNextCheckInSeconds % 60;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       {/* Header */}
       <div className="flex items-center justify-between">
         <div>
@@ -302,7 +305,7 @@ export function TrackerView({
               Engine Log
             </button>
           </div>
-          <div className="divide-y divide-[#192920] max-h-[400px] overflow-y-auto">
+          <div className="divide-y divide-[#192920] max-h-[calc(100vh-23rem)] overflow-y-auto">
             {sessions.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#607C6D]">
                 No sessions yet. Open an approved Godot or Blender project, or start a manual
@@ -319,7 +322,29 @@ export function TrackerView({
                 );
                 const isExpanded = expandedSessionId === s.id;
                 return (
-                  <div key={s.id} className="hover:bg-[#15211B] transition-colors">
+                  <div
+                    key={s.id}
+                    onContextMenu={(e) => {
+                      if (s.status === 'active') return;
+                      e.preventDefault();
+                      e.stopPropagation();
+                      onOpenContextMenu({
+                        x: e.clientX,
+                        y: e.clientY,
+                        title: `${s.projectName} · ${s.appName}`,
+                        items: [
+                          {
+                            id: 'delete-session',
+                            label: 'Delete Session',
+                            icon: <Trash2 className="w-3.5 h-3.5" />,
+                            danger: true,
+                            onSelect: () => void onDeleteSession(s.id),
+                          },
+                        ],
+                      });
+                    }}
+                    className="hover:bg-[#15211B] transition-colors"
+                  >
                     <div className="px-5 py-3 flex items-center justify-between gap-3">
                       <div className="flex items-center gap-3 min-w-0">
                         <span
@@ -426,7 +451,7 @@ export function TrackerView({
               <h2 className="text-sm font-semibold text-white">Engine Log</h2>
               <p className="text-[11px] text-[#708C7D]">Local-only state transitions</p>
             </div>
-            <div className="divide-y divide-[#192920] max-h-[400px] overflow-y-auto">
+            <div className="divide-y divide-[#192920] max-h-[calc(100vh-23rem)] overflow-y-auto">
               {activityLog.length === 0 ? (
                 <div className="p-6 text-center text-xs text-[#607C6D]">
                   No transitions logged yet.

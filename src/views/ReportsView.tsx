@@ -259,7 +259,7 @@ export function ReportsView({
   const visibleRows = showAllRows ? filtered : filtered.slice(0, 30);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-3.5">
       {/* Header & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
@@ -333,8 +333,8 @@ export function ReportsView({
       </div>
 
       {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Total Tracked Time</span>
             <Clock className="w-4 h-4 text-[#10B981]" />
@@ -402,9 +402,9 @@ export function ReportsView({
       </div>
 
       {/* Main Breakdown: By Team Member + By Tool */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5">
         {/* By Team Member */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5 space-y-3">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 space-y-2.5">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">By Team Member</h2>
             {memberFilter !== 'all' && (
@@ -504,7 +504,7 @@ export function ReportsView({
         </div>
 
         {/* By Tool */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5 space-y-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">By Tool</h2>
             <span className="text-[11px] text-[#6E8A7B]">Color-coded split</span>
@@ -551,8 +551,8 @@ export function ReportsView({
 
       {/* Daily Trend Chart (7d / 30d) */}
       {dailyTrend.length > 0 && (
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
-          <div className="flex items-center justify-between mb-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
+          <div className="flex items-center justify-between mb-2.5">
             <div>
               <h2 className="text-sm font-semibold text-white">
                 Daily Trend ({range === 'week' ? 'Last 7 Days' : 'Last 30 Days'})
@@ -575,7 +575,7 @@ export function ReportsView({
           </div>
 
           <div
-            className={`grid items-end h-36 pt-3 ${
+            className={`grid items-end h-24 pt-2 ${
               range === 'week' ? 'grid-cols-7 gap-3' : 'grid-cols-[repeat(30,minmax(0,1fr))] gap-1'
             }`}
           >
@@ -633,8 +633,8 @@ export function ReportsView({
       )}
 
       {/* Session Log Table */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
-        <div className="flex items-center justify-between mb-3.5">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
+        <div className="flex items-center justify-between mb-2.5">
           <div>
             <h2 className="text-sm font-semibold text-white">Session Log</h2>
             <p className="text-xs text-[#708C7D]">

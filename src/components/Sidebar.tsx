@@ -15,6 +15,7 @@ import {
   Square,
 } from 'lucide-react';
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
+import type { ContextMenuState } from './ContextMenu';
 import { formatTimer } from '../lib/format';
 
 interface SidebarProps {
@@ -32,6 +33,7 @@ interface SidebarProps {
     feedback: number;
     github: number;
   };
+  onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
 const NAV_GROUPS: Array<{
@@ -79,6 +81,7 @@ export function Sidebar({
   onTogglePause,
   settings,
   counts,
+  onOpenContextMenu,
 }: SidebarProps) {
   const isTrackingAnything = manualActive || status.state === 'tracking';
 
@@ -123,6 +126,41 @@ export function Sidebar({
       {/* Live Tracker / Manual Session Pill */}
       <div className="p-3 border-b border-[#1A2B22]">
         <div
+          onContextMenu={(e) => {
+            e.preventDefault();
+            e.stopPropagation();
+            onOpenContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              title: 'Live Tracker',
+              items: [
+                {
+                  id: 'open-tracker',
+                  label: 'Open Live Tracker',
+                  icon: <Activity className="w-3.5 h-3.5" />,
+                  onSelect: () => onNavigate('tracker'),
+                },
+                manualActive
+                  ? {
+                      id: 'stop-manual',
+                      label: 'End Manual Session',
+                      icon: <Square className="w-3.5 h-3.5" />,
+                      danger: true,
+                      onSelect: onStopManual,
+                    }
+                  : {
+                      id: 'toggle-pause',
+                      label: status.isPaused ? 'Resume Tracking' : 'Pause Tracking',
+                      icon: status.isPaused ? (
+                        <Play className="w-3.5 h-3.5" />
+                      ) : (
+                        <Pause className="w-3.5 h-3.5" />
+                      ),
+                      onSelect: onTogglePause,
+                    },
+              ],
+            });
+          }}
           className={`rounded-lg border p-2.5 transition-colors pixel-surface ${
             isTrackingAnything
               ? 'bg-[#102018] border-[#254A37]'
