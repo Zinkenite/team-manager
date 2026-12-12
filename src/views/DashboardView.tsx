@@ -350,7 +350,7 @@ export function DashboardView({
       {/* KPI Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* 1. Team Hours (7d) */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Team Hours (7d)</span>
             <Clock className="w-4 h-4 text-[#10B981]" />
@@ -375,7 +375,7 @@ export function DashboardView({
         </div>
 
         {/* 2. Tool Split (7d) */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Tool Split (7d)</span>
             <Activity className="w-4 h-4 text-emerald-400" />
@@ -490,7 +490,7 @@ export function DashboardView({
       {/* Main Content: 7-Day Activity Chart + Team Roster & Live Status */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
         {/* 7-Day Stacked Activity Chart */}
-        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col">
+        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5 flex flex-col">
           <div className="flex flex-wrap items-center justify-between gap-3 mb-4">
             <div>
               <h2 className="text-sm font-semibold text-white">7-Day Activity</h2>
@@ -588,7 +588,7 @@ export function DashboardView({
         </div>
 
         {/* Team Roster & Live Status */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex flex-col">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5 flex flex-col">
           <div className="flex items-center justify-between mb-4">
             <div className="flex items-center gap-2">
               <Users className="w-4 h-4 text-[#34D399]" />
@@ -656,7 +656,7 @@ export function DashboardView({
       {/* Bottom Row: Needs Attention (Active Tasks + Priority Open Bugs) */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* Active & Assigned Tasks */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
           <div className="flex items-center justify-between mb-3.5">
             <div className="flex items-center gap-2">
               <CheckSquare className="w-4 h-4 text-[#34D399]" />
@@ -708,7 +708,7 @@ export function DashboardView({
         </div>
 
         {/* Priority Open Bugs */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
           <div className="flex items-center justify-between mb-3.5">
             <div className="flex items-center gap-2">
               <Bug className="w-4 h-4 text-rose-400" />
@@ -756,7 +756,7 @@ export function DashboardView({
 
       {/* Recent GitHub Commits */}
       {gitCommits.length > 0 && (
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
           <div className="flex items-center justify-between mb-3.5">
             <div className="flex items-center gap-2">
               <GitCommit className="w-4 h-4 text-[#34D399]" />

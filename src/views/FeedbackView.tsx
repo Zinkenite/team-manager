@@ -1,5 +1,13 @@
-import { useEffect, useRef, useState } from 'react';
-import { ArrowRightCircle, CheckCircle2, GripVertical, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  ArrowRightCircle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  GripVertical,
+  Plus,
+  Trash2,
+} from 'lucide-react';
 import type { ApprovedProject, FeedbackItem } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
 
@@ -25,6 +33,8 @@ interface FeedbackPointerDrag {
   active: boolean;
 }
 
+type FeedbackFilter = 'open' | 'converted' | 'all';
+
 export function FeedbackView({
   items,
   projects,
@@ -36,11 +46,23 @@ export function FeedbackView({
 }: FeedbackViewProps) {
   const [title, setTitle] = useState('');
   const [category, setCategory] = useState<FeedbackItem['category']>('gameplay');
+  const [filter, setFilter] = useState<FeedbackFilter>('open');
+  const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [drag, setDrag] = useState<FeedbackPointerDrag | null>(null);
   const [dropIndex, setDropIndex] = useState<number | null>(null);
   const dragRef = useRef<FeedbackPointerDrag | null>(null);
   const dropIndexRef = useRef<number | null>(null);
+
+  const openCount = items.filter((i) => !i.convertedTaskId).length;
+  const convertedCount = items.length - openCount;
+
+  const visibleItems = useMemo(() => {
+    if (filter === 'open') return items.filter((i) => !i.convertedTaskId);
+    if (filter === 'converted') return items.filter((i) => Boolean(i.convertedTaskId));
+    return items;
+  }, [items, filter]);
 
   useEffect(() => {
     if (!drag) return;
@@ -56,7 +78,7 @@ export function FeedbackView({
 
       if (isActive) {
         const rows = Array.from(document.querySelectorAll<HTMLElement>('[data-feedback-index]'));
-        let targetIdx = items.length;
+        let targetIdx = visibleItems.length;
         for (const row of rows) {
           const rect = row.getBoundingClientRect();
           const midY = rect.top + rect.height / 2;
@@ -80,15 +102,17 @@ export function FeedbackView({
       setDropIndex(null);
 
       if (curr?.active && targetIdx !== null) {
-        const fromIdx = items.findIndex((x) => x.id === curr.item.id);
-        if (fromIdx === -1) return;
-        const copy = [...items];
-        const [moved] = copy.splice(fromIdx, 1);
-        const adjusted = targetIdx > fromIdx ? targetIdx - 1 : targetIdx;
-        if (adjusted !== fromIdx) {
-          copy.splice(adjusted, 0, moved);
-          const updated = copy.map((f, idx) => ({ ...f, sortOrder: idx }));
-          void onReorderItems(updated);
+        const fromVisibleIdx = visibleItems.findIndex((x) => x.id === curr.item.id);
+        if (fromVisibleIdx === -1) return;
+        const copyVisible = [...visibleItems];
+        const [moved] = copyVisible.splice(fromVisibleIdx, 1);
+        const adjusted = targetIdx > fromVisibleIdx ? targetIdx - 1 : targetIdx;
+        if (adjusted !== fromVisibleIdx) {
+          copyVisible.splice(adjusted, 0, moved);
+          const visibleIds = new Set(copyVisible.map((x) => x.id));
+          const others = items.filter((x) => !visibleIds.has(x.id));
+          const merged = [...copyVisible, ...others].map((f, idx) => ({ ...f, sortOrder: idx }));
+          void onReorderItems(merged);
         }
       }
     };
@@ -101,7 +125,7 @@ export function FeedbackView({
       window.removeEventListener('pointerup', onUp);
       window.removeEventListener('pointercancel', onUp);
     };
-  }, [Boolean(drag), items, onReorderItems]);
+  }, [Boolean(drag), items, visibleItems, onReorderItems]);
 
   const startDrag = (e: React.PointerEvent, item: FeedbackItem) => {
     if (e.button !== 0) return;
@@ -142,23 +166,49 @@ export function FeedbackView({
       convertedTaskId: null,
       createdAt: '',
     });
+    if (filter === 'converted') setFilter('open');
   };
 
   return (
     <div className="space-y-4">
-      <div>
-        <h1 className="text-xl font-semibold tracking-tight text-white">Feedback Channel</h1>
-        <p className="text-xs text-[#779384] mt-0.5">
-          Type a playtest idea below and hit Enter · Drag items up or down to prioritize · Double-click to rename
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="text-xl font-semibold tracking-tight text-white">Feedback Channel</h1>
+          <p className="text-xs text-[#779384] mt-0.5">
+            Drag items to prioritize · Click the chevron to add notes · Double-click title to rename
+          </p>
+        </div>
+
+        <div className="flex rounded-lg bg-[#101814] border border-[#21362B] p-0.5">
+          {(
+            [
+              ['open', `Open (${openCount})`],
+              ['converted', `Converted (${convertedCount})`],
+              ['all', 'All'],
+            ] as const
+          ).map(([k, label]) => (
+            <button
+              key={k}
+              type="button"
+              onClick={() => setFilter(k)}
+              className={`px-2.5 py-1 rounded-md text-xs cursor-pointer transition-colors ${
+                filter === k
+                  ? 'bg-[#22382C] text-white font-medium'
+                  : 'text-[#779384] hover:text-white'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
       </div>
 
       {/* Zero-Modal Inline Quick-Post Bar */}
       <form
         onSubmit={handleQuickPost}
-        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#10B981] transition-colors"
+        className="rounded-xl bg-[#101814] border border-[#21362B] px-4 py-2.5 flex items-center gap-2.5 focus-within:border-[#34D399] transition-colors pixel-surface"
       >
-        <Plus className="w-4 h-4 text-[#10B981] shrink-0" />
+        <Plus className="w-4 h-4 text-[#34D399] shrink-0" />
         <input
           type="text"
           value={title}
@@ -169,7 +219,7 @@ export function FeedbackView({
         <select
           value={category}
           onChange={(e) => setCategory(e.target.value as FeedbackItem['category'])}
-          className="rounded-md bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white"
+          className="rounded-md bg-[#0A100D] border border-[#243B2F] px-2.5 py-1 text-xs text-white cursor-pointer"
         >
           <option value="gameplay">Gameplay</option>
           <option value="art">Art &amp; 3D</option>
@@ -181,21 +231,24 @@ export function FeedbackView({
         <button
           type="submit"
           disabled={!title.trim()}
-          className="px-3 py-1 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+          className="px-3.5 py-1.5 rounded-md bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
         >
           Post
         </button>
       </form>
 
       <div className="space-y-2">
-        {items.length === 0 ? (
-          <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-10 text-center text-xs text-[#607C6D]">
-            No gameplay feedback items yet.
+        {visibleItems.length === 0 ? (
+          <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-10 text-center text-xs text-[#607C6D] pixel-surface">
+            {items.length === 0
+              ? 'No gameplay feedback items yet.'
+              : 'No feedback items in this filter.'}
           </div>
         ) : (
           <>
-            {items.map((item, idx) => {
+            {visibleItems.map((item, idx) => {
               const isDragged = drag?.active && drag.item.id === item.id;
+              const isExpanded = expandedId === item.id;
               return (
                 <div key={item.id} className="relative">
                   {drag?.active && dropIndex === idx && (
@@ -203,60 +256,123 @@ export function FeedbackView({
                   )}
                   <div
                     data-feedback-index={idx}
-                    onPointerDown={(e) => startDrag(e, item)}
-                    className={`group rounded-xl bg-[#101814] hover:bg-[#15211B] border border-[#1F3228] px-4 py-3.5 flex items-center gap-3.5 select-none cursor-grab active:cursor-grabbing transition-colors ${
+                    className={`rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden transition-colors pixel-surface ${
                       isDragged ? 'opacity-25 border-dashed border-[#10B981]' : ''
                     }`}
                   >
-                    <GripVertical className="w-4 h-4 text-[#3E584A] group-hover:text-[#87A394] shrink-0" />
+                    <div
+                      onPointerDown={(e) => startDrag(e, item)}
+                      className="group hover:bg-[#15211B] px-4 py-3.5 flex items-center gap-3 select-none cursor-grab active:cursor-grabbing transition-colors"
+                    >
+                      <GripVertical className="w-4 h-4 text-[#3E584A] group-hover:text-[#87A394] shrink-0" />
 
-                    <span className="text-[11px] font-mono text-[#567263] w-5 shrink-0">
-                      #{idx + 1}
-                    </span>
-
-                    <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <h3 className="text-sm font-medium text-white">
-                          <InlineEditableText
-                            value={item.title}
-                            onSave={(next) => onSaveItem({ ...item, title: next })}
-                          />
-                        </h3>
-                        <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#8FAB9C]">
-                          {item.category}
-                        </span>
-                      </div>
-                      <div className="text-[11px] text-[#5F7B6C] mt-0.5">
-                        Suggested by {item.author}
-                      </div>
-                    </div>
-
-                    <div className="flex items-center gap-2 shrink-0">
-                      {item.convertedTaskId ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 text-[11px]">
-                          <CheckCircle2 className="w-3.5 h-3.5" /> Task Created
-                        </span>
-                      ) : (
-                        <button
-                          onClick={() => onConvertToTask(item)}
-                          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#274033] border border-[#2D4B3B] text-xs text-[#CEE1D7] cursor-pointer"
-                        >
-                          <ArrowRightCircle className="w-3.5 h-3.5 text-[#34D399]" />
-                          Convert to Task
-                        </button>
-                      )}
                       <button
-                        onClick={() => onDeleteItem(item.id)}
-                        className="p-1.5 text-[#5A7667] hover:text-rose-400 cursor-pointer"
+                        type="button"
+                        onClick={() => setExpandedId(isExpanded ? null : item.id)}
+                        title={isExpanded ? 'Hide notes' : 'Show / edit notes'}
+                        className="p-0.5 rounded text-[#5D796A] hover:text-white cursor-pointer shrink-0"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        {isExpanded ? (
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5" />
+                        )}
                       </button>
+
+                      <span className="text-[11px] font-mono text-[#567263] w-5 shrink-0">
+                        #{idx + 1}
+                      </span>
+
+                      <div className="flex-1 min-w-0">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="text-sm font-medium text-white">
+                            <InlineEditableText
+                              value={item.title}
+                              onSave={(next) => onSaveItem({ ...item, title: next })}
+                            />
+                          </h3>
+                          <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#8FAB9C]">
+                            {item.category}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-[#5F7B6C] mt-0.5 truncate">
+                          Suggested by {item.author}
+                          {!isExpanded && item.body.trim() && (
+                            <span className="text-[#7E9A8B]"> · {item.body.trim()}</span>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-2 shrink-0">
+                        {item.convertedTaskId ? (
+                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 text-[11px]">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Task Created
+                          </span>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => onConvertToTask(item)}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#1A2B22] hover:bg-[#274033] border border-[#2D4B3B] text-xs text-[#CEE1D7] cursor-pointer"
+                          >
+                            <ArrowRightCircle className="w-3.5 h-3.5 text-[#34D399]" />
+                            Convert to Task
+                          </button>
+                        )}
+
+                        {confirmDeleteId === item.id ? (
+                          <div className="flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteId(null);
+                                void onDeleteItem(item.id);
+                              }}
+                              className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-[11px] font-medium text-white cursor-pointer"
+                            >
+                              Delete?
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(null)}
+                              className="px-2 py-1 rounded-md bg-[#1A2B22] text-[11px] text-[#C8DDD2] cursor-pointer"
+                            >
+                              No
+                            </button>
+                          </div>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => setConfirmDeleteId(item.id)}
+                            title="Delete feedback"
+                            className="p-1.5 rounded text-[#5A7667] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
                     </div>
+
+                    {isExpanded && (
+                      <div className="px-11 pb-3.5 pt-2 border-t border-[#18271F] bg-[#0B120E]">
+                        <textarea
+                          key={item.id + '-body'}
+                          rows={3}
+                          defaultValue={item.body}
+                          onBlur={(e) => {
+                            if (e.target.value !== item.body) {
+                              void onSaveItem({ ...item, body: e.target.value });
+                            }
+                          }}
+                          placeholder="Add playtest notes, details, or ideas..."
+                          className="w-full rounded-lg bg-[#080D0A] border border-[#1E3127] p-2.5 text-xs text-[#C4DACF] placeholder-[#486355] focus:outline-none focus:border-[#34D399] resize-none"
+                        />
+                      </div>
+                    )}
                   </div>
                 </div>
               );
             })}
-            {drag?.active && dropIndex === items.length && (
+            {drag?.active && dropIndex === visibleItems.length && (
               <div className="h-0.5 rounded-full bg-[#10B981] mt-2 shadow-[0_0_8px_#10B981]" />
             )}
           </>

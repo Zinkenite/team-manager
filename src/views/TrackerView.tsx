@@ -10,6 +10,7 @@ import {
   RefreshCw,
   ShieldCheck,
   Square,
+  Terminal,
   Timer,
   Trash2,
 } from 'lucide-react';
@@ -66,6 +67,8 @@ export function TrackerView({
 }: TrackerViewProps) {
   const [syncBusy, setSyncBusy] = useState(false);
   const [expandedSessionId, setExpandedSessionId] = useState<string | null>(null);
+  const [showEngineLog, setShowEngineLog] = useState(false);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const todaySeconds =
     sessions
@@ -274,14 +277,32 @@ export function TrackerView({
         </div>
       </div>
 
-      {/* Personal Activity History + Recent Engine Transitions */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5">
-        <div className="xl:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white">Personal Activity History</h2>
-            <span className="text-[11px] text-[#708C7D]">{sessions.length} recorded sessions</span>
+      {/* Personal Activity History + Collapsible Engine Log */}
+      <div className={`grid grid-cols-1 gap-5 ${showEngineLog ? 'xl:grid-cols-3' : ''}`}>
+        <div
+          className={`${
+            showEngineLog ? 'xl:col-span-2' : ''
+          } rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface`}
+        >
+          <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-sm font-semibold text-white">Personal Activity History</h2>
+              <span className="text-[11px] text-[#708C7D]">{sessions.length} recorded</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowEngineLog((v) => !v)}
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] border transition-colors cursor-pointer ${
+                showEngineLog
+                  ? 'bg-[#182B21] border-[#34D399]/50 text-[#A7F3D0]'
+                  : 'bg-[#0C1410] border-[#1F3228] text-[#779384] hover:text-white'
+              }`}
+            >
+              <Terminal className="w-3 h-3" />
+              Engine Log
+            </button>
           </div>
-          <div className="divide-y divide-[#192920] max-h-[360px] overflow-y-auto">
+          <div className="divide-y divide-[#192920] max-h-[400px] overflow-y-auto">
             {sessions.length === 0 ? (
               <div className="p-8 text-center text-xs text-[#607C6D]">
                 No sessions yet. Open an approved Godot or Blender project, or start a manual
@@ -342,15 +363,37 @@ export function TrackerView({
                         <span className="text-xs font-mono tabular-nums text-[#DDECE4]">
                           {formatDurationShort(s.durationSeconds)}
                         </span>
-                        {s.status !== 'active' && (
-                          <button
-                            onClick={() => onDeleteSession(s.id)}
-                            title="Delete session"
-                            className="p-1 rounded text-[#547061] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                        {s.status !== 'active' &&
+                          (confirmDeleteId === s.id ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setConfirmDeleteId(null);
+                                  void onDeleteSession(s.id);
+                                }}
+                                className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-[10px] text-white cursor-pointer"
+                              >
+                                Delete
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="px-1.5 py-0.5 rounded bg-[#1A2B22] text-[10px] text-[#C8DDD2] cursor-pointer"
+                              >
+                                No
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteId(s.id)}
+                              title="Delete session"
+                              className="p-1 rounded text-[#547061] hover:text-rose-400 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
                       </div>
                     </div>
 
@@ -376,32 +419,34 @@ export function TrackerView({
           </div>
         </div>
 
-        {/* Transparent Engine Log */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
-          <div className="px-4 py-3.5 border-b border-[#1D2F25]">
-            <h2 className="text-sm font-semibold text-white">Transparency Log</h2>
-            <p className="text-[11px] text-[#708C7D]">Local-only state transitions</p>
-          </div>
-          <div className="divide-y divide-[#192920] max-h-[360px] overflow-y-auto">
-            {activityLog.length === 0 ? (
-              <div className="p-6 text-center text-xs text-[#607C6D]">
-                No transitions logged yet.
-              </div>
-            ) : (
-              activityLog.slice(0, 30).map((entry) => (
-                <div key={entry.id} className="px-4 py-2.5 text-xs">
-                  <div className="flex items-center justify-between text-[11px] text-[#6D897A]">
-                    <span className="uppercase font-mono text-[10px] text-[#6EE7B7]">
-                      {entry.state}
-                    </span>
-                    <span>{formatShortDateTime(entry.timestamp)}</span>
-                  </div>
-                  <div className="text-[#BDD5C8] mt-0.5 leading-snug">{entry.message}</div>
+        {/* Collapsible Engine Log */}
+        {showEngineLog && (
+          <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden pixel-surface">
+            <div className="px-4 py-3.5 border-b border-[#1D2F25]">
+              <h2 className="text-sm font-semibold text-white">Engine Log</h2>
+              <p className="text-[11px] text-[#708C7D]">Local-only state transitions</p>
+            </div>
+            <div className="divide-y divide-[#192920] max-h-[400px] overflow-y-auto">
+              {activityLog.length === 0 ? (
+                <div className="p-6 text-center text-xs text-[#607C6D]">
+                  No transitions logged yet.
                 </div>
-              ))
-            )}
+              ) : (
+                activityLog.slice(0, 30).map((entry) => (
+                  <div key={entry.id} className="px-4 py-2.5 text-xs">
+                    <div className="flex items-center justify-between text-[11px] text-[#6D897A]">
+                      <span className="uppercase font-mono text-[10px] text-[#6EE7B7]">
+                        {entry.state}
+                      </span>
+                      <span>{formatShortDateTime(entry.timestamp)}</span>
+                    </div>
+                    <div className="text-[#BDD5C8] mt-0.5 leading-snug">{entry.message}</div>
+                  </div>
+                ))
+              )}
+            </div>
           </div>
-        </div>
+        )}
       </div>
     </div>
   );

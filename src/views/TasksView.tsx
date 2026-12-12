@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   CheckSquare,
+  ChevronDown,
+  ChevronRight,
   Clock,
   GitPullRequest,
   GripVertical,
@@ -68,6 +70,9 @@ export function TasksView({
 
   // Create new board inline
   const [newBoardName, setNewBoardName] = useState('');
+  const [creatingBoard, setCreatingBoard] = useState(false);
+  const [collapsedBoards, setCollapsedBoards] = useState<Set<string>>(new Set());
+  const [confirmDeleteBoardId, setConfirmDeleteBoardId] = useState<string | null>(null);
 
   // Inline task creation inside a specific (boardId, colId)
   const [creatingIn, setCreatingIn] = useState<{ boardId: string; colId: string } | null>(null);
@@ -368,22 +373,48 @@ export function TasksView({
             Assigned to me
           </button>
 
-          <form onSubmit={handleCreateBoard} className="flex items-center gap-1.5">
-            <input
-              type="text"
-              value={newBoardName}
-              onChange={(e) => setNewBoardName(e.target.value)}
-              placeholder="New board name..."
-              className="w-40 rounded-lg bg-[#101814] border border-[#21362B] px-2.5 py-1.5 text-xs text-white placeholder-[#547061] focus:outline-none focus:border-[#10B981]"
-            />
+          {creatingBoard ? (
+            <form
+              onSubmit={(e) => {
+                void handleCreateBoard(e);
+                setCreatingBoard(false);
+              }}
+              className="flex items-center gap-1.5"
+            >
+              <input
+                autoFocus
+                type="text"
+                value={newBoardName}
+                onChange={(e) => setNewBoardName(e.target.value)}
+                onBlur={() => {
+                  if (!newBoardName.trim()) setCreatingBoard(false);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === 'Escape') {
+                    setCreatingBoard(false);
+                    setNewBoardName('');
+                  }
+                }}
+                placeholder="Board name..."
+                className="w-40 rounded-lg bg-[#101814] border border-[#34D399] px-2.5 py-1.5 text-xs text-white placeholder-[#547061] focus:outline-none"
+              />
+              <button
+                type="submit"
+                disabled={!newBoardName.trim()}
+                className="px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+              >
+                Create
+              </button>
+            </form>
+          ) : (
             <button
-              type="submit"
-              disabled={!newBoardName.trim()}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-white text-xs font-medium cursor-pointer"
+              type="button"
+              onClick={() => setCreatingBoard(true)}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               <Plus className="w-3.5 h-3.5" /> New Board
             </button>
-          </form>
+          )}
         </div>
       </div>
 
@@ -394,14 +425,35 @@ export function TasksView({
             (t) => (t.boardId || firstBoardId) === board.id
           );
 
+          const isCollapsed = collapsedBoards.has(board.id);
+
           return (
             <section
               key={board.id}
-              className="rounded-2xl bg-[#0B110E] border border-[#1D2F25] p-4 space-y-3.5"
+              className="rounded-2xl bg-[#0B110E] border border-[#1D2F25] p-4 space-y-3.5 pixel-surface"
             >
               {/* Board Header */}
               <div className="flex items-center justify-between gap-3 px-1">
-                <div className="flex items-center gap-2.5 min-w-0">
+                <div className="flex items-center gap-2 min-w-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setCollapsedBoards((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(board.id)) next.delete(board.id);
+                        else next.add(board.id);
+                        return next;
+                      })
+                    }
+                    title={isCollapsed ? 'Expand board' : 'Collapse board'}
+                    className="p-0.5 rounded text-[#6E8A7B] hover:text-white cursor-pointer shrink-0"
+                  >
+                    {isCollapsed ? (
+                      <ChevronRight className="w-4 h-4" />
+                    ) : (
+                      <ChevronDown className="w-4 h-4" />
+                    )}
+                  </button>
                   <LayoutGrid className="w-4 h-4 text-[#34D399] shrink-0" />
                   <h2 className="text-sm font-semibold text-white">
                     <InlineEditableText
@@ -442,7 +494,7 @@ export function TasksView({
                       />
                       <button
                         type="submit"
-                        className="px-2 py-1 rounded-md bg-[#10B981] text-white text-[11px] cursor-pointer"
+                        className="px-2.5 py-1 rounded-md bg-[#10B981] text-[#05140C] font-semibold text-[11px] cursor-pointer"
                       >
                         Add
                       </button>
@@ -459,25 +511,49 @@ export function TasksView({
                     </button>
                   )}
 
-                  {effectiveBoards.length > 1 && (
-                    <button
-                      onClick={() => onDeleteBoard(board.id)}
-                      title="Delete board"
-                      className="p-1.5 rounded-md text-[#587465] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
+                  {effectiveBoards.length > 1 &&
+                    (confirmDeleteBoardId === board.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setConfirmDeleteBoardId(null);
+                            void onDeleteBoard(board.id);
+                          }}
+                          className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-[11px] font-medium text-white cursor-pointer"
+                        >
+                          Delete?
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteBoardId(null)}
+                          className="px-2 py-1 rounded-md bg-[#1A2B22] text-[11px] text-[#C8DDD2] cursor-pointer"
+                        >
+                          No
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteBoardId(board.id)}
+                        title="Delete board"
+                        className="p-1.5 rounded-md text-[#587465] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    ))}
                 </div>
               </div>
 
               {/* Columns Grid */}
-              <div
-                className="grid gap-3 items-start"
-                style={{
-                  gridTemplateColumns: `repeat(${Math.max(1, board.columns.length)}, minmax(210px, 1fr))`,
-                }}
-              >
+              {!isCollapsed && (
+                <div className="overflow-x-auto pb-1">
+                  <div
+                    className="grid gap-3 items-start"
+                    style={{
+                      gridTemplateColumns: `repeat(${Math.max(1, board.columns.length)}, minmax(210px, 1fr))`,
+                    }}
+                  >
                 {board.columns.map((col, colIndex) => {
                   // Match tasks belonging to this column (or orphaned tasks into first column)
                   const knownColIds = new Set(board.columns.map((c) => c.id));
@@ -666,7 +742,9 @@ export function TasksView({
                     </div>
                   );
                 })}
-              </div>
+                  </div>
+                </div>
+              )}
             </section>
           );
         })}
@@ -695,7 +773,7 @@ export function TasksView({
 
       {/* Slide-Over Task Detail Drawer */}
       {inspectedTask && (
-        <div className="fixed top-0 right-0 h-screen w-[380px] bg-[#0E1612] border-l border-[#253D30] shadow-2xl z-40 flex flex-col">
+        <div className="fixed top-10 right-0 h-[calc(100vh-2.5rem)] w-[380px] bg-[#0E1612] border-l border-[#253D30] shadow-2xl z-40 flex flex-col">
           <div className="px-5 py-3.5 border-b border-[#1E3127] flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-wider text-[#7F9B8C]">
               Task Details

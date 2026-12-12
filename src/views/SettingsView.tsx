@@ -20,6 +20,7 @@ import { deleteOwnAccount, resolveSupabaseConfig } from '../lib/supabase';
 
 interface SettingsViewProps {
   settings: AppSettings;
+  blenderConnectedInstances: number;
   onRefreshSettings: () => Promise<void>;
   availableUpdate: UpdateInfo | null;
   checkingUpdate: boolean;
@@ -29,6 +30,7 @@ interface SettingsViewProps {
 
 export function SettingsView({
   settings,
+  blenderConnectedInstances,
   onRefreshSettings,
   availableUpdate,
   checkingUpdate,
@@ -183,7 +185,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.6.3</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.6.4</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -289,27 +291,42 @@ export function SettingsView({
         </div>
       </form>
 
-      {/* Blender Team Tools Integration Info */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-2.5">
-        <div className="flex items-center gap-2">
+      {/* Live Blender Team Tools Bridge Status */}
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 flex items-center justify-between gap-4 pixel-surface">
+        <div className="flex items-center gap-3">
           <Code2 className="w-4 h-4 text-[#34D399]" />
-          <h2 className="text-sm font-semibold text-white">Blender Team Tools Bridge</h2>
+          <div>
+            <div className="text-sm font-medium text-white">Blender Team Tools Bridge</div>
+            <div className="text-xs text-[#708C7D]">
+              Connects automatically via localhost IPC (<code className="font-mono text-[#A7F3D0]">hacktrack_bridge.py</code>)
+            </div>
+          </div>
         </div>
-        <p className="text-xs text-[#85A192] leading-relaxed">
-          HackTrack connects automatically to your Blender <strong>Team Tools</strong> add-on over
-          authenticated localhost IPC (<code className="font-mono text-[#A7F3D0]">hacktrack_bridge.py</code>).
-        </p>
+        <span
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
+            blenderConnectedInstances > 0
+              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+              : 'bg-[#14201A] border-[#243B2F] text-[#86A293]'
+          }`}
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              blenderConnectedInstances > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
+            }`}
+          />
+          {blenderConnectedInstances > 0
+            ? `Connected (${blenderConnectedInstances})`
+            : 'Standby'}
+        </span>
       </div>
 
-      {/* Privacy Guarantee */}
-      <div className="rounded-xl bg-[#0D1511] border border-emerald-500/20 p-4 flex items-start gap-3">
-        <ShieldCheck className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-        <div className="text-xs text-[#8FAB9C] leading-relaxed">
-          <strong className="text-white">Privacy &amp; Transparency Guarantee:</strong> HackTrack
-          never captures screenshots, keystrokes, clipboard data, or personal repository names.
-          Automatic tracking only credits hours when Godot or Blender is focused, input idle time is
-          under 5 minutes, and the open project matches a tracked Git repository.
-        </div>
+      {/* Subtle Privacy Footer */}
+      <div className="flex items-center gap-2 text-[11px] text-[#668273] px-1">
+        <ShieldCheck className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+        <span>
+          Privacy guaranteed: zero screenshots, keystrokes, or personal repo data — only verified
+          active Godot/Blender project hours are credited.
+        </span>
       </div>
       {/* Delete Account Confirmation Modal */}
       <Modal

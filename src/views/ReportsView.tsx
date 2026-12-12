@@ -334,7 +334,7 @@ export function ReportsView({
 
       {/* Summary Strip */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Total Tracked Time</span>
             <Clock className="w-4 h-4 text-[#10B981]" />
@@ -348,7 +348,7 @@ export function ReportsView({
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Automatic vs Manual</span>
             <BarChart3 className="w-4 h-4 text-sky-400" />
@@ -373,7 +373,7 @@ export function ReportsView({
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>Active Contributors</span>
             <Users className="w-4 h-4 text-[#34D399]" />
@@ -387,7 +387,7 @@ export function ReportsView({
           </div>
         </div>
 
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4">
           <div className="flex items-center justify-between text-xs text-[#779384]">
             <span>GitHub Commits</span>
             <GitCommit className="w-4 h-4 text-[#34D399]" />
@@ -404,7 +404,7 @@ export function ReportsView({
       {/* Main Breakdown: By Team Member + By Tool */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
         {/* By Team Member */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-3">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5 space-y-3">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">By Team Member</h2>
             {memberFilter !== 'all' && (
@@ -504,7 +504,7 @@ export function ReportsView({
         </div>
 
         {/* By Tool */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5 space-y-4">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5 space-y-4">
           <div className="flex items-center justify-between">
             <h2 className="text-sm font-semibold text-white">By Tool</h2>
             <span className="text-[11px] text-[#6E8A7B]">Color-coded split</span>
@@ -551,7 +551,7 @@ export function ReportsView({
 
       {/* Daily Trend Chart (7d / 30d) */}
       {dailyTrend.length > 0 && (
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
           <div className="flex items-center justify-between mb-4">
             <div>
               <h2 className="text-sm font-semibold text-white">
@@ -633,7 +633,7 @@ export function ReportsView({
       )}
 
       {/* Session Log Table */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-5">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-5">
         <div className="flex items-center justify-between mb-3.5">
           <div>
             <h2 className="text-sm font-semibold text-white">Session Log</h2>

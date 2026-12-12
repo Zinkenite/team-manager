@@ -6,12 +6,9 @@ import {
   FolderGit2,
   FolderSearch,
   GitBranch,
-  GitCommit,
-  GitPullRequest,
   KeyRound,
   LogIn,
   Plus,
-  RefreshCw,
   Settings2,
   Shield,
   Sparkles,
@@ -23,8 +20,6 @@ import {
 import type {
   AppSettings,
   ApprovedProject,
-  GitHubCommitItem,
-  GitHubPullRequestItem,
   TeamMemberProfile,
 } from '../types';
 import { Modal } from '../components/Modal';
@@ -32,7 +27,6 @@ import {
   createProjectWithRepos,
   decodeInviteToken,
   encodeInviteToken,
-  fetchGitHubActivity,
   fetchTeamInviteCode,
   joinTeamByInviteCode,
   kickProjectMember,
@@ -42,7 +36,6 @@ import {
   signUpSupabase,
 } from '../lib/supabase';
 import { api } from '../lib/tauri';
-import { formatShortDateTime } from '../lib/format';
 
 interface DraftRepo {
   normalizedUrl: string;
@@ -71,10 +64,6 @@ export function TeamView({
   onEnsurePrimaryProject,
   onToast,
 }: TeamViewProps) {
-  const [commits, setCommits] = useState<GitHubCommitItem[]>([]);
-  const [pulls, setPulls] = useState<GitHubPullRequestItem[]>([]);
-  const [loadingGh, setLoadingGh] = useState(false);
-
   // Auth gate state (when not signed in)
   const [authIsSignup, setAuthIsSignup] = useState(false);
   const [email, setEmail] = useState(settings.userEmail ?? '');
@@ -93,7 +82,6 @@ export function TeamView({
   const [copiedToken, setCopiedToken] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
   const [addRepoUrl, setAddRepoUrl] = useState('');
-  const [projectGithubRepo, setProjectGithubRepo] = useState(settings.githubRepo);
   const [kickTarget, setKickTarget] = useState<TeamMemberProfile | null>(null);
   const [kicking, setKicking] = useState(false);
 
@@ -106,15 +94,6 @@ export function TeamView({
   const isOwner = !myMembership || myMembership.role === 'owner' || myMembership.role === 'admin';
 
   const allTrackedRepos = projects.flatMap((p) => p.repos);
-  const derivedGithubSlug = (() => {
-    if (settings.githubRepo.trim()) return settings.githubRepo.trim();
-    const ghRepo = allTrackedRepos.find((r) => r.normalizedUrl.startsWith('github.com/'));
-    return ghRepo ? ghRepo.normalizedUrl.replace(/^github\.com\//, '') : '';
-  })();
-
-  useEffect(() => {
-    setProjectGithubRepo(settings.githubRepo);
-  }, [settings.githubRepo]);
 
   useEffect(() => {
     if (settings.teamId && cfg.url && cfg.anonKey) {
@@ -123,25 +102,6 @@ export function TeamView({
         .catch(() => {});
     }
   }, [settings.teamId, cfg.url, cfg.anonKey]);
-
-  const loadGitHub = async () => {
-    if (!derivedGithubSlug) return;
-    setLoadingGh(true);
-    try {
-      const data = await fetchGitHubActivity(derivedGithubSlug);
-      setCommits(data.commits);
-      setPulls(data.pulls);
-    } finally {
-      setLoadingGh(false);
-    }
-  };
-
-  useEffect(() => {
-    if (settings.teamId && derivedGithubSlug) {
-      void loadGitHub();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [settings.teamId, derivedGithubSlug]);
 
   const decodedPreview = decodeInviteToken(joinInput);
 
@@ -384,18 +344,6 @@ export function TeamView({
     } catch (err) {
       setErrorMsg(String(err));
     }
-  };
-
-  const handleSaveProjectGithub = async () => {
-    await api.updateAppSettings({
-      supabaseUrl: cfg.url,
-      supabaseAnonKey: cfg.anonKey,
-      discordWebhookUrl: settings.discordWebhookUrl,
-      githubRepo: projectGithubRepo.trim(),
-      weeklyTargetHours: settings.weeklyTargetHours || 20,
-    });
-    await onProjectConnected();
-    onToast('Project GitHub repository updated.');
   };
 
   const handleConfirmKick = async () => {
@@ -973,108 +921,6 @@ export function TeamView({
               >
                 Add Repo
               </button>
-            </div>
-          </div>
-
-          <div className="pt-3 border-t border-[#1C2E24] space-y-2">
-            <label className="block text-xs font-medium text-white">
-              GitHub Activity Feed (<span className="font-mono text-[#708C7D]">owner/repo</span>)
-            </label>
-            <div className="flex gap-2">
-              <input
-                type="text"
-                value={projectGithubRepo}
-                onChange={(e) => setProjectGithubRepo(e.target.value)}
-                placeholder={derivedGithubSlug || 'e.g. Zinkenite/1v1-Multiplayer'}
-                className="flex-1 rounded-lg bg-[#0A100D] border border-[#243B2F] px-3 py-1.5 text-xs font-mono text-white placeholder-[#486355] focus:outline-none focus:border-[#10B981]"
-              />
-              <button
-                type="button"
-                onClick={handleSaveProjectGithub}
-                className="px-3.5 py-1.5 rounded-lg bg-[#1F3329] hover:bg-[#2B4738] text-xs font-medium text-white cursor-pointer"
-              >
-                Save
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* GitHub Commits & PRs Feed */}
-      {derivedGithubSlug && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <GitCommit className="w-4 h-4 text-emerald-400" />
-                <h2 className="text-sm font-semibold text-white">Recent Commits</h2>
-              </div>
-              <button
-                onClick={loadGitHub}
-                disabled={loadingGh}
-                className="text-[11px] font-mono text-[#708C7D] hover:text-white flex items-center gap-1 cursor-pointer"
-              >
-                <RefreshCw className={`w-3 h-3 ${loadingGh ? 'animate-spin' : ''}`} />
-                {derivedGithubSlug}
-              </button>
-            </div>
-            <div className="divide-y divide-[#1A2B22] max-h-72 overflow-y-auto">
-              {commits.length === 0 ? (
-                <div className="p-6 text-xs text-[#658172]">
-                  {loadingGh ? 'Loading commits...' : 'No public commits found.'}
-                </div>
-              ) : (
-                commits.map((c) => (
-                  <div key={c.sha} className="px-5 py-3 text-xs space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-white truncate">{c.message}</span>
-                      <span className="font-mono text-[11px] text-[#34D399] shrink-0">{c.sha}</span>
-                    </div>
-                    <div className="text-[11px] text-[#678374]">
-                      {c.author} · {formatShortDateTime(c.date)}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div className="rounded-xl bg-[#101814] border border-[#1F3228] overflow-hidden">
-            <div className="px-5 py-3.5 border-b border-[#1D2F25] flex items-center justify-between">
-              <div className="flex items-center gap-2">
-                <GitPullRequest className="w-4 h-4 text-emerald-400" />
-                <h2 className="text-sm font-semibold text-white">Pull Requests</h2>
-              </div>
-              <span className="text-[11px] font-mono text-[#708C7D]">{pulls.length} recent</span>
-            </div>
-            <div className="divide-y divide-[#1A2B22] max-h-72 overflow-y-auto">
-              {pulls.length === 0 ? (
-                <div className="p-6 text-xs text-[#658172]">
-                  {loadingGh ? 'Loading pull requests...' : 'No pull requests found.'}
-                </div>
-              ) : (
-                pulls.map((pr) => (
-                  <div key={pr.number} className="px-5 py-3 text-xs space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="font-medium text-white truncate">
-                        #{pr.number} {pr.title}
-                      </span>
-                      <span
-                        className={`text-[10px] uppercase px-1.5 py-0.5 rounded shrink-0 ${
-                          pr.state === 'open'
-                            ? 'bg-emerald-500/15 text-emerald-300'
-                            : 'bg-[#1A2B22] text-[#93AFA0]'
-                        }`}
-                      >
-                        {pr.state}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#678374]">
-                      {pr.author} · Updated {formatShortDateTime(pr.updatedAt)}
-                    </div>
-                  </div>
-                ))
-              )}
             </div>
           </div>
         </div>

@@ -11,8 +11,8 @@ import {
   MessageSquarePlus,
   Pause,
   Play,
-  Search,
   Settings,
+  Square,
 } from 'lucide-react';
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
 import { formatTimer } from '../lib/format';
@@ -21,8 +21,10 @@ interface SidebarProps {
   active: NavSection;
   onNavigate: (section: NavSection) => void;
   status: TrackerStatus;
+  manualActive: boolean;
+  manualElapsedSeconds: number;
+  onStopManual: () => void;
   onTogglePause: () => void;
-  onOpenPalette: () => void;
   settings: AppSettings;
   counts: {
     tasks: number;
@@ -42,10 +44,10 @@ const NAV_GROUPS: Array<{
   }>;
 }> = [
   {
-    label: 'Tracking',
+    label: 'Overview',
     items: [
-      { id: 'tracker', label: 'Live Tracker', icon: Activity },
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'tracker', label: 'Live Tracker', icon: Activity },
       { id: 'reports', label: 'Reports', icon: BarChart3 },
     ],
   },
@@ -59,7 +61,7 @@ const NAV_GROUPS: Array<{
     ],
   },
   {
-    label: 'Project',
+    label: 'Workspace',
     items: [
       { id: 'team', label: 'Project', icon: FolderGit2 },
       { id: 'settings', label: 'Settings', icon: Settings },
@@ -71,22 +73,26 @@ export function Sidebar({
   active,
   onNavigate,
   status,
+  manualActive,
+  manualElapsedSeconds,
+  onStopManual,
   onTogglePause,
-  onOpenPalette,
   settings,
   counts,
 }: SidebarProps) {
-  const statusDotClass =
-    status.state === 'tracking'
-      ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.8)]'
-      : status.state === 'paused' || status.state === 'unverified'
-        ? 'bg-amber-400'
-        : status.state === 'excluded_personal'
-          ? 'bg-sky-400'
-          : 'bg-zinc-500';
+  const isTrackingAnything = manualActive || status.state === 'tracking';
 
-  const statusLabel =
-    status.state === 'tracking'
+  const statusDotClass = isTrackingAnything
+    ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.85)] animate-pulse'
+    : status.state === 'paused' || status.state === 'unverified'
+      ? 'bg-amber-400'
+      : status.state === 'excluded_personal'
+        ? 'bg-sky-400'
+        : 'bg-zinc-500';
+
+  const statusLabel = manualActive
+    ? 'Manual Session'
+    : status.state === 'tracking'
       ? status.activeProjectName ?? 'Tracking'
       : status.state === 'paused'
         ? 'Paused'
@@ -98,67 +104,73 @@ export function Sidebar({
               ? 'Personal Excluded'
               : 'Standing By';
 
-  const isSyncedCloud = Boolean(settings.supabaseUrl && settings.userId);
+  const timerDisplay = manualActive
+    ? formatTimer(manualElapsedSeconds)
+    : status.state === 'tracking'
+      ? formatTimer(status.activeSessionSeconds)
+      : '00:00:00';
+
+  const subLabel = manualActive
+    ? 'Active · 10m check-in'
+    : status.activeApp
+      ? status.activeApp
+      : 'Godot · Blender';
+
+  const isSyncedCloud = Boolean(settings.userId && settings.teamId);
 
   return (
-    <aside className="w-[244px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-full">
-      {/* Studio Brand */}
-      <div className="px-4 h-14 flex items-center justify-between border-b border-[#1A2B22] pixel-header-wash">
-        <div className="flex items-center gap-2.5 min-w-0">
-          <div className="w-7 h-7 rounded-[4px] pixel-gradient-bar p-[1px] shrink-0 shadow-[0_2px_0_#04120B]">
-            <div className="w-full h-full rounded-[3px] bg-[#0A140F] flex items-center justify-center font-mono font-bold text-xs text-[#34D399] tracking-tighter">
-              H
-            </div>
-          </div>
-          <div className="min-w-0">
-            <div className="text-[13px] font-semibold font-mono tracking-tight text-white truncate">
-              HackTrack
-            </div>
-            <div className="text-[11px] flex items-center gap-1.5 truncate">
-              <span
-                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                  settings.teamId ? 'bg-emerald-400' : 'bg-[#486355]'
-                }`}
-              />
-              <span className={settings.teamId ? 'text-[#A7F3D0] truncate' : 'text-[#708C7D] truncate'}>
-                {settings.teamName || 'No Project Joined'}
-              </span>
-            </div>
-          </div>
-        </div>
-        <button
-          onClick={onOpenPalette}
-          title="Quick Command (Ctrl+K)"
-          className="p-1.5 rounded-md text-[#688475] hover:text-white hover:bg-[#17261E] transition-colors cursor-pointer"
-        >
-          <Search className="w-3.5 h-3.5" />
-        </button>
-      </div>
-
-      {/* Live Tracker Pill */}
+    <aside className="w-[236px] shrink-0 bg-[#0C120F] border-r border-[#1A2B22] flex flex-col h-full">
+      {/* Live Tracker / Manual Session Pill */}
       <div className="p-3 border-b border-[#1A2B22]">
-        <div className="rounded-lg bg-[#121C17] border border-[#21362B] p-2.5">
+        <div
+          className={`rounded-lg border p-2.5 transition-colors pixel-surface ${
+            isTrackingAnything
+              ? 'bg-[#102018] border-[#254A37]'
+              : 'bg-[#121C17] border-[#21362B]'
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
-              <span className="text-xs font-medium text-[#DFEDE5] truncate">
-                {statusLabel}
-              </span>
-            </div>
             <button
-              onClick={onTogglePause}
-              title={status.isPaused ? 'Resume tracking' : 'Pause tracking'}
-              className="p-1 rounded-md bg-[#1B2D24] hover:bg-[#274033] text-[#AAC4B6] hover:text-white transition-colors shrink-0 cursor-pointer"
+              type="button"
+              onClick={() => onNavigate('tracker')}
+              className="flex items-center gap-2 min-w-0 text-left cursor-pointer"
             >
-              {status.isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
+              <span className={`w-2 h-2 rounded-full shrink-0 ${statusDotClass}`} />
+              <span className="text-xs font-medium text-[#DFEDE5] truncate">{statusLabel}</span>
             </button>
+
+            {manualActive ? (
+              <button
+                type="button"
+                onClick={onStopManual}
+                title="End Manual Session"
+                className="p-1 rounded-md bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 transition-colors shrink-0 cursor-pointer"
+              >
+                <Square className="w-3 h-3" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onTogglePause}
+                title={status.isPaused ? 'Resume tracking' : 'Pause tracking'}
+                className="p-1 rounded-md bg-[#1B2D24] hover:bg-[#274033] text-[#AAC4B6] hover:text-white transition-colors shrink-0 cursor-pointer"
+              >
+                {status.isPaused ? (
+                  <Play className="w-3.5 h-3.5" />
+                ) : (
+                  <Pause className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </div>
           <div className="mt-1.5 flex items-center justify-between text-[11px] text-[#708C7D]">
-            <span className="capitalize">
-              {status.activeApp ? `${status.activeApp}` : 'Godot · Blender'}
-            </span>
-            <span className="font-mono tabular-nums text-[#B8CFC3]">
-              {status.state === 'tracking' ? formatTimer(status.activeSessionSeconds) : '00:00:00'}
+            <span className="capitalize truncate">{subLabel}</span>
+            <span
+              className={`font-mono tabular-nums ${
+                isTrackingAnything ? 'text-[#6EE7B7] font-medium' : 'text-[#9BB5A7]'
+              }`}
+            >
+              {timerDisplay}
             </span>
           </div>
         </div>
@@ -217,7 +229,7 @@ export function Sidebar({
               <CloudOff className="w-3.5 h-3.5 text-[#607C6D] shrink-0" />
             )}
             <span className="text-[#8BA798] truncate">
-              {settings.userDisplayName || (isSyncedCloud ? 'Supabase Synced' : 'Offline SQLite')}
+              {settings.userDisplayName || (isSyncedCloud ? 'Cloud Synced' : 'Offline SQLite')}
             </span>
           </div>
           {status.unsyncedCount > 0 && (

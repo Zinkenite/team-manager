@@ -92,7 +92,7 @@ const DEFAULT_SETTINGS: AppSettings = {
 };
 
 export function App() {
-  const [section, setSection] = useState<NavSection>('tracker');
+  const [section, setSection] = useState<NavSection>('dashboard');
   const [bootLoaded, setBootLoaded] = useState(false);
   const [status, setStatus] = useState<TrackerStatus>(DEFAULT_STATUS);
   const [settings, setSettings] = useState<AppSettings>(DEFAULT_SETTINGS);
@@ -754,7 +754,10 @@ export function App() {
 
   return (
     <div className="flex flex-col h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden border border-[#1A2B22]">
-      <TitleBar projectName={settings.teamName} />
+      <TitleBar
+        projectName={settings.teamName}
+        onOpenPalette={isReadyWorkspace ? () => setPaletteOpen(true) : undefined}
+      />
 
       {!updateDismissed && (
         <UpdateBanner
@@ -829,8 +832,10 @@ export function App() {
             active={section}
             onNavigate={setSection}
             status={status}
+            manualActive={manualActive}
+            manualElapsedSeconds={manualElapsedSeconds}
+            onStopManual={() => void handleStopManualSession()}
             onTogglePause={handleTogglePause}
-            onOpenPalette={() => setPaletteOpen(true)}
             settings={settings}
             counts={{
               tasks: tasks.filter((t) => t.status !== 'done').length,
@@ -917,6 +922,7 @@ export function App() {
             <BugsView
               bugs={bugs}
               projects={projects}
+              roster={roster}
               currentUserName={currentUserName}
               onSaveBug={saveBug}
               onDeleteBug={removeBug}
@@ -996,6 +1002,7 @@ export function App() {
           {section === 'settings' && (
             <SettingsView
               settings={settings}
+              blenderConnectedInstances={blenderStatus?.connectedInstances ?? 0}
               onRefreshSettings={async () => {
                 const fresh = await api.getAppSettings();
                 setSettings(fresh);

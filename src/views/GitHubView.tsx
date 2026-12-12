@@ -274,7 +274,7 @@ export function GitHubView({
             Pull team changes and commit &amp; push directly from HackTrack
           </p>
         </div>
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-8 text-center space-y-2">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-8 text-center space-y-2">
           <GitBranch className="w-8 h-8 text-[#34D399] mx-auto opacity-80" />
           <div className="text-sm font-medium text-white">No GitHub repository linked yet</div>
           <p className="text-xs text-[#779384] max-w-md mx-auto">
@@ -318,7 +318,7 @@ export function GitHubView({
           </div>
         )}
 
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-8 max-w-xl mx-auto text-center space-y-5">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-8 max-w-xl mx-auto text-center space-y-5">
           <div className="w-11 h-11 rounded-xl bg-[#13251B] border border-[#244032] flex items-center justify-center mx-auto">
             <GitBranch className="w-5 h-5 text-[#34D399]" />
           </div>
@@ -510,7 +510,7 @@ export function GitHubView({
       {/* Main 2-Column Workspace */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         {/* Left Column: Local Changes & Commit & Push */}
-        <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] p-4 flex flex-col gap-4">
+        <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex flex-col gap-4">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Local Changes</h2>
@@ -665,7 +665,7 @@ export function GitHubView({
         </div>
 
         {/* Right Column: Team Commit Feed */}
-        <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] p-4 space-y-3">
+        <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 space-y-3">
           <div className="flex items-center justify-between">
             <div className="flex items-center gap-2">
               <GitCommit className="w-4 h-4 text-[#34D399]" />
