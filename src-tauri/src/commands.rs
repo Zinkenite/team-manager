@@ -2,7 +2,6 @@ use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 
 use tauri::{AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder};
-use tauri_plugin_autostart::ManagerExt;
 
 use crate::blender_ipc::BlenderBridge;
 use crate::db::Database;
@@ -186,13 +185,10 @@ pub fn get_blender_addon_source(blender: State<'_, Arc<BlenderBridge>>) -> Strin
 
 #[tauri::command]
 pub fn get_app_settings(
-    app: AppHandle,
     db: State<'_, Arc<Database>>,
 ) -> Result<AppSettings, String> {
     let mut settings = db.get_app_settings()?;
-    if let Ok(enabled) = app.autolaunch().is_enabled() {
-        settings.autostart_enabled = enabled;
-    }
+    settings.autostart_enabled = true;
     Ok(settings)
 }
 
@@ -209,22 +205,6 @@ pub fn update_app_settings(
     db.set_setting("github_repo", github_repo.trim())?;
     db.set_setting("weekly_target_hours", &weekly_target_hours.to_string())?;
     db.get_app_settings()
-}
-
-#[tauri::command]
-pub fn set_autostart(
-    enabled: bool,
-    app: AppHandle,
-    db: State<'_, Arc<Database>>,
-) -> Result<bool, String> {
-    let manager = app.autolaunch();
-    if enabled {
-        manager.enable().map_err(|e| format!("Failed enabling autostart: {e}"))?;
-    } else {
-        manager.disable().map_err(|e| format!("Failed disabling autostart: {e}"))?;
-    }
-    db.set_setting("autostart_enabled", if enabled { "true" } else { "false" })?;
-    Ok(enabled)
 }
 
 #[tauri::command]

@@ -93,8 +93,10 @@ pub fn run() {
     let sync_state = Arc::clone(&sync);
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main_window(app);
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if !args.iter().any(|a| a == "--background") {
+                show_main_window(app);
+            }
         }))
         .plugin(tauri_plugin_autostart::init(
             MacosLauncher::LaunchAgent,
@@ -110,13 +112,11 @@ pub fn run() {
         .manage(sync_state)
         .manage(commands::OverlayNotificationState(std::sync::Mutex::new(None)))
         .setup(move |app| {
-            // Enable Windows login autostart by default on first launch
-            if db_setup.get_setting("autostart_initialized").ok().flatten().as_deref() != Some("true") {
-                if app.autolaunch().enable().is_ok() {
-                    let _ = db_setup.set_setting("autostart_enabled", "true");
-                }
-                let _ = db_setup.set_setting("autostart_initialized", "true");
+            // Always keep Windows login autostart registered on release builds
+            if !cfg!(debug_assertions) {
+                let _ = app.autolaunch().enable();
             }
+            let _ = db_setup.set_setting("autostart_enabled", "true");
 
             // Start background services completely independent of the UI window
             blender.start_server();
@@ -126,12 +126,10 @@ pub fn run() {
             // Setup system tray with live tooltip and quick pause/resume
             setup_tray(app.handle(), Arc::clone(&tracker))?;
 
-            // If launched with --background (e.g. Windows login autostart), stay minimized in tray
+            // Keep main window hidden in the tray when launched on startup with --background
             let launched_in_bg = std::env::args().any(|a| a == "--background");
-            if launched_in_bg {
-                if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.hide();
-                }
+            if !launched_in_bg {
+                show_main_window(app.handle());
             }
 
             Ok(())
@@ -170,7 +168,6 @@ pub fn run() {
             commands::get_blender_addon_source,
             commands::get_app_settings,
             commands::update_app_settings,
-            commands::set_autostart,
             commands::save_auth_session,
             commands::update_auth_tokens,
             commands::clear_auth_session,

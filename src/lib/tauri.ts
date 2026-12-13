@@ -87,7 +87,6 @@ export const api = {
     githubRepo: string;
     weeklyTargetHours: number;
   }) => invoke<AppSettings>('update_app_settings', args),
-  setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
   saveAuthSession: (auth: AuthSessionPayload) => invoke<void>('save_auth_session', { auth }),
   updateAuthTokens: (userId: string, accessToken: string, refreshToken?: string) =>
     invoke<void>('update_auth_tokens', { userId, accessToken, refreshToken }),

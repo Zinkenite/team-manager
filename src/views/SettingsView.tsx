@@ -6,7 +6,6 @@ import {
   Code2,
   GitBranch,
   LogOut,
-  Power,
   RefreshCw,
   Save,
   ShieldCheck,
@@ -128,16 +127,6 @@ export function SettingsView({
     }
   };
 
-  const handleToggleAutostart = async () => {
-    setErrMsg(null);
-    try {
-      await api.setAutostart(!settings.autostartEnabled);
-      await onRefreshSettings();
-    } catch (err) {
-      setErrMsg(String(err));
-    }
-  };
-
   const handleSignOut = onSignOut;
 
   const handleDeleteAccount = async () => {
@@ -180,7 +169,7 @@ export function SettingsView({
       <div>
         <h1 className="text-xl font-semibold tracking-tight text-white">App Settings</h1>
         <p className="text-xs text-[#779384] mt-0.5">
-          Profile, weekly target, Git identity, auto-updates, and desktop startup
+          Profile, weekly target, Git identity, and auto-updates
         </p>
       </div>
 
@@ -237,7 +226,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.4</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.5</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -269,55 +258,31 @@ export function SettingsView({
         </div>
       </div>
 
-      {/* Windows Autostart + Live Blender Bridge Row */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-3 pixel-surface">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Power className="w-4 h-4 text-[#34D399] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-white">Start on Windows Login</div>
-              <div className="text-[11px] text-[#708C7D] truncate">Minimizes to tray on boot</div>
-            </div>
+      {/* Live Blender Bridge */}
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-3 pixel-surface">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <Code2 className="w-4 h-4 text-[#34D399] shrink-0" />
+          <div className="min-w-0">
+            <div className="text-xs font-medium text-white">Blender Team Tools Bridge</div>
+            <div className="text-[11px] text-[#708C7D] font-mono truncate">hacktrack_bridge.py</div>
           </div>
-          <button
-            onClick={handleToggleAutostart}
-            className={`w-10 h-5 rounded-full transition-colors p-0.5 cursor-pointer shrink-0 ${
-              settings.autostartEnabled ? 'bg-[#10B981]' : 'bg-[#22382C]'
-            }`}
-          >
-            <span
-              className={`block w-4 h-4 rounded-full bg-white transition-transform ${
-                settings.autostartEnabled ? 'translate-x-5' : 'translate-x-0'
-              }`}
-            />
-          </button>
         </div>
-
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-3.5 flex items-center justify-between gap-3 pixel-surface">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Code2 className="w-4 h-4 text-[#34D399] shrink-0" />
-            <div className="min-w-0">
-              <div className="text-xs font-medium text-white">Blender Team Tools Bridge</div>
-              <div className="text-[11px] text-[#708C7D] font-mono truncate">hacktrack_bridge.py</div>
-            </div>
-          </div>
+        <span
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border shrink-0 ${
+            blenderConnectedInstances > 0
+              ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
+              : 'bg-[#14201A] border-[#243B2F] text-[#86A293]'
+          }`}
+        >
           <span
-            className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] font-medium border shrink-0 ${
-              blenderConnectedInstances > 0
-                ? 'bg-emerald-500/15 border-emerald-500/35 text-emerald-300'
-                : 'bg-[#14201A] border-[#243B2F] text-[#86A293]'
+            className={`w-1.5 h-1.5 rounded-full ${
+              blenderConnectedInstances > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
             }`}
-          >
-            <span
-              className={`w-1.5 h-1.5 rounded-full ${
-                blenderConnectedInstances > 0 ? 'bg-emerald-400 animate-pulse' : 'bg-zinc-500'
-              }`}
-            />
-            {blenderConnectedInstances > 0
-              ? `Connected (${blenderConnectedInstances})`
-              : 'Standby'}
-          </span>
-        </div>
+          />
+          {blenderConnectedInstances > 0
+            ? `Connected (${blenderConnectedInstances})`
+            : 'Standby'}
+        </span>
       </div>
 
       {/* Profile, Git Identity & Preferences Form */}
