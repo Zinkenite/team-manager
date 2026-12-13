@@ -17,9 +17,9 @@ use crate::windows_monitor::{
     is_blender_exe, is_godot_exe,
 };
 
-/// Brief alt-tabs (checking docs, HackTrack Chat/Bugs, references) up to 60s are
-/// bridged smoothly when the user returns to Godot/Blender.
-const ALT_TAB_BRIDGE_SECONDS: i64 = 60;
+/// Brief alt-tabs (checking docs, HackTrack Chat/Bugs, references) up to 30s continue
+/// counting live toward the active session before holding it.
+const UNFOCUS_GRACE_SECONDS: i64 = 30;
 const REPO_ACTIVITY_WINDOW_SECS: u64 = 240;
 const FG_SAVE_GRACE_SECS: u64 = 3;
 
@@ -585,15 +585,8 @@ impl TrackerEngine {
             }
         } else if let Ok(mut guard) = self.active_session.lock() {
             if let Some(ref mut curr) = *guard {
-                let bridge = if curr.unfocused_seconds > 0
-                    && curr.unfocused_seconds <= ALT_TAB_BRIDGE_SECONDS
-                {
-                    curr.unfocused_seconds
-                } else {
-                    0
-                };
-                curr.accumulated_seconds += 1 + bridge;
-                curr.seconds_since_db_flush += 1 + bridge;
+                curr.accumulated_seconds += 1;
+                curr.seconds_since_db_flush += 1;
                 curr.unfocused_seconds = 0;
                 if idle_seconds == 0 {
                     curr.credited_idle_seconds = 0;
@@ -629,6 +622,110 @@ impl TrackerEngine {
         st.active_session_id = sess_id;
         st.active_session_seconds = sess_secs;
         st.status_reason = status_reason;
+        st.blender_connected_instances = blender_connected;
+        st.watched_repos_count = watched_repos;
+        st.unsynced_count = unsynced_count;
+        st.clone()
+    }
+
+    fn handle_inactive_tick(
+        &self,
+        idle_seconds: u64,
+        blender_connected: usize,
+        unsynced_count: i64,
+        watched_repos: usize,
+    ) -> TrackerStatus {
+        let mut should_finalize = false;
+        // (session_id, app_name, accumulated_seconds, unfocused_seconds, within_grace)
+        let mut active_info: Option<(String, String, i64, i64, bool)> = None;
+
+        if let Ok(mut guard) = self.active_session.lock() {
+            if let Some(ref mut curr) = *guard {
+                curr.unfocused_seconds += 1;
+                if curr.unfocused_seconds <= UNFOCUS_GRACE_SECONDS {
+                    curr.accumulated_seconds += 1;
+                    curr.seconds_since_db_flush += 1;
+                    if idle_seconds == 0 {
+                        curr.credited_idle_seconds = 0;
+                    } else {
+                        curr.credited_idle_seconds += 1;
+                    }
+                    if curr.seconds_since_db_flush >= 15 {
+                        let _ = self
+                            .db
+                            .update_active_session(&curr.session_id, curr.accumulated_seconds);
+                        curr.seconds_since_db_flush = 0;
+                    }
+                    active_info = Some((
+                        curr.session_id.clone(),
+                        curr.app_name.clone(),
+                        curr.accumulated_seconds,
+                        curr.unfocused_seconds,
+                        true,
+                    ));
+                } else if curr.unfocused_seconds < IDLE_THRESHOLD_SECONDS as i64 {
+                    active_info = Some((
+                        curr.session_id.clone(),
+                        curr.app_name.clone(),
+                        curr.accumulated_seconds,
+                        curr.unfocused_seconds,
+                        false,
+                    ));
+                } else {
+                    should_finalize = true;
+                }
+            }
+        }
+
+        if should_finalize {
+            self.finalize_active_session(0);
+            self.log_transition(
+                "inactive",
+                None,
+                None,
+                "Ended session after 5 minutes without active work",
+            );
+        }
+
+        let mut st = self.status.lock().unwrap();
+        if let Some((sess_id, app_name, sess_secs, away_secs, within_grace)) = active_info {
+            st.is_paused = false;
+            st.idle_seconds = idle_seconds;
+            st.active_app = Some(app_name.clone());
+            st.active_session_id = Some(sess_id);
+            st.active_session_seconds = sess_secs;
+            if within_grace {
+                let remaining_grace = (UNFOCUS_GRACE_SECONDS - away_secs).max(0);
+                st.state = TrackerStateKind::Tracking;
+                st.status_reason = format!(
+                    "Tracking {} (unfocused · {}s grace)",
+                    capitalize(&app_name),
+                    remaining_grace
+                );
+            } else {
+                let remaining = (IDLE_THRESHOLD_SECONDS as i64 - away_secs).max(0);
+                st.state = TrackerStateKind::Inactive;
+                st.status_reason = format!(
+                    "Session held while unfocused — resumes automatically within {}m {}s",
+                    remaining / 60,
+                    remaining % 60
+                );
+            }
+        } else {
+            st.state = TrackerStateKind::Inactive;
+            st.is_paused = false;
+            st.idle_seconds = idle_seconds;
+            st.active_app = None;
+            st.active_project_id = None;
+            st.active_project_name = None;
+            st.active_project_color = None;
+            st.active_repo_identity = None;
+            st.active_session_id = None;
+            st.active_session_seconds = 0;
+            st.status_reason =
+                "Standing by — work in Godot, Blender, or edit files in a linked repo to track"
+                    .to_string();
+        }
         st.blender_connected_instances = blender_connected;
         st.watched_repos_count = watched_repos;
         st.unsynced_count = unsynced_count;
@@ -843,71 +940,12 @@ impl TrackerEngine {
                     );
                 }
 
-                // Keep the active session alive across brief alt-tabs (checking docs, Discord,
-                // references, etc.) and only end it after 5 full minutes (300s) away or idle.
-                let mut should_finalize = false;
-                let mut active_info: Option<(String, String, String, i64, i64)> = None;
-
-                if let Ok(mut guard) = self.active_session.lock() {
-                    if let Some(ref mut curr) = *guard {
-                        curr.unfocused_seconds += 1;
-                        if curr.unfocused_seconds >= IDLE_THRESHOLD_SECONDS as i64 {
-                            should_finalize = true;
-                        } else {
-                            active_info = Some((
-                                curr.session_id.clone(),
-                                curr.project_id.clone(),
-                                curr.app_name.clone(),
-                                curr.accumulated_seconds,
-                                curr.unfocused_seconds,
-                            ));
-                        }
-                    }
-                }
-
-                if should_finalize {
-                    self.finalize_active_session(0);
-                    self.log_transition(
-                        "inactive",
-                        None,
-                        None,
-                        "Ended session after 5 minutes without active work",
-                    );
-                }
-
-                let mut st = self.status.lock().unwrap();
-                if let Some((sess_id, _pid, app_name, sess_secs, away_secs)) = active_info {
-                    let remaining = (IDLE_THRESHOLD_SECONDS as i64 - away_secs).max(0);
-                    st.state = TrackerStateKind::Inactive;
-                    st.is_paused = false;
-                    st.idle_seconds = idle_seconds;
-                    st.active_app = Some(app_name);
-                    st.active_session_id = Some(sess_id);
-                    st.active_session_seconds = sess_secs;
-                    st.status_reason = format!(
-                        "Session held while unfocused — resumes automatically within {}m {}s",
-                        remaining / 60,
-                        remaining % 60
-                    );
-                } else {
-                    st.state = TrackerStateKind::Inactive;
-                    st.is_paused = false;
-                    st.idle_seconds = idle_seconds;
-                    st.active_app = None;
-                    st.active_project_id = None;
-                    st.active_project_name = None;
-                    st.active_project_color = None;
-                    st.active_repo_identity = None;
-                    st.active_session_id = None;
-                    st.active_session_seconds = 0;
-                    st.status_reason =
-                        "Standing by — work in Godot, Blender, or edit files in a linked repo to track"
-                            .to_string();
-                }
-                st.blender_connected_instances = blender_connected;
-                st.watched_repos_count = watched_repos;
-                st.unsynced_count = unsynced_count;
-                st.clone()
+                self.handle_inactive_tick(
+                    idle_seconds,
+                    blender_connected,
+                    unsynced_count,
+                    watched_repos,
+                )
             }
         }
     }
@@ -1002,5 +1040,54 @@ mod tests {
         assert_eq!(st2.active_session_seconds, 910);
         let guard = resumed_engine2.active_session.lock().unwrap();
         assert_eq!(guard.as_ref().unwrap().accumulated_seconds, 910);
+    }
+
+    #[test]
+    fn unfocus_grace_counts_for_30_seconds_then_holds_without_double_counting() {
+        let db = setup_test_db();
+        let blender = BlenderBridge::new().unwrap();
+        let engine = TrackerEngine::new(Arc::clone(&db), Arc::clone(&blender));
+        let proj = db.list_projects().unwrap().into_iter().next().unwrap();
+
+        let st0 = engine.credit_tracking_tick(
+            "godot".to_string(),
+            proj.clone(),
+            "github.com/org/repo".to_string(),
+            "Crediting active time".to_string(),
+            0,
+            0,
+            0,
+            0,
+        );
+        assert_eq!(st0.state, TrackerStateKind::Tracking);
+        assert_eq!(st0.active_session_seconds, 1);
+
+        // 30 unfocused ticks still count live as Tracking and credit +30s
+        for i in 1..=30 {
+            let last_st = engine.handle_inactive_tick(0, 0, 0, 0);
+            assert_eq!(last_st.state, TrackerStateKind::Tracking);
+            assert_eq!(last_st.active_session_seconds, 1 + i);
+            assert!(last_st.active_session_id.is_some());
+        }
+
+        // Tick 31 transitions to held (Inactive) without adding a second
+        let held = engine.handle_inactive_tick(0, 0, 0, 0);
+        assert_eq!(held.state, TrackerStateKind::Inactive);
+        assert_eq!(held.active_session_seconds, 31);
+        assert!(held.active_session_id.is_some());
+
+        // Refocusing adds only +1 second (no double-counting of the 30s grace period)
+        let resumed = engine.credit_tracking_tick(
+            "godot".to_string(),
+            proj,
+            "github.com/org/repo".to_string(),
+            "Crediting active time".to_string(),
+            0,
+            0,
+            0,
+            0,
+        );
+        assert_eq!(resumed.state, TrackerStateKind::Tracking);
+        assert_eq!(resumed.active_session_seconds, 32);
     }
 }
