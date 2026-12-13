@@ -1,12 +1,12 @@
 {
   "name": "hacktrack",
   "private": true,
-  "version": "0.10.2",
+  "version": "0.10.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "test": "node scripts/regression.cjs",
-    "build": "tsc && vite build",
+    "build": "node scripts/build-frontend.mjs",
     "preview": "vite preview",
     "tauri": "tauri"
   },
