@@ -20,6 +20,7 @@ import {
 } from 'lucide-react';
 import type { ApprovedProject, BugReport, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
+import { AutoGrowTextarea } from '../components/AutoGrowTextarea';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { UserAvatar } from '../components/UserAvatar';
 import { ImageLightbox } from '../components/ImageLightbox';
@@ -799,20 +800,20 @@ export function BugsView({
                         </div>
                         {isEditing ? (
                           <div className="space-y-1.5 mt-1.5">
-                            <input
+                            <AutoGrowTextarea
                               autoFocus
-                              type="text"
+                              maxHeight={140}
                               value={editCommentDraft}
                               onChange={(e) => setEditCommentDraft(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   void handleSaveCommentEdit(c.id);
                                 } else if (e.key === 'Escape') {
                                   setEditingCommentId(null);
                                 }
                               }}
-                              className="w-full h-7 rounded-md ht-input px-2.5 text-xs text-white"
+                              className="w-full min-h-[30px] rounded-md ht-input px-2.5 pr-9 py-1.5 text-xs text-white leading-snug"
                             />
                             <div className="flex items-center gap-1.5 text-[10px]">
                               <button
@@ -872,20 +873,26 @@ export function BugsView({
                 <form
                   data-comment-composer="true"
                   onSubmit={handleAddComment}
-                  className="flex gap-2 shrink-0"
+                  className="flex items-end gap-2 shrink-0"
                 >
-                  <input
-                    type="text"
+                  <AutoGrowTextarea
+                    maxHeight={140}
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
                     onPaste={handlePasteInComment}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter' && !e.shiftKey) {
+                        e.preventDefault();
+                        void handleAddComment(e as unknown as React.FormEvent);
+                      }
+                    }}
                     placeholder="Add a comment or Ctrl+V a screenshot..."
-                    className="flex-1 h-8 rounded-lg ht-input px-3 text-xs text-white placeholder-[#486355]"
+                    className="flex-1 min-h-[32px] rounded-lg ht-input px-3 pr-9 py-1.5 text-xs text-white placeholder-[#486355] leading-snug"
                   />
                   <button
                     type="submit"
                     disabled={!commentText.trim() && !pendingCommentImg}
-                    className="h-8 px-3.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] cursor-pointer pixel-btn"
+                    className="h-8 px-3.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] cursor-pointer pixel-btn shrink-0"
                   >
                     <Send className="w-3.5 h-3.5" />
                   </button>

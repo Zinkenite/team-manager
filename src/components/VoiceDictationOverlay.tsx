@@ -154,13 +154,19 @@ export function VoiceDictationOverlay({
       });
     };
 
+    const onInput = () => {
+      requestAnimationFrame(syncPosition);
+    };
+
     window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('focusout', onFocusOut, true);
+    window.addEventListener('input', onInput, true);
     window.addEventListener('scroll', syncPosition, true);
     window.addEventListener('resize', syncPosition);
     return () => {
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('focusout', onFocusOut, true);
+      window.removeEventListener('input', onInput, true);
       window.removeEventListener('scroll', syncPosition, true);
       window.removeEventListener('resize', syncPosition);
     };

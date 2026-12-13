@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import type { ChatMessage, LivePresenceMember, TeamMemberProfile } from '../types';
 import type { ContextMenuState } from '../components/ContextMenu';
+import { AutoGrowTextarea } from '../components/AutoGrowTextarea';
 import { UserAvatar } from '../components/UserAvatar';
 import { ImageLightbox } from '../components/ImageLightbox';
 import { formatShortDateTime } from '../lib/format';
@@ -877,20 +878,20 @@ export function ChatView({
 
                         {isEditing ? (
                           <div className="space-y-1.5 mt-1">
-                            <input
+                            <AutoGrowTextarea
                               autoFocus
-                              type="text"
+                              maxHeight={144}
                               value={editDraft}
                               onChange={(e) => setEditDraft(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
+                                if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   void handleSaveEdit(msg.id);
                                 } else if (e.key === 'Escape') {
                                   setEditingId(null);
                                 }
                               }}
-                              className="w-full h-8 rounded-lg ht-input px-2.5 text-xs text-white"
+                              className="w-full min-h-[32px] rounded-lg ht-input px-2.5 pr-9 py-1.5 text-xs text-white leading-snug"
                             />
                             <div className="flex items-center gap-2 text-[10px] text-[#6E8A7B]">
                               <button
@@ -1193,8 +1194,9 @@ export function ChatView({
             >
               <AtSign className="w-4 h-4" />
             </button>
-            <textarea
+            <AutoGrowTextarea
               ref={inputRef}
+              maxHeight={144}
               data-quick-add="true"
               rows={1}
               value={draft}
@@ -1241,7 +1243,7 @@ export function ChatView({
                 }
               }}
               placeholder={`Message #${projectName || 'team'} · Drop images, audio, or .blend · Ctrl+V · \`\`\` code`}
-              className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] resize-none max-h-28 py-1.5 leading-snug"
+              className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] pr-8 py-1.5 leading-snug"
             />
             <button
               type="button"
