@@ -9,9 +9,22 @@ pub mod tracker;
 pub mod tray;
 pub mod windows_monitor;
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tauri::{Manager, WindowEvent};
+
+pub static ALLOW_CLOSE_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn prepare_for_update(app: tauri::AppHandle) {
+    ALLOW_CLOSE_FOR_UPDATE.store(true, Ordering::SeqCst);
+    if let Some(overlay) = app.get_webview_window("notification-overlay") {
+        let _ = overlay.close();
+    }
+    let engine = app.state::<Arc<TrackerEngine>>();
+    engine.shutdown();
+}
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use crate::blender_ipc::BlenderBridge;
@@ -82,14 +95,17 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| {
-            // Minimize to system tray when the window close button is clicked;
-            // tracking keeps running in the background.
+            // Minimize to system tray when the window close button is clicked,
+            // unless we are closing for an in-app update.
             if let WindowEvent::CloseRequested { api, .. } = event {
-                api.prevent_close();
-                let _ = window.hide();
+                if !ALLOW_CLOSE_FOR_UPDATE.load(Ordering::SeqCst) && window.label() == "main" {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
             }
         })
         .invoke_handler(tauri::generate_handler![
+            prepare_for_update,
             commands::get_tracker_status,
             commands::set_tracking_paused,
             commands::toggle_tracking_paused,

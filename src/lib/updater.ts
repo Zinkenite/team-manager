@@ -1,3 +1,4 @@
+import { invoke } from '@tauri-apps/api/core';
 import { check, type Update } from '@tauri-apps/plugin-updater';
 import { relaunch } from '@tauri-apps/plugin-process';
 import { isTauriRuntime } from './tauri';
@@ -28,11 +29,14 @@ export async function checkForAppUpdate(): Promise<UpdateInfo | null> {
 
 export async function installAppUpdate(
   update: Update,
-  onProgress?: (percent: number) => void
+  onProgress?: (percent: number | null) => void
 ): Promise<void> {
   let downloaded = 0;
   let total = 0;
-  await update.downloadAndInstall((event) => {
+  onProgress?.(0);
+
+  // Download first with progress reporting
+  await update.download((event) => {
     if (event.event === 'Started') {
       total = event.data.contentLength ?? 0;
       onProgress?.(0);
@@ -45,5 +49,10 @@ export async function installAppUpdate(
       onProgress?.(100);
     }
   });
+
+  // Switch UI to "Installing...", close overlay, and allow NSIS to close the main window cleanly
+  onProgress?.(null);
+  await invoke('prepare_for_update').catch(() => {});
+  await update.install();
   await relaunch();
 }
