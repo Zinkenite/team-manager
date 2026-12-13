@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter};
 
 use crate::blender_ipc::BlenderBridge;
@@ -22,6 +23,20 @@ const ALT_TAB_BRIDGE_SECONDS: i64 = 60;
 const REPO_ACTIVITY_WINDOW_SECS: u64 = 240;
 const FG_SAVE_GRACE_SECS: u64 = 3;
 
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateResumeState {
+    kind: String,
+    session_id: String,
+    project_id: Option<String>,
+    repo_identity: Option<String>,
+    app_name: String,
+    accumulated_seconds: i64,
+    since_check: i64,
+    saved_at_unix: i64,
+}
+
+#[derive(Debug, Clone)]
 struct ActiveSessionRuntime {
     session_id: String,
     project_id: String,
@@ -85,6 +100,8 @@ impl TrackerEngine {
         let repo_watcher = RepoWatcher::new();
         let watched_count = repo_watcher.sync_watched_repos(&db);
 
+        let mut initial_manual = None;
+        let mut initial_active_session = None;
         let mut initial_status = TrackerStatus::default();
         initial_status.is_paused = initial_paused;
         initial_status.watched_repos_count = watched_count;
@@ -94,17 +111,60 @@ impl TrackerEngine {
         }
         initial_status.unsynced_count = db.count_unsynced_sessions();
 
+        // Restore an active manual or automatic session checkpointed right before an in-app update
+        if let Ok(Some(raw)) = db.get_setting("resume_session_after_update") {
+            let _ = db.delete_setting("resume_session_after_update");
+            if let Ok(resume) = serde_json::from_str::<UpdateResumeState>(&raw) {
+                let age_ok = Utc::now().timestamp() - resume.saved_at_unix <= 600;
+                if age_ok && db.session_in_workspace(&resume.session_id) {
+                    if resume.kind == "manual" {
+                        let check = resume.since_check.clamp(0, 599);
+                        initial_manual = Some(ManualTimer {
+                            id: resume.session_id.clone(),
+                            seconds: resume.accumulated_seconds,
+                            since_check: check,
+                            last: Instant::now(),
+                        });
+                        initial_status.state = TrackerStateKind::Tracking;
+                        initial_status.active_app = Some("manual".to_string());
+                        initial_status.active_project_name = db.get_setting("team_name").ok().flatten();
+                        initial_status.active_session_id = Some(resume.session_id);
+                        initial_status.active_session_seconds = resume.accumulated_seconds;
+                        initial_status.manual_check_in = check;
+                        initial_status.status_reason = "Resumed manual session after update".to_string();
+                    } else if resume.kind == "auto" {
+                        if let (Some(pid), Some(repo_id)) = (resume.project_id, resume.repo_identity) {
+                            initial_active_session = Some(ActiveSessionRuntime {
+                                session_id: resume.session_id.clone(),
+                                project_id: pid,
+                                repo_identity: repo_id,
+                                app_name: resume.app_name.clone(),
+                                accumulated_seconds: resume.accumulated_seconds,
+                                seconds_since_db_flush: 0,
+                                unfocused_seconds: 0,
+                                credited_idle_seconds: 0,
+                            });
+                            initial_status.active_app = Some(resume.app_name);
+                            initial_status.active_session_id = Some(resume.session_id);
+                            initial_status.active_session_seconds = resume.accumulated_seconds;
+                            initial_status.status_reason = "Resumed session after update".to_string();
+                        }
+                    }
+                }
+            }
+        }
+
         Arc::new(Self {
             db,
             blender,
             repo_watcher,
             last_fg_tracking_at: Mutex::new(None),
             watch_sync_counter: Mutex::new(0),
-            manual: Mutex::new(None),
+            manual: Mutex::new(initial_manual),
             cached_repo: Mutex::new(None),
             paused: Mutex::new(initial_paused),
             status: Mutex::new(initial_status),
-            active_session: Mutex::new(None),
+            active_session: Mutex::new(initial_active_session),
             last_logged_state: Mutex::new(String::new()),
             last_tick_utc: Mutex::new(Utc::now()),
         })
@@ -261,6 +321,53 @@ impl TrackerEngine {
     pub fn shutdown(&self) {
         let _ = self.manual_action("stop", "", "");
         self.finalize_active_session(0);
+    }
+
+    /// Saves the currently running manual or automatic session so it resumes with
+    /// its accumulated duration immediately after an in-app update restarts HackTrack.
+    pub fn prepare_for_update_restart(&self) {
+        if let Ok(guard) = self.manual.lock() {
+            if let Some(ref t) = *guard {
+                let _ = self.db.update_active_session(&t.id, t.seconds);
+                let state = UpdateResumeState {
+                    kind: "manual".to_string(),
+                    session_id: t.id.clone(),
+                    project_id: None,
+                    repo_identity: None,
+                    app_name: "manual".to_string(),
+                    accumulated_seconds: t.seconds,
+                    since_check: t.since_check,
+                    saved_at_unix: Utc::now().timestamp(),
+                };
+                if let Ok(json) = serde_json::to_string(&state) {
+                    let _ = self.db.set_setting("resume_session_after_update", &json);
+                }
+                return;
+            }
+        }
+
+        if let Ok(guard) = self.active_session.lock() {
+            if let Some(ref s) = *guard {
+                let _ = self.db.update_active_session(&s.session_id, s.accumulated_seconds);
+                let state = UpdateResumeState {
+                    kind: "auto".to_string(),
+                    session_id: s.session_id.clone(),
+                    project_id: Some(s.project_id.clone()),
+                    repo_identity: Some(s.repo_identity.clone()),
+                    app_name: s.app_name.clone(),
+                    accumulated_seconds: s.accumulated_seconds,
+                    since_check: 0,
+                    saved_at_unix: Utc::now().timestamp(),
+                };
+                if let Ok(json) = serde_json::to_string(&state) {
+                    let _ = self.db.set_setting("resume_session_after_update", &json);
+                }
+            }
+        }
+    }
+
+    pub fn cancel_update_restart(&self) {
+        let _ = self.db.delete_setting("resume_session_after_update");
     }
 
     fn log_transition(
@@ -811,5 +918,89 @@ fn capitalize(s: &str) -> String {
     match chars.next() {
         None => String::new(),
         Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::blender_ipc::BlenderBridge;
+
+    fn setup_test_db() -> Arc<Database> {
+        let db = Arc::new(Database::open_in_memory().unwrap());
+        db.set_setting("team_id", "team-1").unwrap();
+        db.set_setting("team_name", "Test Studio").unwrap();
+        db.set_setting("user_id", "user-1").unwrap();
+        let proj = ApprovedProject {
+            id: "proj-1".to_string(),
+            name: "Studio Core".to_string(),
+            slug: "studio-core".to_string(),
+            color: "#10B981".to_string(),
+            weekly_target_hours: 20.0,
+            description: String::new(),
+            created_at: "2026-01-01T00:00:00Z".to_string(),
+            repos: Vec::new(),
+        };
+        db.sync_cloud_projects_to_local(&[proj], Some("team-1".to_string())).unwrap();
+        db
+    }
+
+    #[test]
+    fn update_resume_preserves_manual_and_auto_sessions() {
+        // 1. Manual session preserved across update restart
+        let db = setup_test_db();
+        let blender = BlenderBridge::new().unwrap();
+        let engine = TrackerEngine::new(Arc::clone(&db), Arc::clone(&blender));
+
+        let sid_manual = db.start_manual("user-1", "team-1").unwrap();
+        {
+            let mut m = engine.manual.lock().unwrap();
+            *m = Some(ManualTimer {
+                id: sid_manual.clone(),
+                seconds: 425,
+                since_check: 112,
+                last: Instant::now(),
+            });
+        }
+        engine.prepare_for_update_restart();
+        db.recover_crashed_sessions().unwrap();
+
+        let resumed_engine = TrackerEngine::new(Arc::clone(&db), Arc::clone(&blender));
+        let st = resumed_engine.get_status();
+        assert_eq!(st.active_app.as_deref(), Some("manual"));
+        assert_eq!(st.active_session_id.as_deref(), Some(sid_manual.as_str()));
+        assert_eq!(st.active_session_seconds, 425);
+        assert_eq!(st.manual_check_in, 112);
+
+        // 2. Auto session (godot) preserved across update restart
+        let db2 = setup_test_db();
+        let engine2 = TrackerEngine::new(Arc::clone(&db2), Arc::clone(&blender));
+        let proj = db2.list_projects().unwrap().into_iter().next().unwrap();
+        let sid_auto = db2
+            .start_auto_session(&proj, "github.com/org/repo", "godot")
+            .unwrap();
+        {
+            let mut a = engine2.active_session.lock().unwrap();
+            *a = Some(ActiveSessionRuntime {
+                session_id: sid_auto.clone(),
+                project_id: proj.id.clone(),
+                repo_identity: "github.com/org/repo".to_string(),
+                app_name: "godot".to_string(),
+                accumulated_seconds: 910,
+                seconds_since_db_flush: 5,
+                unfocused_seconds: 0,
+                credited_idle_seconds: 0,
+            });
+        }
+        engine2.prepare_for_update_restart();
+        db2.recover_crashed_sessions().unwrap();
+
+        let resumed_engine2 = TrackerEngine::new(Arc::clone(&db2), Arc::clone(&blender));
+        let st2 = resumed_engine2.get_status();
+        assert_eq!(st2.active_app.as_deref(), Some("godot"));
+        assert_eq!(st2.active_session_id.as_deref(), Some(sid_auto.as_str()));
+        assert_eq!(st2.active_session_seconds, 910);
+        let guard = resumed_engine2.active_session.lock().unwrap();
+        assert_eq!(guard.as_ref().unwrap().accumulated_seconds, 910);
     }
 }

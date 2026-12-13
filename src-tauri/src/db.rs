@@ -44,7 +44,18 @@ impl Database {
         Ok(db)
     }
 
-    fn migrate(&self) -> Result<(), String> {
+    #[cfg(test)]
+    pub fn open_in_memory() -> Result<Self, String> {
+        let conn = Connection::open_in_memory().map_err(|e| e.to_string())?;
+        let db = Self {
+            conn: Mutex::new(conn),
+            sync_needed: tokio::sync::Notify::new(),
+        };
+        db.migrate()?;
+        Ok(db)
+    }
+
+    pub(crate) fn migrate(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute_batch(
             r#"
@@ -291,19 +302,58 @@ impl Database {
     }
 
     /// Crash recovery: any session left in 'active' state from a previous ungraceful shutdown
-    /// is transitioned to 'recovered' so tracked time up to the last persisted heartbeat is never lost.
-    fn recover_crashed_sessions(&self) -> Result<(), String> {
+    /// is transitioned to 'recovered' so tracked time up to the last persisted heartbeat is never lost,
+    /// except an active session explicitly checkpointed right before an in-app update restart.
+    pub fn recover_crashed_sessions(&self) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        let recovered = conn
-            .execute(
-                "UPDATE time_sessions SET status = 'recovered' WHERE status = 'active' AND duration_seconds > 0",
+        let preserve_id: Option<String> = conn
+            .query_row(
+                "SELECT value FROM app_settings WHERE key = 'resume_session_after_update'",
                 [],
+                |row| row.get::<_, String>(0),
             )
-            .map_err(|e| e.to_string())?;
-        let _ = conn.execute(
-            "DELETE FROM time_sessions WHERE status = 'active' AND duration_seconds <= 0",
-            [],
-        );
+            .optional()
+            .map_err(|e| e.to_string())?
+            .and_then(|raw| serde_json::from_str::<serde_json::Value>(&raw).ok())
+            .and_then(|val| {
+                let sid = val.get("sessionId")?.as_str()?.to_string();
+                let saved_at = val.get("savedAtUnix")?.as_i64()?;
+                if Utc::now().timestamp() - saved_at <= 600 {
+                    Some(sid)
+                } else {
+                    None
+                }
+            });
+
+        let recovered = if let Some(ref keep_id) = preserve_id {
+            let n = conn
+                .execute(
+                    "UPDATE time_sessions SET status = 'recovered' WHERE status = 'active' AND duration_seconds > 0 AND id <> ?1",
+                    params![keep_id],
+                )
+                .map_err(|e| e.to_string())?;
+            let _ = conn.execute(
+                "DELETE FROM time_sessions WHERE status = 'active' AND duration_seconds <= 0 AND id <> ?1",
+                params![keep_id],
+            );
+            n
+        } else {
+            let _ = conn.execute(
+                "DELETE FROM app_settings WHERE key = 'resume_session_after_update'",
+                [],
+            );
+            let n = conn
+                .execute(
+                    "UPDATE time_sessions SET status = 'recovered' WHERE status = 'active' AND duration_seconds > 0",
+                    [],
+                )
+                .map_err(|e| e.to_string())?;
+            let _ = conn.execute(
+                "DELETE FROM time_sessions WHERE status = 'active' AND duration_seconds <= 0",
+                [],
+            );
+            n
+        };
         if recovered > 0 {
             let now = Utc::now().to_rfc3339();
             let _ = conn.execute(

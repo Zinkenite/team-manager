@@ -1,7 +1,6 @@
 import { creditedEntries, daySeconds, rangeStart } from '../lib/format';
-import { useMemo, useState } from 'react';
+import { useMemo } from 'react';
 import {
-  Activity,
   ArrowUpRight,
   Bug,
   CheckSquare,
@@ -25,7 +24,7 @@ import type {
 } from '../types';
 import { formatTimer, formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
 import { formatRelativeTime, matchCommitToUserId } from '../lib/gitMatch';
-import { UserAvatar } from '../components/UserAvatar';
+import { getAvatarPalette, UserAvatar } from '../components/UserAvatar';
 
 interface DashboardViewProps {
   status: TrackerStatus;
@@ -63,14 +62,6 @@ const PRIORITY_DOT: Record<StudioTask['priority'], string> = {
   low: 'bg-zinc-500',
 };
 
-function classifyTool(appName: string): 'godot' | 'blender' | 'workspace' | 'manual' {
-  const lower = appName.toLowerCase();
-  if (lower.includes('godot')) return 'godot';
-  if (lower.includes('blender')) return 'blender';
-  if (lower.includes('workspace') || lower.includes('repo')) return 'workspace';
-  return 'manual';
-}
-
 export function DashboardView({
   status,
   settings,
@@ -85,8 +76,6 @@ export function DashboardView({
   gitCommits,
   onNavigate,
 }: DashboardViewProps) {
-  const [chartScope, setChartScope] = useState<'team' | 'me'>('team');
-
   const myUserId = settings.userId || 'local';
   const myDisplayName = settings.userDisplayName || 'You';
   const weeklyTarget = settings.weeklyTargetHours || 20;
@@ -107,54 +96,50 @@ export function DashboardView({
 
   const myTargetPct = Math.min(100, Math.round((myWeekSecs / 3600 / weeklyTarget) * 100));
 
-  // Tool split across team (7d)
-  const toolTotals = useMemo(() => {
-    let godot = 0;
-    let blender = 0;
-    let workspace = 0;
-    let manual = 0;
-    for (const e of weekEntries) {
-      const tool = classifyTool(e.appName);
-      if (tool === 'godot') godot += e.durationSeconds;
-      else if (tool === 'blender') blender += e.durationSeconds;
-      else if (tool === 'workspace') workspace += e.durationSeconds;
-      else manual += e.durationSeconds;
+  // Team members list with their consistent avatar colors for the stacked chart
+  const chartMembers = useMemo(() => {
+    const map = new Map<string, { userId: string; name: string; color: string; textClass: string }>();
+    const addMember = (userId: string, name: string) => {
+      if (!userId || map.has(userId)) return;
+      const palette = getAvatarPalette(name);
+      map.set(userId, { userId, name, color: palette.dot, textClass: palette.text });
+    };
+    for (const m of roster) {
+      addMember(m.userId, m.displayName);
     }
-    const total = godot + blender + workspace + manual;
-    return { godot, blender, workspace, manual, total };
-  }, [weekEntries]);
+    for (const e of weekEntries) {
+      addMember(e.userId, e.userName || 'Teammate');
+    }
+    if (map.size === 0) {
+      addMember(myUserId, myDisplayName);
+    }
+    return Array.from(map.values());
+  }, [roster, weekEntries, myUserId, myDisplayName]);
 
-  // 7-day stacked bar data (Team vs Me)
+  // 7-day daily work total data stacked by team member
   const last7Days = useMemo(() => {
-    const sourceEntries =
-      chartScope === 'me'
-        ? weekEntries.filter((e) => e.userId === myUserId)
-        : weekEntries;
-
     return Array.from({ length: 7 }, (_, idx) => {
       const d = new Date();
       d.setDate(d.getDate() - (6 - idx));
       const key = d.toDateString();
       const label = d.toLocaleDateString(undefined, { weekday: 'short' });
 
-      let godot = 0;
-      let blender = 0;
-      let workspace = 0;
-      let manual = 0;
-      for (const e of sourceEntries) {
-        const seconds = daySeconds(e,d);
+      const byUser = new Map<string, number>();
+      let total = 0;
+      for (const e of weekEntries) {
+        const seconds = daySeconds(e, d);
         if (!seconds) continue;
-        const tool = classifyTool(e.appName);
-        if (tool === 'godot') godot += seconds;
-        else if (tool === 'blender') blender += seconds;
-        else if (tool === 'workspace') workspace += seconds;
-        else manual += seconds;
+        byUser.set(e.userId, (byUser.get(e.userId) ?? 0) + seconds);
+        total += seconds;
       }
 
-      const total = godot + blender + workspace + manual;
-      return { key, label, godot, blender, workspace, manual, total };
+      const segments = chartMembers
+        .map((m) => ({ ...m, seconds: byUser.get(m.userId) ?? 0 }))
+        .filter((seg) => seg.seconds > 0);
+
+      return { key, label, segments, total };
     });
-  }, [weekEntries, chartScope, myUserId]);
+  }, [weekEntries, chartMembers]);
 
   const maxDaySecs = Math.max(3600, ...last7Days.map((d) => d.total));
 
@@ -363,7 +348,7 @@ export function DashboardView({
       )}
 
       {/* KPI Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 shrink-0">
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
         {/* 1. Team Hours (7d) */}
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3">
           <div className="flex items-center justify-between text-xs text-[#779384]">
@@ -389,66 +374,7 @@ export function DashboardView({
           </div>
         </div>
 
-        {/* 2. Tool Split (7d) */}
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3">
-          <div className="flex items-center justify-between text-xs text-[#779384]">
-            <span>Tool Split (7d)</span>
-            <Activity className="w-4 h-4 text-emerald-400" />
-          </div>
-          <div className="mt-2 flex items-baseline gap-3 flex-wrap">
-            <div className="flex items-baseline gap-1">
-              <span className="text-base font-mono font-semibold text-sky-300">
-                {formatHoursDecimal(toolTotals.godot)}h
-              </span>
-              <span className="text-[10px] text-[#6C8879]">Godot</span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-base font-mono font-semibold text-amber-300">
-                {formatHoursDecimal(toolTotals.blender)}h
-              </span>
-              <span className="text-[10px] text-[#6C8879]">Blender</span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-base font-mono font-semibold text-violet-300">
-                {formatHoursDecimal(toolTotals.workspace)}h
-              </span>
-              <span className="text-[10px] text-[#6C8879]">Workspace</span>
-            </div>
-            <div className="flex items-baseline gap-1">
-              <span className="text-base font-mono font-semibold text-emerald-300">
-                {formatHoursDecimal(toolTotals.manual)}h
-              </span>
-              <span className="text-[10px] text-[#6C8879]">Manual</span>
-            </div>
-          </div>
-          <div className="mt-2.5 h-2 rounded-[2px] bg-[#16241C] overflow-hidden flex">
-            {toolTotals.total > 0 && (
-              <>
-                <div
-                  className="h-full bg-sky-400 transition-all"
-                  style={{ width: `${(toolTotals.godot / toolTotals.total) * 100}%` }}
-                />
-                <div
-                  className="h-full bg-amber-400 transition-all"
-                  style={{ width: `${(toolTotals.blender / toolTotals.total) * 100}%` }}
-                />
-                <div
-                  className="h-full bg-violet-400 transition-all"
-                  style={{ width: `${(toolTotals.workspace / toolTotals.total) * 100}%` }}
-                />
-                <div
-                  className="h-full bg-emerald-400 transition-all"
-                  style={{ width: `${(toolTotals.manual / toolTotals.total) * 100}%` }}
-                />
-              </>
-            )}
-          </div>
-          <div className="mt-1.5 text-[11px] text-[#6C8879]">
-            Combined across all teammates
-          </div>
-        </div>
-
-        {/* 3. Tasks Progress */}
+        {/* 2. Tasks Progress */}
         <button
           type="button"
           onClick={() => onNavigate('tasks')}
@@ -520,100 +446,61 @@ export function DashboardView({
             <div>
               <h2 className="text-sm font-semibold text-white">7-Day Activity</h2>
               <p className="text-xs text-[#708C7D]">
-                {chartScope === 'team'
-                  ? 'Combined daily hours across all teammates'
-                  : 'Your personal daily hours'}
+                Daily work hours split by team member
               </p>
             </div>
-            <div className="flex items-center gap-3">
-              <div className="hidden sm:flex items-center gap-2.5 text-[11px] text-[#809C8D]">
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-[2px] bg-sky-400" /> Godot
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#809C8D]">
+              {chartMembers.map((m) => (
+                <span key={m.userId} className="flex items-center gap-1.5">
+                  <span
+                    className="w-2 h-2 rounded-[2px] shrink-0"
+                    style={{ backgroundColor: m.color }}
+                  />
+                  <span className="truncate max-w-[100px]">{m.name}</span>
                 </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-[2px] bg-amber-400" /> Blender
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-[2px] bg-violet-400" /> Workspace
-                </span>
-                <span className="flex items-center gap-1">
-                  <span className="w-2 h-2 rounded-[2px] bg-emerald-400" /> Manual
-                </span>
-              </div>
-              <div className="h-7 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
-                <button
-                  type="button"
-                  onClick={() => setChartScope('team')}
-                  className={`h-6 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
-                    chartScope === 'team'
-                      ? 'ht-seg-active'
-                      : 'text-[#779384] hover:text-white border border-transparent'
-                  }`}
-                >
-                  Team
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setChartScope('me')}
-                  className={`h-6 px-2.5 rounded-md text-xs cursor-pointer transition-colors ${
-                    chartScope === 'me'
-                      ? 'ht-seg-active'
-                      : 'text-[#779384] hover:text-white border border-transparent'
-                  }`}
-                >
-                  Me
-                </button>
-              </div>
+              ))}
             </div>
           </div>
 
           <div className="grid grid-cols-7 gap-3 items-end flex-1 min-h-[120px] pt-2">
             {last7Days.map((day) => {
               const totalPct = day.total > 0 ? Math.max(6, Math.round((day.total / maxDaySecs) * 100)) : 0;
-              const godotShare = day.total > 0 ? (day.godot / day.total) * 100 : 0;
-              const blenderShare = day.total > 0 ? (day.blender / day.total) * 100 : 0;
-              const workspaceShare = day.total > 0 ? (day.workspace / day.total) * 100 : 0;
-              const manualShare = day.total > 0 ? (day.manual / day.total) * 100 : 0;
 
               return (
                 <div
                   key={day.key}
                   className="group relative flex flex-col items-center gap-2 h-full justify-end"
                 >
-                  {/* Custom dark-emerald breakdown tooltip */}
-                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 w-36 rounded-lg bg-[#111C16] border border-[#2A4C3B] shadow-[0_10px_28px_rgba(0,0,0,0.75)] px-2.5 py-2 text-[11px]">
-                    <div className="flex items-center justify-between font-medium text-white border-b border-[#1D3127] pb-1 mb-1">
+                  {/* Custom dark-emerald teammate breakdown tooltip */}
+                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 min-w-[144px] rounded-lg bg-[#111C16] border border-[#2A4C3B] shadow-[0_10px_28px_rgba(0,0,0,0.75)] px-2.5 py-2 text-[11px]">
+                    <div
+                      className={`flex items-center justify-between gap-3 font-medium text-white ${
+                        day.segments.length > 0 ? 'border-b border-[#1D3127] pb-1 mb-1' : ''
+                      }`}
+                    >
                       <span>{day.label}</span>
                       <span className="font-mono text-[#6EE7B7]">
                         {day.total > 0 ? formatDurationShort(day.total) : '0m'}
                       </span>
                     </div>
-                    <div className="space-y-0.5 text-[10px] text-[#9BB5A7]">
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> Godot
-                        </span>
-                        <span className="font-mono text-sky-300">{formatDurationShort(day.godot)}</span>
+                    {day.segments.length > 0 && (
+                      <div className="space-y-0.5 text-[10px] text-[#9BB5A7]">
+                        {day.segments.map((seg) => (
+                          <div key={seg.userId} className="flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-1.5 min-w-0">
+                              <span
+                                className="w-1.5 h-1.5 rounded-full shrink-0"
+                                style={{ backgroundColor: seg.color }}
+                              />
+                              <span className="truncate max-w-[80px]">{seg.name}</span>
+                            </span>
+                            <span className={`font-mono shrink-0 ${seg.textClass}`}>
+                              {formatDurationShort(seg.seconds)}
+                            </span>
+                          </div>
+                        ))}
                       </div>
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Blender
-                        </span>
-                        <span className="font-mono text-amber-300">{formatDurationShort(day.blender)}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-violet-400" /> Workspace
-                        </span>
-                        <span className="font-mono text-violet-300">{formatDurationShort(day.workspace)}</span>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <span className="flex items-center gap-1.5">
-                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Manual
-                        </span>
-                        <span className="font-mono text-emerald-300">{formatDurationShort(day.manual)}</span>
-                      </div>
-                    </div>
+                    )}
                   </div>
 
                   <span className="text-[10px] font-mono tabular-nums text-[#809C8D] group-hover:text-white transition-colors">
@@ -625,27 +512,16 @@ export function DashboardView({
                         className="w-full flex flex-col-reverse rounded-[2px] overflow-hidden transition-all"
                         style={{ height: `${totalPct}%` }}
                       >
-                        {day.godot > 0 && (
-                          <div className="w-full bg-sky-400" style={{ height: `${godotShare}%` }} />
-                        )}
-                        {day.blender > 0 && (
+                        {day.segments.map((seg) => (
                           <div
-                            className="w-full bg-amber-400"
-                            style={{ height: `${blenderShare}%` }}
+                            key={seg.userId}
+                            className="w-full"
+                            style={{
+                              height: `${(seg.seconds / day.total) * 100}%`,
+                              backgroundColor: seg.color,
+                            }}
                           />
-                        )}
-                        {day.workspace > 0 && (
-                          <div
-                            className="w-full bg-violet-400"
-                            style={{ height: `${workspaceShare}%` }}
-                          />
-                        )}
-                        {day.manual > 0 && (
-                          <div
-                            className="w-full bg-emerald-400"
-                            style={{ height: `${manualShare}%` }}
-                          />
-                        )}
+                        ))}
                       </div>
                     )}
                   </div>

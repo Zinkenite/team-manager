@@ -41,10 +41,13 @@ async fn install_app_update(
     let _ = progress.send(None);
     let engine = webview.state::<Arc<TrackerEngine>>().inner().clone();
     tauri::async_runtime::spawn_blocking(move || {
-        engine.shutdown();
+        engine.prepare_for_update_restart();
         ALLOW_CLOSE_FOR_UPDATE.store(true, Ordering::SeqCst);
         let result = update.install(bytes);
         ALLOW_CLOSE_FOR_UPDATE.store(false, Ordering::SeqCst);
+        if result.is_err() {
+            engine.cancel_update_restart();
+        }
         result.map_err(|err| err.to_string())
     })
     .await
