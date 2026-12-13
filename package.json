@@ -1,7 +1,7 @@
 {
   "name": "hacktrack",
   "private": true,
-  "version": "0.10.17",
+  "version": "0.10.18",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -11,6 +11,7 @@
     "tauri": "tauri"
   },
   "dependencies": {
+    "@huggingface/transformers": "^4.3.2",
     "@supabase/supabase-js": "^2.49.4",
     "@tauri-apps/api": "^2.5.0",
     "@tauri-apps/plugin-autostart": "^2.2.0",

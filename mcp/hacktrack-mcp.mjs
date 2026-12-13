@@ -165,7 +165,7 @@ const TOOLS = [
   {
     name: 'list_tasks',
     description:
-      'List all boards and tasks in the active HackTrack workspace with optional status, assignee, or priority filters.',
+      'List all boards and tasks in the active HackTrack workspace, including linked local file_paths (with labels & notes) and attachments, with optional status, assignee, or priority filters.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -188,12 +188,17 @@ const TOOLS = [
         priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
         assignee: { type: 'string', description: 'Teammate display name or All' },
         board_id: { type: 'string', description: 'Optional board UUID (defaults to first board)' },
+        file_paths: {
+          type: 'array',
+          description: 'Optional array of linked file/folder paths ({ path, kind: "file"|"folder", label, notes })',
+          items: { type: 'object' },
+        },
       },
     },
   },
   {
     name: 'update_task',
-    description: 'Update an existing HackTrack task (status, priority, title, description, assignee).',
+    description: 'Update an existing HackTrack task (status, priority, title, description, assignee, file_paths).',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -204,6 +209,11 @@ const TOOLS = [
         status: { type: 'string' },
         priority: { type: 'string', enum: ['urgent', 'high', 'medium', 'low'] },
         assignee: { type: 'string' },
+        file_paths: {
+          type: 'array',
+          description: 'Replace linked file/folder paths ({ id, path, kind: "file"|"folder", label, notes })',
+          items: { type: 'object' },
+        },
       },
     },
   },
@@ -381,6 +391,18 @@ async function handleToolCall(name, args = {}) {
         );
         boardId = boardsRes.data?.[0]?.id ?? null;
       }
+      const normalizeFilePaths = (raw) =>
+        Array.isArray(raw)
+          ? raw
+              .filter((x) => x && typeof x.path === 'string' && x.path.trim())
+              .map((x) => ({
+                id: x.id || crypto.randomUUID(),
+                path: String(x.path).trim(),
+                kind: x.kind === 'folder' ? 'folder' : 'file',
+                label: String(x.label || x.path).trim(),
+                notes: String(x.notes || ''),
+              }))
+          : [];
       const row = {
         id: crypto.randomUUID(),
         team_id: cfg.teamId,
@@ -393,6 +415,8 @@ async function handleToolCall(name, args = {}) {
         estimated_hours: 0,
         tracked_seconds: 0,
         subtasks: [],
+        attachments: [],
+        file_paths: normalizeFilePaths(args.file_paths),
         github_pr_url: '',
         created_by: cfg.userId,
         updated_at: new Date().toISOString(),
@@ -412,6 +436,17 @@ async function handleToolCall(name, args = {}) {
       if (args.status !== undefined) patch.status = String(args.status);
       if (args.priority !== undefined) patch.priority = String(args.priority);
       if (args.assignee !== undefined) patch.assignee_name = String(args.assignee);
+      if (args.file_paths !== undefined && Array.isArray(args.file_paths)) {
+        patch.file_paths = args.file_paths
+          .filter((x) => x && typeof x.path === 'string' && x.path.trim())
+          .map((x) => ({
+            id: x.id || crypto.randomUUID(),
+            path: String(x.path).trim(),
+            kind: x.kind === 'folder' ? 'folder' : 'file',
+            label: String(x.label || x.path).trim(),
+            notes: String(x.notes || ''),
+          }));
+      }
       const res = await supabaseJson(`/rest/v1/tasks?id=eq.${encodeURIComponent(args.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
@@ -679,7 +714,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.17' },
+          serverInfo: { name: 'hacktrack', version: '0.10.18' },
         },
       });
     } else if (method === 'ping') {

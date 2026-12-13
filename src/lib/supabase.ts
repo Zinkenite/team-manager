@@ -802,6 +802,7 @@ export function toStudioTask(row: Record<string, unknown>): StudioTask {
     trackedSeconds: Number(row.tracked_seconds ?? 0),
     subtasks: Array.isArray(row.subtasks) ? row.subtasks : [],
     attachments: Array.isArray(row.attachments) ? row.attachments : [],
+    filePaths: Array.isArray(row.file_paths) ? row.file_paths : [],
     githubPrUrl: String(row.github_pr_url ?? ''),
     createdAt: String(row.created_at),
   };
@@ -888,6 +889,7 @@ export async function pushCloudTask(
     tracked_seconds: task.trackedSeconds,
     subtasks: task.subtasks,
     attachments: task.attachments ?? [],
+    file_paths: task.filePaths ?? [],
     github_pr_url: task.githubPrUrl,
   });
   return saveChanges(client,'tasks',record(task),previous && record(previous));

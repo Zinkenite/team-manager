@@ -22,6 +22,10 @@
     user-select: text;
   }
 
+  textarea {
+    resize: none;
+  }
+
   button:focus,
   input:focus,
   textarea:focus,

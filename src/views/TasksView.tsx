@@ -1,15 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { open as openDialog } from '@tauri-apps/plugin-dialog';
 import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
+  Check,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
+  Copy,
   ExternalLink,
+  FileCode,
   Flag,
+  Folder,
+  FolderOpen,
   GitPullRequest,
   GripVertical,
   ImagePlus,
@@ -30,6 +36,7 @@ import type {
   StudioTask,
   TaskAttachment,
   TaskBoard,
+  TaskFilePath,
   TeamMemberProfile,
 } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
@@ -40,6 +47,7 @@ import { StudioAudio, StudioFile, StudioImage } from '../components/StudioImage'
 import type { ContextMenuState } from '../components/ContextMenu';
 import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
 import { formatDurationShort, formatShortDateTime } from '../lib/format';
+import { api, isTauriRuntime } from '../lib/tauri';
 import {
   isAudioFile,
   isBlendFile,
@@ -144,6 +152,10 @@ export function TasksView({
   const [uploadingTaskMedia, setUploadingTaskMedia] = useState(false);
   const [dragOverTaskModal, setDragOverTaskModal] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [newPathKind, setNewPathKind] = useState<'file' | 'folder'>('file');
+  const [newPathValue, setNewPathValue] = useState('');
+  const [newPathLabel, setNewPathLabel] = useState('');
+  const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
   const taskFileInputRef = useRef<HTMLInputElement>(null);
 
@@ -158,6 +170,8 @@ export function TasksView({
     setSubtaskDraft('');
     setConfirmDeleteTask(false);
     setAttachmentError(null);
+    setNewPathValue('');
+    setNewPathLabel('');
   }, [inspectedTask?.id]);
 
   // Keep draft inputs in sync if updated externally while user isn't actively editing them
@@ -412,6 +426,7 @@ export function TasksView({
       trackedSeconds: 0,
       subtasks: [],
       attachments: [],
+      filePaths: [],
       githubPrUrl: '',
       createdAt: '',
     });
@@ -520,6 +535,73 @@ export function TasksView({
     await onSaveTask({
       ...inspectedTask,
       attachments: (inspectedTask.attachments ?? []).filter((a) => a.id !== attachmentId),
+    });
+  };
+
+  const basenameOf = (rawPath: string) => {
+    const parts = rawPath.split(/[\\/]+/).filter(Boolean);
+    return parts[parts.length - 1] ?? rawPath;
+  };
+
+  const addFilePaths = async (entries: Array<{ path: string; kind: 'file' | 'folder'; label?: string }>) => {
+    if (!inspectedTask || entries.length === 0) return;
+    const existing = inspectedTask.filePaths ?? [];
+    const additions: TaskFilePath[] = [];
+    for (const entry of entries) {
+      const cleanPath = entry.path.trim();
+      if (!cleanPath) continue;
+      const cleanLabel = (entry.label ?? '').trim() || basenameOf(cleanPath);
+      additions.push({
+        id: crypto.randomUUID(),
+        path: cleanPath,
+        kind: entry.kind,
+        label: cleanLabel,
+        notes: '',
+      });
+    }
+    if (additions.length === 0) return;
+    await onSaveTask({
+      ...inspectedTask,
+      filePaths: [...existing, ...additions],
+    });
+  };
+
+  const pickNativePaths = async (kind: 'file' | 'folder') => {
+    if (!isTauriRuntime() || !inspectedTask) return;
+    const picked = await openDialog({
+      multiple: true,
+      directory: kind === 'folder',
+      title: kind === 'folder' ? 'Link Folder(s) to Task' : 'Link File(s) to Task',
+    });
+    if (!picked) return;
+    const list = Array.isArray(picked) ? picked : [picked];
+    await addFilePaths(list.map((p) => ({ path: p, kind })));
+  };
+
+  const handleAddManualPath = async () => {
+    if (!inspectedTask || !newPathValue.trim()) return;
+    const path = newPathValue.trim();
+    const label = newPathLabel.trim();
+    setNewPathValue('');
+    setNewPathLabel('');
+    await addFilePaths([{ path, kind: newPathKind, label }]);
+  };
+
+  const updateTaskFilePath = async (id: string, patch: Partial<TaskFilePath>) => {
+    if (!inspectedTask) return;
+    await onSaveTask({
+      ...inspectedTask,
+      filePaths: (inspectedTask.filePaths ?? []).map((fp) =>
+        fp.id === id ? { ...fp, ...patch } : fp
+      ),
+    });
+  };
+
+  const removeTaskFilePath = async (id: string) => {
+    if (!inspectedTask) return;
+    await onSaveTask({
+      ...inspectedTask,
+      filePaths: (inspectedTask.filePaths ?? []).filter((fp) => fp.id !== id),
     });
   };
 
@@ -1087,6 +1169,15 @@ export function TasksView({
                                       {task.attachments!.length}
                                     </span>
                                   )}
+                                  {(task.filePaths?.length ?? 0) > 0 && (
+                                    <span
+                                      title={`${task.filePaths!.length} linked file/folder path(s)`}
+                                      className="inline-flex items-center gap-0.5 font-mono text-sky-300"
+                                    >
+                                      <Folder className="w-2.5 h-2.5" />
+                                      {task.filePaths!.length}
+                                    </span>
+                                  )}
                                   {task.githubPrUrl && (
                                     <GitPullRequest className="w-3 h-3 text-emerald-400" />
                                   )}
@@ -1390,6 +1481,193 @@ export function TasksView({
                             )}
                           </div>
                         )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Linked Files & Folders (for team + MCP context) */}
+                  {(() => {
+                    const linkedPaths = inspectedTask.filePaths ?? [];
+                    return (
+                      <div className="space-y-2.5 pt-1 border-t border-[rgba(110,231,183,0.08)]">
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#617D6E]">
+                            <FolderOpen className="w-3.5 h-3.5 text-sky-300" />
+                            Linked Files &amp; Folders ({linkedPaths.length})
+                          </span>
+                          {isTauriRuntime() && (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => void pickNativePaths('file')}
+                                className="h-7 px-2.5 rounded-md bg-[#14231B] hover:bg-[#1B3126] border border-[rgba(110,231,183,0.18)] text-[11px] text-[#A7F3D0] inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                File
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => void pickNativePaths('folder')}
+                                className="h-7 px-2.5 rounded-md bg-[#14231B] hover:bg-[#1B3126] border border-[rgba(110,231,183,0.18)] text-[11px] text-sky-200 inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <Plus className="w-3 h-3" />
+                                Folder
+                              </button>
+                            </div>
+                          )}
+                        </div>
+
+                        {linkedPaths.length > 0 && (
+                          <div className="space-y-2">
+                            {linkedPaths.map((fp) => {
+                              const openTarget =
+                                fp.kind === 'folder'
+                                  ? fp.path
+                                  : fp.path.replace(/[\\/][^\\/]+$/, '') || fp.path;
+                              return (
+                                <div
+                                  key={fp.id}
+                                  className="rounded-lg bg-[#0A130F] border border-[#20382B] p-2.5 space-y-1.5"
+                                >
+                                  <div className="flex items-center gap-2">
+                                    {fp.kind === 'folder' ? (
+                                      <Folder className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                                    ) : (
+                                      <FileCode className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                                    )}
+                                    <input
+                                      key={fp.id + '-label-' + fp.label}
+                                      type="text"
+                                      defaultValue={fp.label}
+                                      onBlur={(e) => {
+                                        const next = e.target.value.trim();
+                                        if (next && next !== fp.label) {
+                                          void updateTaskFilePath(fp.id, { label: next });
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') e.currentTarget.blur();
+                                      }}
+                                      placeholder="Name / label for this file or folder..."
+                                      className="flex-1 min-w-0 bg-transparent text-xs font-medium text-white rounded px-1.5 py-0.5 border border-transparent hover:border-[#243E30] focus:border-[#10B981]/50 focus:bg-[#070D0A] focus:outline-none"
+                                    />
+                                    <button
+                                      type="button"
+                                      title="Copy path"
+                                      onClick={() => {
+                                        void navigator.clipboard.writeText(fp.path);
+                                        setCopiedPathId(fp.id);
+                                        setTimeout(() => {
+                                          setCopiedPathId((curr) => (curr === fp.id ? null : curr));
+                                        }, 1500);
+                                      }}
+                                      className="p-1 rounded text-[#6E8A7B] hover:text-[#A7F3D0] hover:bg-[#14251C] cursor-pointer"
+                                    >
+                                      {copiedPathId === fp.id ? (
+                                        <Check className="w-3.5 h-3.5 text-[#34D399]" />
+                                      ) : (
+                                        <Copy className="w-3.5 h-3.5" />
+                                      )}
+                                    </button>
+                                    {isTauriRuntime() && (
+                                      <button
+                                        type="button"
+                                        title="Open in Explorer"
+                                        onClick={() => void api.openFolderInExplorer(openTarget)}
+                                        className="p-1 rounded text-[#6E8A7B] hover:text-sky-300 hover:bg-[#14251C] cursor-pointer"
+                                      >
+                                        <FolderOpen className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                    <button
+                                      type="button"
+                                      title="Remove linked path"
+                                      onClick={() => void removeTaskFilePath(fp.id)}
+                                      className="p-1 rounded text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+
+                                  <div className="text-[11px] font-mono text-[#7C9A8A] break-all pl-5 select-text">
+                                    {fp.path}
+                                  </div>
+
+                                  <div className="pl-5">
+                                    <input
+                                      key={fp.id + '-notes-' + (fp.notes ?? '')}
+                                      type="text"
+                                      defaultValue={fp.notes ?? ''}
+                                      onBlur={(e) => {
+                                        const next = e.target.value.trim();
+                                        if (next !== (fp.notes ?? '')) {
+                                          void updateTaskFilePath(fp.id, { notes: next });
+                                        }
+                                      }}
+                                      onKeyDown={(e) => {
+                                        if (e.key === 'Enter') e.currentTarget.blur();
+                                      }}
+                                      placeholder="Describe what this file/folder is or how it relates to the task..."
+                                      className="w-full bg-[#070D0A] border border-[#192D23] focus:border-[#10B981]/50 rounded px-2 py-1 text-[11px] text-[#CBE2D6] placeholder-[#486355] focus:outline-none"
+                                    />
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        )}
+
+                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setNewPathKind((k) => (k === 'file' ? 'folder' : 'file'))
+                            }
+                            title="Click to toggle File / Folder"
+                            className="h-8 px-2.5 rounded-lg bg-[#101C16] border border-[#243B2F] text-[11px] font-mono text-[#A7F3D0] inline-flex items-center gap-1.5 cursor-pointer shrink-0 hover:border-[#34D399]/50"
+                          >
+                            {newPathKind === 'folder' ? (
+                              <Folder className="w-3 h-3 text-sky-300" />
+                            ) : (
+                              <FileCode className="w-3 h-3 text-[#34D399]" />
+                            )}
+                            <span>{newPathKind}</span>
+                          </button>
+                          <input
+                            type="text"
+                            value={newPathValue}
+                            onChange={(e) => setNewPathValue(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleAddManualPath();
+                              }
+                            }}
+                            placeholder="Paste file or folder path..."
+                            className="flex-1 min-w-[160px] h-8 rounded-lg ht-input px-2.5 text-xs font-mono text-white placeholder-[#486355]"
+                          />
+                          <input
+                            type="text"
+                            value={newPathLabel}
+                            onChange={(e) => setNewPathLabel(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleAddManualPath();
+                              }
+                            }}
+                            placeholder="Name / what is it?"
+                            className="w-40 h-8 rounded-lg ht-input px-2.5 text-xs text-white placeholder-[#486355]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleAddManualPath()}
+                            disabled={!newPathValue.trim()}
+                            className="h-8 px-3 rounded-lg bg-[#1A2E24] hover:bg-[#234031] disabled:opacity-40 text-xs font-medium text-[#D8EDE2] cursor-pointer"
+                          >
+                            Add
+                          </button>
+                        </div>
                       </div>
                     );
                   })()}

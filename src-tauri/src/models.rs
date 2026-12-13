@@ -251,6 +251,17 @@ pub struct TaskAttachment {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TaskFilePath {
+    pub id: String,
+    pub path: String,
+    pub kind: String, // file | folder
+    pub label: String,
+    #[serde(default)]
+    pub notes: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BoardColumn {
     pub id: String,
     pub title: String,
@@ -285,6 +296,8 @@ pub struct StudioTask {
     pub subtasks: Vec<TaskSubtask>,
     #[serde(default)]
     pub attachments: Vec<TaskAttachment>,
+    #[serde(default)]
+    pub file_paths: Vec<TaskFilePath>,
     pub github_pr_url: String,
     pub created_at: String,
 }

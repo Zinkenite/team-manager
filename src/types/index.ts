@@ -178,6 +178,14 @@ export interface TaskAttachment {
   createdAt: string;
 }
 
+export interface TaskFilePath {
+  id: string;
+  path: string;
+  kind: 'file' | 'folder';
+  label: string;
+  notes?: string;
+}
+
 export interface BoardColumn {
   id: string;
   title: string;
@@ -207,6 +215,7 @@ export interface StudioTask {
   trackedSeconds: number;
   subtasks: TaskSubtask[];
   attachments?: TaskAttachment[];
+  filePaths?: TaskFilePath[];
   githubPrUrl: string;
   createdAt: string;
 }

@@ -8,6 +8,7 @@ import { UpdateBanner } from './components/UpdateBanner';
 import { CommandPalette } from './components/CommandPalette';
 import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
 import { StillWorkingPopup } from './components/StillWorkingPopup';
+import { VoiceDictationOverlay } from './components/VoiceDictationOverlay';
 import { TrackerView } from './views/TrackerView';
 import { DashboardView } from './views/DashboardView';
 const TasksView = lazy(() => import('./views/TasksView').then(m => ({ default: m.TasksView })));
@@ -1627,6 +1628,7 @@ export function App() {
       trackedSeconds: 0,
       subtasks: [],
       attachments: [],
+      filePaths: [],
       githubPrUrl: '',
       createdAt: new Date().toISOString(),
     };
@@ -2296,6 +2298,8 @@ export function App() {
       />
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
+
+      <VoiceDictationOverlay onToast={showToast} />
 
       {!isTauriRuntime() && (
         <StillWorkingPopup
