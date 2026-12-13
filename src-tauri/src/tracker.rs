@@ -15,6 +15,10 @@ use crate::windows_monitor::{
     is_blender_exe, is_godot_exe,
 };
 
+/// Brief alt-tabs (checking docs, HackTrack Chat/Bugs, references) up to 60s are
+/// bridged smoothly when the user returns to Godot/Blender.
+const ALT_TAB_BRIDGE_SECONDS: i64 = 60;
+
 struct ActiveSessionRuntime {
     session_id: String,
     project_id: String,
@@ -24,6 +28,9 @@ struct ActiveSessionRuntime {
     accumulated_seconds: i64,
     seconds_since_db_flush: i64,
     unfocused_seconds: i64,
+    /// Tracks ONLY the idle seconds that were actually credited to `accumulated_seconds`,
+    /// preventing over-trimming when the user alt-tabs and then goes AFK.
+    credited_idle_seconds: i64,
 }
 
 enum EvaluatedActivity {
@@ -49,6 +56,7 @@ pub struct TrackerEngine {
     status: Mutex<TrackerStatus>,
     active_session: Mutex<Option<ActiveSessionRuntime>>,
     last_logged_state: Mutex<String>,
+    last_tick_utc: Mutex<DateTime<Utc>>,
 }
 
 impl TrackerEngine {
@@ -75,6 +83,7 @@ impl TrackerEngine {
             status: Mutex::new(initial_status),
             active_session: Mutex::new(None),
             last_logged_state: Mutex::new(String::new()),
+            last_tick_utc: Mutex::new(Utc::now()),
         })
     }
 
@@ -154,6 +163,7 @@ impl TrackerEngine {
         let engine = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
+            interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
             loop {
                 interval.tick().await;
                 let snapshot = engine.tick_once();
@@ -209,10 +219,25 @@ impl TrackerEngine {
 
         if is_godot_exe(&fg.exe_name) {
             let details = get_process_details(fg.pid);
-            let Some(project_dir) = extract_godot_project_path(
+            let mut project_dir = extract_godot_project_path(
                 details.command_line.as_deref(),
                 details.current_dir.as_deref(),
-            ) else {
+            );
+
+            // If this is a child Godot playtest / debug window (F5), inherit the parent editor's project path.
+            if project_dir.is_none() {
+                if let Some(ppid) = details.parent_pid {
+                    if ppid != 0 && ppid != fg.pid {
+                        let parent_details = get_process_details(ppid);
+                        project_dir = extract_godot_project_path(
+                            parent_details.command_line.as_deref(),
+                            parent_details.current_dir.as_deref(),
+                        );
+                    }
+                }
+            }
+
+            let Some(project_dir) = project_dir else {
                 return EvaluatedActivity::Unverified {
                     app_name: "godot".to_string(),
                     reason: "Godot is open, but no project.godot path could be detected (Project Manager or unverified launch)".to_string(),
@@ -288,6 +313,24 @@ impl TrackerEngine {
     }
 
     fn tick_once(&self) -> TrackerStatus {
+        // Guard against PC sleep/hibernate wall-clock jumps (> 30s between ticks)
+        let now_utc = Utc::now();
+        let slept = {
+            let mut last_tick = self.last_tick_utc.lock().unwrap();
+            let gap = (now_utc - *last_tick).num_seconds();
+            *last_tick = now_utc;
+            gap > 30
+        };
+        if slept {
+            self.finalize_active_session(0);
+            self.log_transition(
+                "inactive",
+                None,
+                None,
+                "Finalized previous session after system sleep/resume",
+            );
+        }
+
         let idle_seconds = get_idle_seconds();
         let blender_connected = self.blender.connected_count();
         let unsynced_count = self.db.count_unsynced_sessions();
@@ -314,8 +357,15 @@ impl TrackerEngine {
 
         // 2. Fixed 5-minute (300s) idle threshold
         if idle_seconds >= IDLE_THRESHOLD_SECONDS {
-            // Trim the idle tail (up to IDLE_THRESHOLD_SECONDS) so idle time is never credited
-            self.finalize_active_session(IDLE_THRESHOLD_SECONDS as i64);
+            // Trim ONLY the idle seconds that were actually credited to this session
+            let trim_secs = self
+                .active_session
+                .lock()
+                .ok()
+                .and_then(|g| g.as_ref().map(|s| s.credited_idle_seconds))
+                .unwrap_or(0)
+                .min(IDLE_THRESHOLD_SECONDS as i64);
+            self.finalize_active_session(trim_secs);
             self.log_transition("idle", None, None, "Paused due to 5 minutes of inactivity");
 
             let mut st = self.status.lock().unwrap();
@@ -371,6 +421,7 @@ impl TrackerEngine {
                             accumulated_seconds: 1,
                             seconds_since_db_flush: 1,
                             unfocused_seconds: 0,
+                            credited_idle_seconds: if idle_seconds > 0 { 1 } else { 0 },
                         });
                         self.log_transition(
                             "tracking",
@@ -381,9 +432,22 @@ impl TrackerEngine {
                     }
                 } else if let Ok(mut guard) = self.active_session.lock() {
                     if let Some(ref mut curr) = *guard {
-                        curr.accumulated_seconds += 1;
-                        curr.seconds_since_db_flush += 1;
+                        // Bridge brief alt-tabs (<= 60s) smoothly into the active session
+                        let bridge = if curr.unfocused_seconds > 0
+                            && curr.unfocused_seconds <= ALT_TAB_BRIDGE_SECONDS
+                        {
+                            curr.unfocused_seconds
+                        } else {
+                            0
+                        };
+                        curr.accumulated_seconds += 1 + bridge;
+                        curr.seconds_since_db_flush += 1 + bridge;
                         curr.unfocused_seconds = 0;
+                        if idle_seconds == 0 {
+                            curr.credited_idle_seconds = 0;
+                        } else {
+                            curr.credited_idle_seconds += 1;
+                        }
                         // Persist active session every 15s for crash recovery
                         if curr.seconds_since_db_flush >= 15 {
                             let _ = self

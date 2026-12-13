@@ -635,8 +635,8 @@ impl Database {
         ended_at: &str,
     ) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        if duration_seconds < 5 {
-            // Discard accidental sub-5-second alt-tab flickers
+        if duration_seconds < 30 {
+            // Discard accidental sub-30-second flickers / micro-sessions
             conn.execute("DELETE FROM time_sessions WHERE id = ?1", params![session_id])
                 .map_err(|e| e.to_string())?;
             return Ok(());

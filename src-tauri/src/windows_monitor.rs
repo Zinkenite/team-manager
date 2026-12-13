@@ -12,6 +12,7 @@ pub struct ForegroundWindowInfo {
 pub struct ProcessDetails {
     pub command_line: Option<String>,
     pub current_dir: Option<String>,
+    pub parent_pid: Option<u32>,
 }
 
 /// Detects whether an executable name belongs to Godot Engine.
@@ -115,8 +116,11 @@ mod platform {
     use super::*;
     use std::ffi::c_void;
     use std::mem::size_of;
+    use std::sync::{Mutex, OnceLock};
+    use std::time::Instant;
     use windows_sys::Win32::Foundation::{CloseHandle, HANDLE};
     use windows_sys::Win32::System::Diagnostics::Debug::ReadProcessMemory;
+    use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryA};
     use windows_sys::Win32::System::SystemInformation::GetTickCount;
     use windows_sys::Win32::System::Threading::{
         OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_INFORMATION,
@@ -126,6 +130,82 @@ mod platform {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetForegroundWindow, GetWindowTextLengthW, GetWindowTextW, GetWindowThreadProcessId,
     };
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct XInputGamepad {
+        w_buttons: u16,
+        b_left_trigger: u8,
+        b_right_trigger: u8,
+        s_thumb_lx: i16,
+        s_thumb_ly: i16,
+        s_thumb_rx: i16,
+        s_thumb_ry: i16,
+    }
+
+    #[repr(C)]
+    #[derive(Clone, Copy, Default)]
+    struct XInputState {
+        dw_packet_number: u32,
+        gamepad: XInputGamepad,
+    }
+
+    type XInputGetStateFn = unsafe extern "system" fn(u32, *mut XInputState) -> u32;
+
+    fn load_xinput_get_state() -> Option<XInputGetStateFn> {
+        static FN_PTR: OnceLock<Option<XInputGetStateFn>> = OnceLock::new();
+        *FN_PTR.get_or_init(|| unsafe {
+            for dll in [b"xinput1_4.dll\0".as_slice(), b"xinput9_1_0.dll\0".as_slice()] {
+                let module = LoadLibraryA(dll.as_ptr());
+                if !module.is_null() {
+                    if let Some(proc) = GetProcAddress(module, b"XInputGetState\0".as_ptr()) {
+                        return Some(std::mem::transmute::<_, XInputGetStateFn>(proc));
+                    }
+                }
+            }
+            None
+        })
+    }
+
+    fn poll_gamepad_idle_seconds() -> Option<u64> {
+        struct GamepadTracker {
+            last_packets: [u32; 4],
+            initialized: [bool; 4],
+            last_activity: Option<Instant>,
+        }
+        static TRACKER: OnceLock<Mutex<GamepadTracker>> = OnceLock::new();
+        let xinput = load_xinput_get_state()?;
+
+        let mutex = TRACKER.get_or_init(|| {
+            Mutex::new(GamepadTracker {
+                last_packets: [0; 4],
+                initialized: [false; 4],
+                last_activity: None,
+            })
+        });
+        let mut guard = mutex.lock().ok()?;
+        let mut any_changed = false;
+
+        for idx in 0..4u32 {
+            let mut state = XInputState::default();
+            let res = unsafe { xinput(idx, &mut state) };
+            if res == 0 {
+                let i = idx as usize;
+                if guard.initialized[i] && state.dw_packet_number != guard.last_packets[i] {
+                    any_changed = true;
+                }
+                guard.last_packets[i] = state.dw_packet_number;
+                guard.initialized[i] = true;
+            } else {
+                guard.initialized[idx as usize] = false;
+            }
+        }
+
+        if any_changed {
+            guard.last_activity = Some(Instant::now());
+        }
+        guard.last_activity.map(|t| t.elapsed().as_secs())
+    }
 
     #[repr(C)]
     struct ProcessBasicInformation {
@@ -157,17 +237,24 @@ mod platform {
     }
 
     pub fn get_idle_seconds() -> u64 {
-        unsafe {
+        let kb_mouse_idle = unsafe {
             let mut lii = LASTINPUTINFO {
                 cbSize: size_of::<LASTINPUTINFO>() as u32,
                 dwTime: 0,
             };
             if GetLastInputInfo(&mut lii) == 0 {
-                return 0;
+                0
+            } else {
+                let now = GetTickCount();
+                let elapsed_ms = now.wrapping_sub(lii.dwTime);
+                (elapsed_ms / 1000) as u64
             }
-            let now = GetTickCount();
-            let elapsed_ms = now.wrapping_sub(lii.dwTime);
-            (elapsed_ms / 1000) as u64
+        };
+
+        if let Some(pad_idle) = poll_gamepad_idle_seconds() {
+            kb_mouse_idle.min(pad_idle)
+        } else {
+            kb_mouse_idle
         }
     }
 
@@ -269,6 +356,7 @@ mod platform {
                 return ProcessDetails {
                     command_line: None,
                     current_dir: None,
+                    parent_pid: None,
                 };
             }
 
@@ -288,11 +376,18 @@ mod platform {
                 &mut ret_len,
             );
 
+            let parent_pid = if status == 0 && !pbi.reserved3.is_null() {
+                Some(pbi.reserved3 as usize as u32)
+            } else {
+                None
+            };
+
             if status != 0 || pbi.peb_base_address == 0 {
                 CloseHandle(handle);
                 return ProcessDetails {
                     command_line: None,
                     current_dir: None,
+                    parent_pid,
                 };
             }
 
@@ -312,6 +407,7 @@ mod platform {
                 return ProcessDetails {
                     command_line: None,
                     current_dir: None,
+                    parent_pid,
                 };
             }
 
@@ -325,6 +421,7 @@ mod platform {
             ProcessDetails {
                 command_line,
                 current_dir,
+                parent_pid,
             }
         }
     }
@@ -346,6 +443,7 @@ mod platform {
         ProcessDetails {
             command_line: None,
             current_dir: None,
+            parent_pid: None,
         }
     }
 }
