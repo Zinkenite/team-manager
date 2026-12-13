@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 import { Check, ChevronDown } from 'lucide-react';
 
 export interface SelectOption {
@@ -156,49 +157,51 @@ export function SelectDropdown({
         />
       </button>
 
-      {open && (
-        <div
-          ref={menuRef}
-          style={{ left: pos.left, top: pos.top, minWidth: pos.width }}
-          onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-[120] max-h-64 overflow-y-auto rounded-lg py-1 ht-popover select-none"
-        >
-          {options.map((opt, idx) => {
-            const isSelected = opt.value === value;
-            const isHighlighted = idx === highlightIdx;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onMouseEnter={() => setHighlightIdx(idx)}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onChange(opt.value);
-                  setOpen(false);
-                }}
-                className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-left transition-colors cursor-pointer ${
-                  isHighlighted
-                    ? 'bg-[#192B22] text-white'
-                    : isSelected
-                      ? 'text-[#A7F3D0]'
-                      : 'text-[#CFE2D8]'
-                }`}
-              >
-                <span className="flex items-center gap-2 min-w-0 truncate">
-                  {opt.dotColor && (
-                    <span
-                      className="w-2 h-2 rounded-full shrink-0"
-                      style={{ backgroundColor: opt.dotColor }}
-                    />
-                  )}
-                  <span className="truncate">{opt.label}</span>
-                </span>
-                {isSelected && <Check className="w-3.5 h-3.5 text-[#34D399] shrink-0" />}
-              </button>
-            );
-          })}
-        </div>
-      )}
+      {open &&
+        createPortal(
+          <div
+            ref={menuRef}
+            style={{ left: pos.left, top: pos.top, minWidth: pos.width }}
+            onPointerDown={(e) => e.stopPropagation()}
+            className="fixed z-[120] max-h-64 overflow-y-auto rounded-lg py-1 ht-popover select-none"
+          >
+            {options.map((opt, idx) => {
+              const isSelected = opt.value === value;
+              const isHighlighted = idx === highlightIdx;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onMouseEnter={() => setHighlightIdx(idx)}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onChange(opt.value);
+                    setOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 text-xs text-left transition-colors cursor-pointer ${
+                    isHighlighted
+                      ? 'bg-[#192B22] text-white'
+                      : isSelected
+                        ? 'text-[#A7F3D0]'
+                        : 'text-[#CFE2D8]'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 min-w-0 truncate">
+                    {opt.dotColor && (
+                      <span
+                        className="w-2 h-2 rounded-full shrink-0"
+                        style={{ backgroundColor: opt.dotColor }}
+                      />
+                    )}
+                    <span className="truncate">{opt.label}</span>
+                  </span>
+                  {isSelected && <Check className="w-3.5 h-3.5 text-[#34D399] shrink-0" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
     </>
   );
 }
