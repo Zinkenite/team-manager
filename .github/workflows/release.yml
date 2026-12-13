@@ -1,7 +1,16 @@
 name: Release HackTrack
+run-name: ${{ github.ref_type == 'tag' && format('Release HackTrack {0}', github.ref_name) || 'Prepare Windows release cache' }}
 
 on:
   push:
+    branches: [main]
+    # GitHub ignores path filters on tags. Only build inputs refresh the main cache.
+    paths:
+      - .github/workflows/release.yml
+      - src-tauri/Cargo.toml
+      - src-tauri/Cargo.lock
+      - src-tauri/.cargo/**
+      - rust-toolchain*
     tags:
       - 'v*'
   workflow_dispatch:
@@ -11,33 +20,53 @@ permissions:
 
 jobs:
   publish-tauri:
+    if: github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
+    env:
+      CARGO_INCREMENTAL: '0'
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
+        uses: actions/checkout@v6
         with:
-          node-version: 22
-
-      - name: Setup pnpm
-        uses: pnpm/action-setup@v4
-        with:
-          version: 9
+          persist-credentials: false
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
 
-      - name: Rust cache
+      # Different version tags cannot read each other's caches. Only main
+      # populates this dependency cache. Cargo still checks all fingerprints.
+      - name: Restore Windows release dependencies
+        id: rust
         uses: swatinem/rust-cache@v2
         with:
           workspaces: './src-tauri -> target'
+          shared-key: hacktrack-windows-release-v1
+          cache-bin: false
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Setup pnpm
+        if: github.ref_type == 'tag' || steps.rust.outputs.cache-hit != 'true'
+        uses: pnpm/action-setup@v5
+        with:
+          version: 9
+
+      - name: Setup Node.js
+        if: github.ref_type == 'tag' || steps.rust.outputs.cache-hit != 'true'
+        uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: pnpm
 
       - name: Install frontend dependencies
+        if: github.ref_type == 'tag' || steps.rust.outputs.cache-hit != 'true'
         run: pnpm install --frozen-lockfile
 
+      - name: Prepare release dependencies on main without signing or publishing
+        if: github.ref == 'refs/heads/main' && steps.rust.outputs.cache-hit != 'true'
+        run: pnpm tauri build --ci --no-bundle -- --locked
+
       - name: Build and publish signed Windows release
+        if: github.ref_type == 'tag'
         uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -46,6 +75,7 @@ jobs:
           VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
           VITE_SUPABASE_ANON_KEY: ${{ vars.VITE_SUPABASE_ANON_KEY }}
         with:
+          args: -- --locked
           tagName: v__VERSION__
           releaseName: 'HackTrack v__VERSION__'
           releaseBody: 'Automated Windows release of HackTrack. Existing installations update automatically in-app.'
