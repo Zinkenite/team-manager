@@ -273,6 +273,10 @@ pub struct BugComment {
     pub id: String,
     pub author: String,
     pub body: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_url: Option<String>,
+    #[serde(default)]
+    pub is_attachment: bool,
     pub created_at: String,
 }
 

@@ -444,12 +444,42 @@ export function App() {
       .catch(() => {});
   }, [settings.userId, sb.url, sb.anonKey]);
 
-  // Global keyboard shortcut: Ctrl+K / Cmd+K
+  // Global keyboard shortcuts: Ctrl+K (palette), Ctrl+1..7 (Studio tabs), N (focus quick-add)
   useEffect(() => {
+    const tabMap: Record<string, NavSection> = {
+      '1': 'dashboard',
+      '2': 'chat',
+      '3': 'tasks',
+      '4': 'bugs',
+      '5': 'feedback',
+      '6': 'github',
+      '7': 'reports',
+    };
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
         setPaletteOpen((open) => !open);
+        return;
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && tabMap[e.key]) {
+        e.preventDefault();
+        setSection(tabMap[e.key]);
+        return;
+      }
+      if (
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        e.key.toLowerCase() === 'n' &&
+        !(e.target instanceof HTMLInputElement) &&
+        !(e.target instanceof HTMLTextAreaElement) &&
+        !(e.target as HTMLElement | null)?.isContentEditable
+      ) {
+        const quickEl = document.querySelector<HTMLElement>('[data-quick-add="true"]');
+        if (quickEl) {
+          e.preventDefault();
+          quickEl.focus();
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -644,9 +674,11 @@ export function App() {
               if (sectionRef.current !== 'chat') {
                 setUnreadChatCount((c) => c + 1);
               }
+              const previewBody =
+                body.replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]').trim() || '[Screenshot]';
               dispatchNotification(
                 mentioned ? `@Mention from ${author}` : `${author} in Chat`,
-                body,
+                previewBody,
                 'chat',
                 'chat'
               );
@@ -1396,7 +1428,10 @@ export function App() {
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            <main className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg flex flex-col min-h-0">
+            <main
+              key={section}
+              className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg flex flex-col min-h-0 ht-animate-view"
+            >
               {section === 'tracker' && (
                 <TrackerView
                   status={status}
@@ -1466,6 +1501,7 @@ export function App() {
                   projects={projects}
                   roster={roster}
                   currentUserName={currentUserName}
+                  teamId={settings.teamId}
                   onSaveBug={saveBug}
                   onDeleteBug={removeBug}
                   onOpenContextMenu={setContextMenu}
@@ -1488,8 +1524,10 @@ export function App() {
               {section === 'chat' && (
                 <ChatView
                   projectName={settings.teamName || 'Team'}
+                  teamId={settings.teamId}
                   messages={chatMessages}
                   roster={roster}
+                  livePresence={livePresence}
                   currentUserId={settings.userId}
                   currentUserName={currentUserName}
                   onSendMessage={handleSendChatMessage}

@@ -200,6 +200,8 @@ export interface BugComment {
   id: string;
   author: string;
   body: string;
+  imageUrl?: string;
+  isAttachment?: boolean;
   createdAt: string;
 }
 

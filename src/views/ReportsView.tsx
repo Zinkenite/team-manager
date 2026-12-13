@@ -12,6 +12,7 @@ import {
 } from '../lib/format';
 import { matchCommitToUserId } from '../lib/gitMatch';
 import { SelectDropdown } from '../components/SelectDropdown';
+import { UserAvatar } from '../components/UserAvatar';
 
 interface ReportsViewProps {
   teamEntries: TeamTimeEntry[];
@@ -442,6 +443,7 @@ export function ReportsView({
                   >
                     <div className="flex items-center justify-between text-xs gap-2">
                       <div className="flex items-center gap-2 min-w-0">
+                        <UserAvatar name={m.name} size="xs" />
                         <span className="font-medium text-white truncate">{m.name}</span>
                         {m.userId === currentUserId && (
                           <span className="text-[10px] text-[#6C8879]">(You)</span>
@@ -588,15 +590,48 @@ export function ReportsView({
               return (
                 <div
                   key={day.key}
-                  title={`${day.label}: ${formatDurationShort(day.total)} (Godot ${formatDurationShort(day.godot)}, Blender ${formatDurationShort(day.blender)}, Manual ${formatDurationShort(day.manual)})${day.commits > 0 ? ` · ${day.commits} commit${day.commits === 1 ? '' : 's'}` : ''}`}
-                  className="flex flex-col items-center gap-1.5 h-full justify-end"
+                  className="group relative flex flex-col items-center gap-1.5 h-full justify-end"
                 >
+                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 w-36 rounded-lg bg-[#111C16] border border-[#2A4C3B] shadow-[0_10px_28px_rgba(0,0,0,0.75)] px-2.5 py-2 text-[11px]">
+                    <div className="flex items-center justify-between font-medium text-white border-b border-[#1D3127] pb-1 mb-1">
+                      <span>{day.label}</span>
+                      <span className="font-mono text-[#6EE7B7]">
+                        {day.total > 0 ? formatDurationShort(day.total) : '0m'}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 text-[10px] text-[#9BB5A7]">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> Godot
+                        </span>
+                        <span className="font-mono text-sky-300">{formatDurationShort(day.godot)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Blender
+                        </span>
+                        <span className="font-mono text-amber-300">{formatDurationShort(day.blender)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Manual
+                        </span>
+                        <span className="font-mono text-emerald-300">{formatDurationShort(day.manual)}</span>
+                      </div>
+                      {day.commits > 0 && (
+                        <div className="flex items-center justify-between pt-0.5 border-t border-[#1D3127] text-[#A7F3D0]">
+                          <span>Commits</span>
+                          <span className="font-mono">{day.commits}</span>
+                        </div>
+                      )}
+                    </div>
+                  </div>
                   {range === 'week' && (
                     <span className="text-[10px] font-mono text-[#6E8A7B] h-3.5">
                       {day.commits > 0 ? `${day.commits}c` : ''}
                     </span>
                   )}
-                  <div className="w-full flex-1 flex items-end bg-[#121D17] border border-[#1B2C22] rounded-[2px] overflow-hidden p-[1px]">
+                  <div className="w-full flex-1 flex items-end bg-[#0A110E] border border-[rgba(110,231,183,0.1)] group-hover:border-[rgba(52,211,153,0.3)] rounded-[3px] overflow-hidden p-[1px] transition-colors">
                     {day.total > 0 && (
                       <div
                         className="w-full flex flex-col-reverse rounded-[1px] overflow-hidden transition-all"

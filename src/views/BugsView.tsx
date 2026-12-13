@@ -1,16 +1,33 @@
-import { useMemo, useState } from 'react';
-import { Bug, CheckCircle2, Flag, MessageSquare, Plus, Search, Send, Trash2, User } from 'lucide-react';
+import { useMemo, useRef, useState } from 'react';
+import {
+  Bug,
+  CheckCircle2,
+  Flag,
+  ImagePlus,
+  Loader2,
+  MessageSquare,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  User,
+  X,
+} from 'lucide-react';
 import type { ApprovedProject, BugReport, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
 import { SelectDropdown } from '../components/SelectDropdown';
+import { UserAvatar } from '../components/UserAvatar';
+import { ImageLightbox } from '../components/ImageLightbox';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { formatShortDateTime } from '../lib/format';
+import { extractImageFromClipboard, uploadStudioImage } from '../lib/media';
 
 interface BugsViewProps {
   bugs: BugReport[];
   projects: ApprovedProject[];
   roster: TeamMemberProfile[];
   currentUserName: string;
+  teamId: string | null;
   onSaveBug: (bug: BugReport) => Promise<void>;
   onDeleteBug: (id: string) => Promise<void>;
   onOpenContextMenu: (menu: ContextMenuState) => void;
@@ -32,6 +49,7 @@ export function BugsView({
   projects,
   roster,
   currentUserName,
+  teamId,
   onSaveBug,
   onDeleteBug,
   onOpenContextMenu,
@@ -43,7 +61,13 @@ export function BugsView({
   const [quickSeverity, setQuickSeverity] = useState<BugReport['severity']>('high');
   const [quickAssignee, setQuickAssignee] = useState('All');
   const [commentText, setCommentText] = useState('');
+  const [pendingCommentImg, setPendingCommentImg] = useState<string | null>(null);
+  const [uploadingImg, setUploadingImg] = useState(false);
+  const [dragOverBug, setDragOverBug] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
+
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const assigneeOptions = useMemo(() => {
     const names = new Set<string>(['All', currentUserName]);
@@ -56,7 +80,9 @@ export function BugsView({
     return Array.from(names);
   }, [roster, bugs, currentUserName]);
 
-  const openCount = bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length;
+  const openBugs = bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed');
+  const openCount = openBugs.length;
+  const criticalCount = openBugs.filter((b) => b.severity === 'critical').length;
   const resolvedCount = bugs.length - openCount;
 
   const filteredBugs = useMemo(() => {
@@ -75,6 +101,10 @@ export function BugsView({
   }, [bugs, filter, search]);
 
   const selected = filteredBugs.find((b) => b.id === selectedId) ?? filteredBugs[0] ?? null;
+  const selectedAttachments = selected
+    ? selected.comments.filter((c) => c.isAttachment && c.imageUrl)
+    : [];
+  const selectedDiscussion = selected ? selected.comments.filter((c) => !c.isAttachment) : [];
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -100,9 +130,45 @@ export function BugsView({
     setSelectedId(newId);
   };
 
+  const attachScreenshotToBug = async (file: File) => {
+    if (!selected || uploadingImg) return;
+    setUploadingImg(true);
+    try {
+      const url = await uploadStudioImage(file, teamId, 'bugs');
+      await onSaveBug({
+        ...selected,
+        comments: [
+          ...selected.comments,
+          {
+            id: crypto.randomUUID(),
+            author: currentUserName,
+            body: file.name || 'Screenshot',
+            imageUrl: url,
+            isAttachment: true,
+            createdAt: new Date().toISOString(),
+          },
+        ],
+      });
+    } finally {
+      setUploadingImg(false);
+    }
+  };
+
+  const removeAttachment = async (attachmentId: string) => {
+    if (!selected) return;
+    await onSaveBug({
+      ...selected,
+      comments: selected.comments.filter((c) => c.id !== attachmentId),
+    });
+  };
+
   const handleAddComment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selected || !commentText.trim()) return;
+    if (!selected || (!commentText.trim() && !pendingCommentImg)) return;
+    const body = commentText.trim();
+    const imageUrl = pendingCommentImg ?? undefined;
+    setCommentText('');
+    setPendingCommentImg(null);
     await onSaveBug({
       ...selected,
       comments: [
@@ -110,12 +176,33 @@ export function BugsView({
         {
           id: crypto.randomUUID(),
           author: currentUserName,
-          body: commentText.trim(),
+          body,
+          imageUrl,
+          isAttachment: false,
           createdAt: new Date().toISOString(),
         },
       ],
     });
-    setCommentText('');
+  };
+
+  const handlePasteOnDetail = async (e: React.ClipboardEvent) => {
+    const file = extractImageFromClipboard(e);
+    if (!file || !selected) return;
+    e.preventDefault();
+    await attachScreenshotToBug(file);
+  };
+
+  const handlePasteInComment = async (e: React.ClipboardEvent) => {
+    const file = extractImageFromClipboard(e);
+    if (!file || uploadingImg) return;
+    e.preventDefault();
+    setUploadingImg(true);
+    try {
+      const url = await uploadStudioImage(file, teamId, 'bugs');
+      setPendingCommentImg(url);
+    } finally {
+      setUploadingImg(false);
+    }
   };
 
   const cycleSeverity = (e: React.MouseEvent, bug: BugReport) => {
@@ -127,11 +214,13 @@ export function BugsView({
   return (
     <div className="h-full min-h-[480px] max-w-6xl mx-auto w-full flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">Bugs Channel</h1>
-          <p className="text-xs text-[#779384] mt-0.5">
-            Type a bug below and press Enter · Double-click any title to rename · Click severity to cycle
-          </p>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-xl font-semibold tracking-tight text-white">Bugs</h1>
+          <span className="text-xs font-mono text-[#779384]">
+            {openCount === 0
+              ? 'All clear'
+              : `${openCount} open${criticalCount > 0 ? ` · ${criticalCount} critical` : ''}`}
+          </span>
         </div>
 
         {/* Filter & Search */}
@@ -146,7 +235,7 @@ export function BugsView({
               className="h-8 pl-8 pr-3 rounded-lg ht-input text-xs text-white placeholder-[#547061] w-44"
             />
           </div>
-          <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
+          <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[rgba(110,231,183,0.12)] p-0.5">
             {(
               [
                 ['open', `Open (${openCount})`],
@@ -179,9 +268,10 @@ export function BugsView({
         <Plus className="w-4 h-4 text-[#34D399] shrink-0" />
         <input
           type="text"
+          data-quick-add="true"
           value={quickTitle}
           onChange={(e) => setQuickTitle(e.target.value)}
-          placeholder="Report a bug — type title and press Enter..."
+          placeholder="Report a bug and press Enter (press N to focus)..."
           className="flex-1 bg-transparent text-xs text-white placeholder-[#547061]"
         />
         <SelectDropdown
@@ -217,7 +307,7 @@ export function BugsView({
 
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-5 gap-4">
         {/* Bug list */}
-        <div className="lg:col-span-2 rounded-xl bg-[#101814] border border-[#1F3228] divide-y divide-[#1A2B22] h-full min-h-0 overflow-y-auto pixel-surface">
+        <div className="lg:col-span-2 rounded-xl ht-panel divide-y divide-[rgba(110,231,183,0.07)] h-full min-h-0 overflow-y-auto">
           {filteredBugs.length === 0 ? (
             <div className="p-8 text-center text-xs text-[#607C6D]">
               {bugs.length === 0
@@ -225,99 +315,144 @@ export function BugsView({
                 : 'No bugs match this filter.'}
             </div>
           ) : (
-            filteredBugs.map((b) => (
-              <div
-                key={b.id}
-                onClick={() => {
-                  setSelectedId(b.id);
-                  setConfirmDeleteId(null);
-                }}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  e.stopPropagation();
-                  const nextSev =
-                    SEVERITY_ORDER[
-                      (SEVERITY_ORDER.indexOf(b.severity) + 1) % SEVERITY_ORDER.length
-                    ];
-                  const isClosed = b.status === 'fixed' || b.status === 'closed';
-                  onOpenContextMenu({
-                    x: e.clientX,
-                    y: e.clientY,
-                    title: b.title,
-                    items: [
-                      {
-                        id: 'sev',
-                        label: `Cycle Severity (${nextSev})`,
-                        icon: <Flag className="w-3.5 h-3.5" />,
-                        onSelect: () => void onSaveBug({ ...b, severity: nextSev }),
-                      },
-                      {
-                        id: 'toggle-status',
-                        label: isClosed ? 'Reopen Bug' : 'Mark as Fixed',
-                        icon: <CheckCircle2 className="w-3.5 h-3.5" />,
-                        onSelect: () =>
-                          void onSaveBug({ ...b, status: isClosed ? 'open' : 'fixed' }),
-                      },
-                      {
-                        id: 'assign-me',
-                        label:
-                          b.assignee === currentUserName
-                            ? 'Assign to All'
-                            : `Assign to ${currentUserName}`,
-                        icon: <User className="w-3.5 h-3.5" />,
-                        onSelect: () =>
-                          void onSaveBug({
-                            ...b,
-                            assignee:
-                              b.assignee === currentUserName ? 'All' : currentUserName,
-                          }),
-                      },
-                      {
-                        id: 'delete',
-                        label: 'Delete Bug',
-                        icon: <Trash2 className="w-3.5 h-3.5" />,
-                        danger: true,
-                        dividerBefore: true,
-                        onSelect: () => void onDeleteBug(b.id),
-                      },
-                    ],
-                  });
-                }}
-                className={`p-3 transition-colors cursor-pointer ${
-                  selected?.id === b.id ? 'bg-[#17261E]' : 'hover:bg-[#131D18]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <button
-                    onClick={(e) => cycleSeverity(e, b)}
-                    title="Click to cycle severity"
-                    className={`text-[10px] uppercase px-1.5 py-0.5 rounded border cursor-pointer ${SEVERITY_BADGE[b.severity]}`}
-                  >
-                    {b.severity}
-                  </button>
-                  <span className="text-[10px] uppercase font-mono text-[#6E8A7B]">
-                    {b.status.replace('_', ' ')}
-                  </span>
+            filteredBugs.map((b) => {
+              const shotCount = b.comments.filter((c) => c.imageUrl).length;
+              const discCount = b.comments.filter((c) => !c.isAttachment).length;
+              return (
+                <div
+                  key={b.id}
+                  onClick={() => {
+                    setSelectedId(b.id);
+                    setConfirmDeleteId(null);
+                  }}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    e.stopPropagation();
+                    const nextSev =
+                      SEVERITY_ORDER[
+                        (SEVERITY_ORDER.indexOf(b.severity) + 1) % SEVERITY_ORDER.length
+                      ];
+                    const isClosed = b.status === 'fixed' || b.status === 'closed';
+                    onOpenContextMenu({
+                      x: e.clientX,
+                      y: e.clientY,
+                      title: b.title,
+                      items: [
+                        {
+                          id: 'sev',
+                          label: `Cycle Severity (${nextSev})`,
+                          icon: <Flag className="w-3.5 h-3.5" />,
+                          onSelect: () => void onSaveBug({ ...b, severity: nextSev }),
+                        },
+                        {
+                          id: 'toggle-status',
+                          label: isClosed ? 'Reopen Bug' : 'Mark as Fixed',
+                          icon: <CheckCircle2 className="w-3.5 h-3.5" />,
+                          onSelect: () =>
+                            void onSaveBug({ ...b, status: isClosed ? 'open' : 'fixed' }),
+                        },
+                        {
+                          id: 'assign-me',
+                          label:
+                            b.assignee === currentUserName
+                              ? 'Assign to All'
+                              : `Assign to ${currentUserName}`,
+                          icon: <User className="w-3.5 h-3.5" />,
+                          onSelect: () =>
+                            void onSaveBug({
+                              ...b,
+                              assignee:
+                                b.assignee === currentUserName ? 'All' : currentUserName,
+                            }),
+                        },
+                        {
+                          id: 'delete',
+                          label: 'Delete Bug',
+                          icon: <Trash2 className="w-3.5 h-3.5" />,
+                          danger: true,
+                          dividerBefore: true,
+                          onSelect: () => void onDeleteBug(b.id),
+                        },
+                      ],
+                    });
+                  }}
+                  className={`p-3 transition-colors cursor-pointer ${
+                    selected?.id === b.id ? 'bg-[#16261E]' : 'hover:bg-[#121D17]'
+                  }`}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      onClick={(e) => cycleSeverity(e, b)}
+                      className={`text-[10px] uppercase px-1.5 py-0.5 rounded border cursor-pointer ${SEVERITY_BADGE[b.severity]}`}
+                    >
+                      {b.severity}
+                    </button>
+                    <span className="text-[10px] uppercase font-mono text-[#6E8A7B]">
+                      {b.status.replace('_', ' ')}
+                    </span>
+                  </div>
+                  <div className="text-xs font-medium text-white mt-2">
+                    <InlineEditableText
+                      value={b.title}
+                      onSave={(next) => onSaveBug({ ...b, title: next })}
+                    />
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] text-[#627E6F] mt-2">
+                    <span className="inline-flex items-center gap-1.5">
+                      <UserAvatar name={b.assignee} size="xs" />
+                      <span className="truncate max-w-[110px]">{b.assignee}</span>
+                    </span>
+                    <span className="inline-flex items-center gap-2.5">
+                      {shotCount > 0 && (
+                        <span className="inline-flex items-center gap-1 text-[#7BB89B]">
+                          <ImagePlus className="w-3 h-3" /> {shotCount}
+                        </span>
+                      )}
+                      <span className="inline-flex items-center gap-1">
+                        <MessageSquare className="w-3 h-3" /> {discCount}
+                      </span>
+                    </span>
+                  </div>
                 </div>
-                <div className="text-xs font-medium text-white mt-2">
-                  <InlineEditableText
-                    value={b.title}
-                    onSave={(next) => onSaveBug({ ...b, title: next })}
-                  />
-                </div>
-                <div className="flex items-center justify-between text-[11px] text-[#627E6F] mt-2">
-                  <span>{b.assignee}</span>
-                  <span className="inline-flex items-center gap-1">
-                    <MessageSquare className="w-3 h-3" /> {b.comments.length}
-                  </span>
-                </div>
-              </div>
-            ))
+              );
+            })
           )}
         </div>
 
-        {/* Clean Single Description + Threaded Discussion */}
-        <div className="lg:col-span-3 rounded-xl bg-[#101814] border border-[#1F3228] p-4 flex flex-col justify-between h-full min-h-0 overflow-y-auto pixel-surface">
+        {/* Bug Detail + Screenshots + Threaded Discussion */}
+        <div
+          onPaste={handlePasteOnDetail}
+          onDragOver={(e) => {
+            if (e.dataTransfer.types.includes('Files')) {
+              e.preventDefault();
+              setDragOverBug(true);
+            }
+          }}
+          onDragLeave={() => setDragOverBug(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverBug(false);
+            const file = Array.from(e.dataTransfer.files).find((f) =>
+              f.type.startsWith('image/')
+            );
+            if (file) void attachScreenshotToBug(file);
+          }}
+          className={`lg:col-span-3 rounded-xl ht-panel p-4 flex flex-col justify-between h-full min-h-0 overflow-y-auto transition-colors ${
+            dragOverBug ? 'ring-2 ring-emerald-400/50 bg-[#12221A]' : ''
+          }`}
+        >
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.target.value = '';
+              if (file) void attachScreenshotToBug(file);
+            }}
+          />
+
           {selected ? (
             <div className="space-y-4">
               <div className="flex items-start justify-between gap-3 flex-wrap">
@@ -329,8 +464,11 @@ export function BugsView({
                     >
                       {selected.severity}
                     </button>
-                    <span className="text-[11px] text-[#6C8879]">
-                      Reported by {selected.reporter} · {formatShortDateTime(selected.createdAt)}
+                    <span className="inline-flex items-center gap-1.5 text-[11px] text-[#6C8879]">
+                      <UserAvatar name={selected.reporter} size="xs" />
+                      <span>
+                        {selected.reporter} · {formatShortDateTime(selected.createdAt)}
+                      </span>
                     </span>
                   </div>
                   <h2 className="text-base font-semibold text-white mt-2">
@@ -342,7 +480,6 @@ export function BugsView({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
-                  {/* Assignee Picker */}
                   <SelectDropdown
                     size="sm"
                     value={selected.assignee}
@@ -352,7 +489,6 @@ export function BugsView({
                     menuMinWidth={145}
                   />
 
-                  {/* Status Picker */}
                   <SelectDropdown
                     size="sm"
                     value={selected.status}
@@ -372,7 +508,6 @@ export function BugsView({
                     menuMinWidth={135}
                   />
 
-                  {/* Safe 2-Click Delete */}
                   {confirmDeleteId === selected.id ? (
                     <div className="flex items-center gap-1">
                       <button
@@ -397,7 +532,6 @@ export function BugsView({
                     <button
                       type="button"
                       onClick={() => setConfirmDeleteId(selected.id)}
-                      title="Delete bug"
                       className="p-1.5 rounded text-[#5D796A] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -406,54 +540,152 @@ export function BugsView({
                 </div>
               </div>
 
+              {/* Description */}
               <div>
                 <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
                   Description
                 </label>
                 <textarea
                   key={selected.id + '-desc'}
-                  rows={5}
+                  rows={4}
                   defaultValue={selected.description}
                   onBlur={(e) => {
                     if (e.target.value !== selected.description) {
                       void onSaveBug({ ...selected, description: e.target.value });
                     }
                   }}
-                  placeholder="Describe the bug, what happened, or paste error logs..."
+                  placeholder="Describe the bug, paste Godot error logs, or press Ctrl+V to attach a screenshot..."
                   className="w-full rounded-lg ht-input p-3 text-xs text-[#C4DACF] placeholder-[#486355]"
                 />
               </div>
 
+              {/* Screenshots Gallery */}
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] uppercase tracking-wider text-[#617D6E]">
+                    Screenshots ({selectedAttachments.length})
+                  </span>
+                  <button
+                    type="button"
+                    disabled={uploadingImg}
+                    onClick={() => fileInputRef.current?.click()}
+                    className="h-6 px-2 rounded-md bg-[#14231B] hover:bg-[#1B3126] border border-[rgba(110,231,183,0.16)] text-[11px] text-[#A7F3D0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                  >
+                    {uploadingImg ? (
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                    ) : (
+                      <ImagePlus className="w-3 h-3" />
+                    )}
+                    <span>{uploadingImg ? 'Uploading...' : 'Attach / Ctrl+V'}</span>
+                  </button>
+                </div>
+
+                {selectedAttachments.length > 0 ? (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                    {selectedAttachments.map((att) => (
+                      <div
+                        key={att.id}
+                        className="group relative rounded-lg overflow-hidden border border-[rgba(110,231,183,0.14)] bg-[#080E0B] aspect-video cursor-pointer"
+                        onClick={() =>
+                          setLightbox({
+                            src: att.imageUrl!,
+                            caption: `${att.author} · ${formatShortDateTime(att.createdAt)}`,
+                          })
+                        }
+                      >
+                        <img
+                          src={att.imageUrl}
+                          alt={att.body || 'Bug screenshot'}
+                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-150"
+                        />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void removeAttachment(att.id);
+                          }}
+                          className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div
+                    onClick={() => fileInputRef.current?.click()}
+                    className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] hover:border-[rgba(52,211,153,0.35)] bg-[#0A110E]/60 px-3 py-2.5 text-[11px] text-[#5D796A] hover:text-[#8FB3A0] text-center cursor-pointer transition-colors"
+                  >
+                    Paste a screenshot with <span className="font-mono text-[#A7F3D0]">Ctrl+V</span>, drop an image here, or click to attach
+                  </div>
+                )}
+              </div>
+
               {/* Thread */}
-              <div className="space-y-2.5 pt-2 border-t border-[#1D2F25]">
+              <div className="space-y-2.5 pt-2 border-t border-[rgba(110,231,183,0.09)]">
                 <div className="text-xs font-semibold text-[#BDD5C8]">
-                  Discussion ({selected.comments.length})
+                  Discussion ({selectedDiscussion.length})
                 </div>
                 <div className="space-y-2 max-h-44 overflow-y-auto">
-                  {selected.comments.map((c) => (
+                  {selectedDiscussion.map((c) => (
                     <div
                       key={c.id}
-                      className="rounded-lg bg-[#0B120E] border border-[#1B2D24] px-3.5 py-2 text-xs"
+                      className="rounded-lg bg-[#111B16] border border-[rgba(110,231,183,0.08)] px-3 py-2 text-xs"
                     >
                       <div className="flex items-center justify-between text-[11px] text-[#6F8B7C]">
-                        <span className="font-medium text-[#A9C4B6]">{c.author}</span>
+                        <span className="inline-flex items-center gap-1.5 font-medium text-[#CFE2D8]">
+                          <UserAvatar name={c.author} size="xs" />
+                          {c.author}
+                        </span>
                         <span>{formatShortDateTime(c.createdAt)}</span>
                       </div>
-                      <p className="text-[#D7E8DF] mt-1">{c.body}</p>
+                      {c.body && <p className="text-[#D7E8DF] mt-1.5 whitespace-pre-wrap">{c.body}</p>}
+                      {c.imageUrl && (
+                        <img
+                          src={c.imageUrl}
+                          alt="Comment screenshot"
+                          onClick={() =>
+                            setLightbox({
+                              src: c.imageUrl!,
+                              caption: `${c.author} · ${formatShortDateTime(c.createdAt)}`,
+                            })
+                          }
+                          className="mt-2 max-h-36 rounded-lg border border-[rgba(110,231,183,0.16)] cursor-pointer hover:opacity-90 transition-opacity"
+                        />
+                      )}
                     </div>
                   ))}
                 </div>
+
+                {pendingCommentImg && (
+                  <div className="relative inline-block">
+                    <img
+                      src={pendingCommentImg}
+                      alt="Pending attachment"
+                      className="h-16 rounded-lg border border-emerald-400/40"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setPendingCommentImg(null)}
+                      className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                )}
+
                 <form onSubmit={handleAddComment} className="flex gap-2">
                   <input
                     type="text"
                     value={commentText}
                     onChange={(e) => setCommentText(e.target.value)}
-                    placeholder="Add a comment or debug note..."
+                    onPaste={handlePasteInComment}
+                    placeholder="Add a comment or Ctrl+V a screenshot..."
                     className="flex-1 h-8 rounded-lg ht-input px-3 text-xs text-white placeholder-[#486355]"
                   />
                   <button
                     type="submit"
-                    disabled={!commentText.trim()}
+                    disabled={!commentText.trim() && !pendingCommentImg}
                     className="h-8 px-3.5 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] cursor-pointer pixel-btn"
                   >
                     <Send className="w-3.5 h-3.5" />
@@ -469,6 +701,12 @@ export function BugsView({
           )}
         </div>
       </div>
+
+      <ImageLightbox
+        src={lightbox?.src ?? null}
+        caption={lightbox?.caption}
+        onClose={() => setLightbox(null)}
+      />
     </div>
   );
 }

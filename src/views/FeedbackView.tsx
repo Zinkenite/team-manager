@@ -177,11 +177,11 @@ export function FeedbackView({
   return (
     <div className="space-y-4 max-w-4xl mx-auto w-full">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">Feedback Channel</h1>
-          <p className="text-xs text-[#779384] mt-0.5">
-            Drag items to prioritize · Click the chevron to add notes · Double-click title to rename
-          </p>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-xl font-semibold tracking-tight text-white">Feedback</h1>
+          <span className="text-xs font-mono text-[#779384]">
+            {openCount} open · {convertedCount} converted
+          </span>
         </div>
 
         <div className="h-8 flex items-center rounded-lg bg-[#0D1511] border border-[#21362B] p-0.5">
@@ -216,6 +216,7 @@ export function FeedbackView({
         <Plus className="w-4 h-4 text-[#34D399] shrink-0" />
         <input
           type="text"
+          data-quick-add="true"
           value={title}
           onChange={(e) => setTitle(e.target.value)}
           placeholder="Share gameplay feedback or idea — press Enter to post..."

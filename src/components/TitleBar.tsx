@@ -21,6 +21,7 @@ import {
 import type { AppNotification, NavSection, UserProjectMembership } from '../types';
 import { isTauriRuntime } from '../lib/tauri';
 import { formatRelativeTime } from '../lib/gitMatch';
+import { HackTrackIcon } from './HackTrackIcon';
 
 interface TitleBarProps {
   projectName: string | null;
@@ -122,26 +123,10 @@ export function TitleBar({
       }}
       className="h-10 shrink-0 bg-[#0A100D] border-b border-[#1A2B22] flex items-center justify-between pl-3.5 select-none z-50"
     >
-      {/* Left: Clean Geometric Emerald Mark + Brand + Project Switcher */}
+      {/* Left: Unified Cracked-H Pixel Mark + Brand + Project Switcher */}
       <div className="flex items-center gap-2 min-w-0">
         <div data-tauri-drag-region className="flex items-center gap-2 pointer-events-none">
-          <svg
-            width="16"
-            height="16"
-            viewBox="0 0 24 24"
-            fill="none"
-            className="shrink-0"
-            aria-hidden="true"
-          >
-            <polygon
-              points="12,2 21,12 12,22 3,12"
-              stroke="#34D399"
-              strokeWidth="2"
-              fill="#10B981"
-              fillOpacity="0.16"
-            />
-            <polygon points="12,7 16,12 12,17 8,12" fill="#34D399" />
-          </svg>
+          <HackTrackIcon size={18} />
           <span className="text-[12px] font-mono font-semibold tracking-tight text-[#E2F1E9]">
             HackTrack
           </span>
@@ -171,7 +156,7 @@ export function TitleBar({
                 </button>
 
                 {switcherOpen && (
-                  <div className="absolute left-0 top-full mt-1.5 w-60 rounded-lg bg-[#0E1713] border border-[#253F31] shadow-[0_12px_32px_rgba(0,0,0,0.7)] py-1.5 z-[120] pixel-surface">
+                  <div className="absolute left-0 top-full mt-1.5 w-60 rounded-lg py-1.5 z-[120] ht-popover">
                     <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[#5C7A6B]">
                       Your Projects ({userProjects.length || 1})
                     </div>
@@ -302,7 +287,7 @@ export function TitleBar({
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-80 rounded-lg bg-[#0E1713] border border-[#253F31] shadow-[0_14px_36px_rgba(0,0,0,0.75)] overflow-hidden z-[120] pixel-surface">
+              <div className="absolute right-0 top-full mt-1.5 w-80 rounded-lg overflow-hidden z-[120] ht-popover">
                 <div className="px-3 py-2 border-b border-[#1A2C23] flex items-center justify-between">
                   <span className="text-xs font-semibold text-white">Notifications</span>
                   {unreadCount > 0 && onMarkAllNotificationsRead && (

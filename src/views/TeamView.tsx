@@ -24,6 +24,7 @@ import type {
   TeamMemberProfile,
 } from '../types';
 import { Modal } from '../components/Modal';
+import { HackTrackIcon } from '../components/HackTrackIcon';
 import {
   createProjectWithRepos,
   deleteCloudTeamProject,
@@ -501,9 +502,9 @@ export function TeamView({
         <div className="w-full max-w-sm rounded-xl bg-[#101814] border border-[#263F32] overflow-hidden pixel-surface">
           <div className="h-[3px] w-full pixel-gradient-bar" />
           <form onSubmit={handleAuthSubmit} className="p-6 space-y-4">
-            <div className="text-center space-y-1">
-              <div className="w-10 h-10 mx-auto rounded-lg bg-[#10B981]/15 border border-[#10B981]/35 flex items-center justify-center mb-2">
-                <LogIn className="w-5 h-5 text-[#34D399]" />
+            <div className="text-center space-y-1.5">
+              <div className="flex justify-center mb-2">
+                <HackTrackIcon size={40} />
               </div>
               <h1 className="text-lg font-semibold text-white">
                 {authIsSignup ? 'Create HackTrack Account' : 'Sign In to HackTrack'}

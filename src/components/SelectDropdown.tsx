@@ -161,7 +161,7 @@ export function SelectDropdown({
           ref={menuRef}
           style={{ left: pos.left, top: pos.top, minWidth: pos.width }}
           onPointerDown={(e) => e.stopPropagation()}
-          className="fixed z-[120] max-h-64 overflow-y-auto rounded-lg bg-[#0E1713] border border-[#253F31] shadow-[0_12px_32px_rgba(0,0,0,0.68)] py-1 pixel-surface select-none"
+          className="fixed z-[120] max-h-64 overflow-y-auto rounded-lg py-1 ht-popover select-none"
         >
           {options.map((opt, idx) => {
             const isSelected = opt.value === value;

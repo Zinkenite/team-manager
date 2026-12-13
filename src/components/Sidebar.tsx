@@ -19,6 +19,7 @@ import {
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
 import type { ContextMenuState } from './ContextMenu';
 import { formatTimer } from '../lib/format';
+import { UserAvatar } from './UserAvatar';
 
 interface SidebarProps {
   active: NavSection;
@@ -259,9 +260,9 @@ export function Sidebar({
                   <button
                     key={item.id}
                     onClick={() => onNavigate(item.id)}
-                    className={`relative w-full flex items-center justify-between px-2.5 py-1.5 rounded-[5px] text-[13px] transition-colors cursor-pointer ${
+                    className={`relative w-full flex items-center justify-between px-2.5 py-1.5 rounded-[6px] text-[13px] transition-all duration-150 cursor-pointer ${
                       isActive
-                        ? 'bg-[#15241C] text-white font-medium shadow-[inset_2px_0_0_#34D399,inset_0_0_0_1px_#243E30]'
+                        ? 'bg-[#15251D] text-white font-medium shadow-[inset_2.5px_0_0_#34D399,inset_0_0_0_1px_rgba(52,211,153,0.18)]'
                         : 'text-[#839F90] hover:bg-[#111C16] hover:text-[#D6E7DE]'
                     }`}
                   >
@@ -287,22 +288,26 @@ export function Sidebar({
       </nav>
 
       {/* Sync & User Footer */}
-      <div className="p-3 border-t border-[#1A2B22] bg-[#0A100D]">
-        <div className="flex items-center justify-between text-[11px]">
-          <div className="flex items-center gap-1.5 min-w-0">
-            {isSyncedCloud ? (
-              <Cloud className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-            ) : (
-              <CloudOff className="w-3.5 h-3.5 text-[#607C6D] shrink-0" />
-            )}
-            <span className="text-[#8BA798] truncate">
+      <div className="p-2.5 border-t border-[rgba(110,231,183,0.08)] bg-[#0A100D]">
+        <div className="flex items-center justify-between gap-2 text-[11px]">
+          <div className="flex items-center gap-2 min-w-0">
+            <UserAvatar
+              name={settings.userDisplayName || 'You'}
+              size="xs"
+              online={isSyncedCloud}
+            />
+            <span className="text-[#A8C4B6] font-medium truncate">
               {settings.userDisplayName || (isSyncedCloud ? 'Cloud Synced' : 'Offline SQLite')}
             </span>
           </div>
-          {status.unsyncedCount > 0 && (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#22382C] text-[#A9C4B6]">
+          {status.unsyncedCount > 0 ? (
+            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#22382C] text-[#A9C4B6] shrink-0">
               {status.unsyncedCount} queued
             </span>
+          ) : isSyncedCloud ? (
+            <Cloud className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+          ) : (
+            <CloudOff className="w-3.5 h-3.5 text-[#607C6D] shrink-0" />
           )}
         </div>
       </div>

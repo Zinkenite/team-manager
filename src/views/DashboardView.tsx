@@ -24,6 +24,7 @@ import type {
 } from '../types';
 import { formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
 import { formatRelativeTime, matchCommitToUserId } from '../lib/gitMatch';
+import { UserAvatar } from '../components/UserAvatar';
 
 interface DashboardViewProps {
   status: TrackerStatus;
@@ -571,18 +572,46 @@ export function DashboardView({
               const godotShare = day.total > 0 ? (day.godot / day.total) * 100 : 0;
               const blenderShare = day.total > 0 ? (day.blender / day.total) * 100 : 0;
               const manualShare = day.total > 0 ? (day.manual / day.total) * 100 : 0;
-              const tooltip = `${day.label}: ${formatDurationShort(day.total)} (Godot ${formatDurationShort(day.godot)}, Blender ${formatDurationShort(day.blender)}, Manual ${formatDurationShort(day.manual)})`;
 
               return (
                 <div
                   key={day.key}
-                  title={tooltip}
-                  className="flex flex-col items-center gap-2 h-full justify-end"
+                  className="group relative flex flex-col items-center gap-2 h-full justify-end"
                 >
-                  <span className="text-[10px] font-mono tabular-nums text-[#809C8D]">
+                  {/* Custom dark-emerald breakdown tooltip */}
+                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 w-36 rounded-lg bg-[#111C16] border border-[#2A4C3B] shadow-[0_10px_28px_rgba(0,0,0,0.75)] px-2.5 py-2 text-[11px]">
+                    <div className="flex items-center justify-between font-medium text-white border-b border-[#1D3127] pb-1 mb-1">
+                      <span>{day.label}</span>
+                      <span className="font-mono text-[#6EE7B7]">
+                        {day.total > 0 ? formatDurationShort(day.total) : '0m'}
+                      </span>
+                    </div>
+                    <div className="space-y-0.5 text-[10px] text-[#9BB5A7]">
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> Godot
+                        </span>
+                        <span className="font-mono text-sky-300">{formatDurationShort(day.godot)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Blender
+                        </span>
+                        <span className="font-mono text-amber-300">{formatDurationShort(day.blender)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Manual
+                        </span>
+                        <span className="font-mono text-emerald-300">{formatDurationShort(day.manual)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="text-[10px] font-mono tabular-nums text-[#809C8D] group-hover:text-white transition-colors">
                     {day.total > 0 ? formatDurationShort(day.total) : '—'}
                   </span>
-                  <div className="w-full max-w-[42px] flex-1 flex items-end bg-[#121D17] border border-[#1D3025] rounded-[3px] overflow-hidden p-0.5">
+                  <div className="w-full max-w-[42px] flex-1 flex items-end bg-[#0A110E] border border-[rgba(110,231,183,0.1)] group-hover:border-[rgba(52,211,153,0.3)] rounded-[4px] overflow-hidden p-0.5 transition-colors">
                     {day.total > 0 && (
                       <div
                         className="w-full flex flex-col-reverse rounded-[2px] overflow-hidden transition-all"
@@ -606,7 +635,9 @@ export function DashboardView({
                       </div>
                     )}
                   </div>
-                  <span className="text-[11px] text-[#6E8A7B]">{day.label}</span>
+                  <span className="text-[11px] text-[#6E8A7B] group-hover:text-[#CFE2D8] transition-colors">
+                    {day.label}
+                  </span>
                 </div>
               );
             })}
@@ -646,20 +677,27 @@ export function DashboardView({
               return (
                 <div
                   key={member.userId}
-                  className="rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3 py-2.5 flex items-center justify-between gap-2"
+                  className="rounded-lg bg-[#121D17] border border-[rgba(110,231,183,0.09)] px-3 py-2 flex items-center justify-between gap-2.5"
                 >
-                  <div className="min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className={`w-2 h-2 rounded-full shrink-0 ${dotClass}`} />
-                      <span className="text-xs font-medium text-white truncate">
-                        {member.displayName}
-                        {member.isMe && (
-                          <span className="text-[#6C8879] font-normal"> (You)</span>
-                        )}
-                      </span>
-                    </div>
-                    <div className="text-[11px] text-[#6E8A7B] mt-0.5 pl-4 truncate capitalize">
-                      {statusLine}
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <UserAvatar
+                      name={member.displayName}
+                      size="sm"
+                      online={member.liveState === 'tracking'}
+                    />
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-1.5">
+                        <span className="text-xs font-medium text-white truncate">
+                          {member.displayName}
+                          {member.isMe && (
+                            <span className="text-[#6C8879] font-normal"> (You)</span>
+                          )}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-1.5 text-[11px] text-[#6E8A7B] truncate capitalize">
+                        <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
+                        <span className="truncate">{statusLine}</span>
+                      </div>
                     </div>
                   </div>
                   <div className="text-right shrink-0">

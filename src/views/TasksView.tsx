@@ -21,6 +21,7 @@ import {
 import type { ApprovedProject, BoardColumn, StudioTask, TaskBoard, TeamMemberProfile } from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
 import { SelectDropdown } from '../components/SelectDropdown';
+import { UserAvatar } from '../components/UserAvatar';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
 import { formatDurationShort } from '../lib/format';
@@ -40,11 +41,18 @@ interface TasksViewProps {
 
 const PRIORITY_ORDER: StudioTask['priority'][] = ['low', 'medium', 'high', 'urgent'];
 
-const PRIORITY_STYLES: Record<StudioTask['priority'], string> = {
-  urgent: 'bg-rose-500/15 text-rose-300 border-rose-500/35 hover:bg-rose-500/25',
-  high: 'bg-amber-500/15 text-amber-300 border-amber-500/35 hover:bg-amber-500/25',
-  medium: 'bg-sky-500/15 text-sky-300 border-sky-500/35 hover:bg-sky-500/25',
-  low: 'bg-zinc-500/15 text-zinc-400 border-zinc-600/35 hover:bg-zinc-500/25',
+const PRIORITY_STRIPE: Record<StudioTask['priority'], string> = {
+  urgent: 'bg-rose-400',
+  high: 'bg-amber-400',
+  medium: 'bg-sky-400',
+  low: 'bg-zinc-600',
+};
+
+const PRIORITY_TEXT: Record<StudioTask['priority'], string> = {
+  urgent: 'text-rose-300',
+  high: 'text-amber-300',
+  medium: 'text-sky-300',
+  low: 'text-zinc-500',
 };
 
 const COLUMN_COLORS = ['#94A3B8', '#38BDF8', '#10B981', '#22C55E', '#F59E0B', '#EC4899'];
@@ -103,6 +111,15 @@ export function TasksView({
   const [subtaskDraft, setSubtaskDraft] = useState('');
 
   const inspectedTask = tasks.find((t) => t.id === inspectedId) ?? null;
+
+  useEffect(() => {
+    if (!inspectedId) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setInspectedId(null);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [inspectedId]);
 
   const effectiveBoards = useMemo<TaskBoard[]>(() => {
     if (boards.length > 0) {
@@ -370,11 +387,12 @@ export function TasksView({
     <div className="relative flex flex-col space-y-4 pb-8 max-w-[1720px] mx-auto w-full">
       {/* Header + Filter + Quick New Board */}
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold tracking-tight text-white">To-Do Boards</h1>
-          <p className="text-xs text-[#779384] mt-0.5">
-            Double-click any board, column, or task title to rename · Drag cards smoothly across columns or boards
-          </p>
+        <div className="flex items-baseline gap-3">
+          <h1 className="text-xl font-semibold tracking-tight text-white">To-Do</h1>
+          <span className="text-xs font-mono text-[#779384]">
+            {tasks.length} task{tasks.length === 1 ? '' : 's'} · {effectiveBoards.length} board
+            {effectiveBoards.length === 1 ? '' : 's'}
+          </span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -861,66 +879,73 @@ export function TasksView({
                               key={task.id}
                               onPointerDown={(e) => startCardDrag(e, task)}
                               onContextMenu={openTaskMenu}
-                              className={`group rounded-lg bg-[#15221B] hover:bg-[#1B2C23] border p-2.5 space-y-1.5 transition-colors select-none cursor-grab active:cursor-grabbing ${
+                              className={`group relative overflow-hidden rounded-lg ht-card pl-3.5 pr-2.5 py-2.5 space-y-2 select-none cursor-grab active:cursor-grabbing ${
                                 isSelected
-                                  ? 'border-[#10B981] ring-1 ring-[#10B981]/30'
-                                  : 'border-[#253D30]'
-                              } ${isBeingDragged ? 'opacity-25 border-dashed border-[#10B981]' : ''}`}
+                                  ? '!border-[#10B981] ring-1 ring-[#10B981]/30'
+                                  : ''
+                              } ${isBeingDragged ? 'opacity-25 border-dashed !border-[#10B981]' : ''}`}
                             >
-                              <div className="flex items-center justify-between gap-2">
-                                <div className="flex items-center gap-1.5">
-                                  <GripVertical className="w-3 h-3 text-[#3E584A] group-hover:text-[#7F9B8C]" />
+                              {/* Crisp 3px left priority accent stripe */}
+                              <button
+                                type="button"
+                                onClick={(e) => void cyclePriority(e, task)}
+                                title={`Priority: ${task.priority} (click to cycle)`}
+                                className={`absolute left-0 top-0 bottom-0 w-[3px] cursor-pointer hover:w-[4px] transition-all ${PRIORITY_STRIPE[task.priority]}`}
+                              />
+
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-start gap-1.5 min-w-0 flex-1">
+                                  <GripVertical className="w-3 h-3 mt-0.5 shrink-0 text-[#3E584A] group-hover:text-[#7F9B8C]" />
+                                  <div className="text-[12.5px] font-medium text-[#ECF7F1] leading-snug break-words min-w-0">
+                                    <InlineEditableText
+                                      value={task.title}
+                                      onSave={(next) => onSaveTask({ ...task, title: next })}
+                                    />
+                                  </div>
+                                </div>
+
+                                <button
+                                  onClick={() =>
+                                    setInspectedId(isSelected ? null : task.id)
+                                  }
+                                  className="p-1 rounded text-[#607C6D] hover:text-white hover:bg-[#22382C] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shrink-0"
+                                >
+                                  <SlidersHorizontal className="w-3 h-3" />
+                                </button>
+                              </div>
+
+                              <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#6D897A] pl-4">
+                                <div className="flex items-center gap-2 min-w-0">
                                   <button
+                                    type="button"
                                     onClick={(e) => void cyclePriority(e, task)}
-                                    title="Click to cycle priority"
-                                    className={`text-[10px] uppercase px-1.5 py-0.5 rounded border transition-colors cursor-pointer ${PRIORITY_STYLES[task.priority]}`}
+                                    className={`uppercase font-mono text-[9.5px] tracking-wide cursor-pointer hover:underline ${PRIORITY_TEXT[task.priority]}`}
                                   >
                                     {task.priority}
                                   </button>
-                                </div>
-
-                                <div className="flex items-center gap-1">
                                   {task.dueDate && (
-                                    <span className="text-[10px] font-mono text-[#6E8A7B]">
+                                    <span className="font-mono text-[#6E8A7B]">
                                       {task.dueDate.slice(5)}
                                     </span>
                                   )}
-                                  <button
-                                    onClick={() =>
-                                      setInspectedId(isSelected ? null : task.id)
-                                    }
-                                    title="Open details"
-                                    className="p-1 rounded text-[#607C6D] hover:text-white hover:bg-[#263E31] opacity-75 group-hover:opacity-100 cursor-pointer"
-                                  >
-                                    <SlidersHorizontal className="w-3 h-3" />
-                                  </button>
-                                </div>
-                              </div>
-
-                              <div className="text-xs font-medium text-white leading-snug">
-                                <InlineEditableText
-                                  value={task.title}
-                                  onSave={(next) => onSaveTask({ ...task, title: next })}
-                                />
-                              </div>
-
-                              <div className="flex items-center justify-between text-[11px] text-[#6D897A] pt-0.5">
-                                <span className="truncate max-w-[110px]">{task.assignee}</span>
-                                <div className="flex items-center gap-2 shrink-0">
                                   {task.githubPrUrl && (
                                     <GitPullRequest className="w-3 h-3 text-emerald-400" />
                                   )}
                                   {task.subtasks.length > 0 && (
-                                    <span className="font-mono text-[10px]">
+                                    <span className="font-mono">
                                       {doneSub}/{task.subtasks.length}
                                     </span>
                                   )}
                                   {task.trackedSeconds > 0 && (
-                                    <span className="inline-flex items-center gap-0.5 font-mono text-[10px] text-[#6EE7B7]">
+                                    <span className="inline-flex items-center gap-0.5 font-mono text-[#6EE7B7]">
                                       <Clock className="w-2.5 h-2.5" />
                                       {formatDurationShort(task.trackedSeconds)}
                                     </span>
                                   )}
+                                </div>
+
+                                <div className="flex items-center gap-1.5 shrink-0">
+                                  <UserAvatar name={task.assignee} size="xs" />
                                 </div>
                               </div>
                             </div>
@@ -955,16 +980,13 @@ export function TasksView({
             top: drag.y - drag.offsetY,
             width: drag.width,
           }}
-          className="fixed pointer-events-none z-50 rounded-lg bg-[#1B2E24] border border-[#10B981] p-3 shadow-2xl rotate-[1.5deg] opacity-95"
+          className="fixed pointer-events-none z-50 overflow-hidden rounded-lg bg-[#16271F] border border-[#10B981] pl-3.5 pr-3 py-2.5 shadow-2xl rotate-[1.5deg] opacity-95"
         >
-          <div className="flex items-center gap-1.5 mb-1.5">
-            <span
-              className={`text-[10px] uppercase px-1.5 py-0.5 rounded border ${PRIORITY_STYLES[drag.task.priority]}`}
-            >
-              {drag.task.priority}
-            </span>
-          </div>
+          <div className={`absolute left-0 top-0 bottom-0 w-[3px] ${PRIORITY_STRIPE[drag.task.priority]}`} />
           <div className="text-xs font-medium text-white">{drag.task.title}</div>
+          <div className={`text-[10px] font-mono uppercase mt-1 ${PRIORITY_TEXT[drag.task.priority]}`}>
+            {drag.task.priority}
+          </div>
         </div>
       )}
 

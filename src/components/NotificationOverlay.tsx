@@ -3,6 +3,7 @@ import { listen } from '@tauri-apps/api/event';
 import { Bug, CheckSquare, GitBranch, MessageSquare, MessageSquarePlus, X } from 'lucide-react';
 import { api } from '../lib/tauri';
 import type { OverlayNotificationPayload } from '../types';
+import { HackTrackIcon } from './HackTrackIcon';
 
 const AUTO_DISMISS_MS = 6500;
 
@@ -95,13 +96,14 @@ export function NotificationOverlay() {
         onMouseEnter={() => setPaused(true)}
         onMouseLeave={() => setPaused(false)}
         onClick={() => void api.focusMainOnSection(payload.section)}
-        className="w-full h-full rounded-xl bg-[#0B1410]/96 border border-[#2C5541] shadow-[0_12px_32px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col cursor-pointer hover:border-[#34D399] transition-colors"
+        className="w-full h-full rounded-xl bg-[#0B1410]/96 border border-[#2C5541] shadow-[0_12px_32px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col cursor-pointer hover:border-[#34D399] transition-colors ht-animate-overlay"
       >
         <div className="h-[3px] w-full pixel-gradient-bar shrink-0" />
 
         <div className="flex-1 px-3.5 py-2.5 flex items-start gap-3 min-h-0">
-          <div className="w-8 h-8 rounded-lg bg-[#13261D] border border-[#264938] flex items-center justify-center shrink-0 mt-0.5">
+          <div className="relative w-8 h-8 rounded-lg bg-[#13261D] border border-[#264938] flex items-center justify-center shrink-0 mt-0.5">
             <Icon className={`w-4 h-4 ${accentText}`} />
+            <HackTrackIcon size={11} className="absolute -bottom-1 -right-1 rounded-[2px]" />
           </div>
 
           <div className="flex-1 min-w-0">

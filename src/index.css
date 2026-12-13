@@ -6,12 +6,12 @@
   }
 
   * {
-    border-color: #1D2E25;
+    border-color: rgba(110, 231, 183, 0.11);
   }
 
   body {
     margin: 0;
-    background-color: #080C0A;
+    background-color: #070B09;
     color: #E7F2EC;
     font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
     overflow: hidden;
@@ -30,54 +30,91 @@
   }
 }
 
+/* ============================================================================
+   3-Tier Surface Elevation System
+   Tier 0 (Canvas): #070B09
+   Tier 1 (Panels / Sidebar): #0D1411 — soft emerald hairline + top specular
+   Tier 2 (Elevated Cards / Popovers): #131E18 — soft depth shadow, no border clutter
+   ============================================================================ */
+
+.ht-panel {
+  background-color: #0D1411;
+  border: 1px solid rgba(110, 231, 183, 0.09);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.05),
+    0 2px 8px rgba(0, 0, 0, 0.28);
+}
+
+.ht-card {
+  background-color: #121D17;
+  border: 1px solid rgba(110, 231, 183, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.06),
+    0 4px 14px rgba(0, 0, 0, 0.34);
+  transition: border-color 140ms ease, background-color 140ms ease, transform 140ms ease, box-shadow 140ms ease;
+}
+.ht-card:hover {
+  border-color: rgba(110, 231, 183, 0.22);
+  background-color: #15221B;
+}
+
+.ht-popover {
+  background-color: #111C16;
+  border: 1px solid rgba(110, 231, 183, 0.16);
+  box-shadow:
+    inset 0 1px 0 rgba(167, 243, 208, 0.08),
+    0 14px 36px rgba(0, 0, 0, 0.65);
+  animation: ht-pop-in 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* Soft Linear-style focus states (calm emerald halo, zero harsh neon border) */
 .ht-input {
-  background-color: #0D1511;
-  border: 1px solid #20342A;
+  background-color: #0A110E;
+  border: 1px solid rgba(110, 231, 183, 0.12);
   transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 .ht-input:hover {
-  border-color: #2A4537;
+  border-color: rgba(110, 231, 183, 0.22);
 }
 .ht-input:focus {
-  background-color: #111C16;
-  border-color: #2E5643;
-  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.12);
+  background-color: #0F1A14;
+  border-color: rgba(52, 211, 153, 0.42);
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.13);
 }
 
 .ht-bar {
-  background-color: #0F1713;
-  border: 1px solid #1F3228;
+  background-color: #0D1511;
+  border: 1px solid rgba(110, 231, 183, 0.11);
   transition: border-color 140ms ease, box-shadow 140ms ease, background-color 140ms ease;
 }
 .ht-bar:hover {
-  border-color: #284234;
+  border-color: rgba(110, 231, 183, 0.2);
 }
 .ht-bar:focus-within {
-  background-color: #121D17;
-  border-color: #2E5643;
-  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.12);
+  background-color: #111C16;
+  border-color: rgba(52, 211, 153, 0.42);
+  box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.13);
 }
 
 /* Tactile active pill for segmented controls */
 .ht-seg-active {
-  background-color: #1B3025;
+  background-color: #1A2F24;
   color: #ECF7F1;
   font-weight: 500;
-  border: 1px solid #2C4F3D;
-  box-shadow: inset 0 1px 0 rgba(110, 231, 183, 0.12);
+  border: 1px solid rgba(52, 211, 153, 0.28);
+  box-shadow: inset 0 1px 0 rgba(167, 243, 208, 0.12);
 }
 
 /* Subtle dark-emerald pixel workbench grid */
 .pixel-grid-bg {
-  background-color: #080C0A;
+  background-color: #070B09;
   background-image:
-    radial-gradient(rgba(52, 211, 153, 0.065) 1px, transparent 1px),
-    linear-gradient(180deg, rgba(16, 185, 129, 0.03) 0%, rgba(8, 12, 10, 0) 240px);
+    radial-gradient(rgba(52, 211, 153, 0.055) 1px, transparent 1px),
+    linear-gradient(180deg, rgba(16, 185, 129, 0.028) 0%, rgba(7, 11, 9, 0) 240px);
   background-size: 16px 16px, 100% 100%;
 }
 
-/* Crisp stepped pixel-art emerald gradient strip (subtle, clean, professional) */
+/* Crisp stepped pixel-art emerald gradient strip */
 .pixel-gradient-bar {
   background-image: linear-gradient(
     90deg,
@@ -114,8 +151,8 @@
 /* Subtle stepped pixel surface highlight for cards */
 .pixel-surface {
   box-shadow:
-    inset 0 1px 0 rgba(110, 231, 183, 0.06),
-    0 2px 0 rgba(4, 8, 6, 0.75);
+    inset 0 1px 0 rgba(167, 243, 208, 0.06),
+    0 4px 12px rgba(0, 0, 0, 0.32);
 }
 
 /* Crisp 2px pixel-bevel primary button */
@@ -138,6 +175,48 @@
     );
 }
 
+/* Restrained, crisp UI animations */
+@keyframes ht-pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.97) translateY(-2px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateY(0);
+  }
+}
+
+@keyframes ht-fade-up {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+@keyframes ht-overlay-in {
+  from {
+    opacity: 0;
+    transform: translateX(12px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateX(0) scale(1);
+  }
+}
+
+.ht-animate-view {
+  animation: ht-fade-up 140ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.ht-animate-overlay {
+  animation: ht-overlay-in 180ms cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
 /* Crisp emerald scrollbars */
 ::-webkit-scrollbar {
   width: 6px;
@@ -147,11 +226,11 @@
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: #1E3327;
-  border-radius: 2px;
+  background: rgba(52, 211, 153, 0.16);
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #2C4A39;
+  background: rgba(52, 211, 153, 0.3);
 }
 
 .tabular-nums {

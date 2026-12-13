@@ -68,7 +68,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
       ref={ref}
       style={{ left: pos.left, top: pos.top }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[100] min-w-[184px] rounded-lg bg-[#0E1713] border border-[#253F31] shadow-[0_12px_32px_rgba(0,0,0,0.65)] py-1 pixel-surface select-none"
+      className="fixed z-[100] min-w-[184px] rounded-lg py-1 ht-popover select-none"
     >
       {menu.title && (
         <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[#5C7A6B] border-b border-[#1A2C23] mb-1 truncate max-w-[220px]">
