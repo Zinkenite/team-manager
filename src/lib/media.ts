@@ -78,6 +78,52 @@ export async function uploadStudioImage(
   return dataUrl;
 }
 
+const AUDIO_EXTENSIONS = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'webm'];
+const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'];
+const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+
+export function isAudioFile(file: File): boolean {
+  if (file.type.startsWith('audio/')) return true;
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return AUDIO_EXTENSIONS.includes(ext);
+}
+
+export function isImageFile(file: File): boolean {
+  if (file.type.startsWith('image/')) return true;
+  const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
+  return IMAGE_EXTENSIONS.includes(ext);
+}
+
+/**
+ * Uploads an audio file to private Supabase Storage bucket `studio-media`.
+ */
+export async function uploadStudioAudio(
+  file: File,
+  teamId: string | null,
+  folder: 'bugs' | 'chat' = 'chat'
+): Promise<string> {
+  if (file.size > MAX_AUDIO_BYTES) {
+    throw new Error(`Audio file "${file.name}" exceeds the 25 MB limit.`);
+  }
+  const client = getSupabaseClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY);
+  if (!client || !teamId) {
+    throw new Error('Sign in and select a project before uploading audio files.');
+  }
+  const rawName = (file.name || 'sound.wav').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-64);
+  const path = `${teamId}/${folder}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${rawName}`;
+  const ext = rawName.split('.').pop()?.toLowerCase() ?? 'mpeg';
+  const contentType = file.type || `audio/${ext === 'mp3' ? 'mpeg' : ext}`;
+
+  const { error } = await client.storage.from('studio-media').upload(path, file, {
+    contentType,
+    upsert: false,
+  });
+  if (error) {
+    throw new Error(`Failed uploading "${file.name}": ${error.message}`);
+  }
+  return 'studio-media/' + path;
+}
+
 /**
  * Extracts the first image File from a ClipboardEvent (Ctrl+V screenshot).
  */
@@ -92,4 +138,27 @@ export function extractImageFromClipboard(e: React.ClipboardEvent): File | null 
     }
   }
   return null;
+}
+
+/**
+ * Extracts all image/audio files from a ClipboardEvent.
+ */
+export function extractImagesFromClipboard(e: React.ClipboardEvent): File[] {
+  const files: File[] = [];
+  const items = e.clipboardData?.items;
+  if (items) {
+    for (let i = 0; i < items.length; i++) {
+      const item = items[i];
+      if (item.type.startsWith('image/') || item.type.startsWith('audio/')) {
+        const file = item.getAsFile();
+        if (file) files.push(file);
+      }
+    }
+  }
+  if (files.length === 0 && e.clipboardData?.files?.length) {
+    for (const f of Array.from(e.clipboardData.files)) {
+      if (isImageFile(f) || isAudioFile(f)) files.push(f);
+    }
+  }
+  return files;
 }

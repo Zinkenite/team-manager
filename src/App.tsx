@@ -928,7 +928,11 @@ export function App() {
                   setUnreadChatCount((c) => c + 1);
                 }
                 const previewBody =
-                  body.replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]').trim() || '[Screenshot]';
+                  body
+                    .replace(/:::folder\[([^\]]+)\][\s\S]*?:::/g, '[Folder: $1]')
+                    .replace(/\[audio:([^\]]*)\]\([^)]+\)/g, '[Audio: $1]')
+                    .replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]')
+                    .trim() || '[Attachment]';
                 dispatchNotification(
                   mentioned ? `@Mention from ${author}` : `${author} in Chat`,
                   previewBody,

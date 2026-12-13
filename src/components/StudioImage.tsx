@@ -22,8 +22,55 @@ export function useImageSource(src?: string | null) {
   return path ? signed?.key === path ? signed.url : undefined : src ?? undefined;
 }
 
+import { Download, Volume2 } from 'lucide-react';
+
 export function StudioImage({src,...props}: ImgHTMLAttributes<HTMLImageElement>) {
   const resolved = useImageSource(src);
   if (!resolved) return <span role="status" className="text-xs text-zinc-300">{resolved === '' ? 'Attachment unavailable' : 'Loading attachment…'}</span>;
   return <img {...props} src={resolved} loading="lazy" />;
+}
+
+export function StudioAudio({ src, name }: { src: string; name?: string }) {
+  const resolved = useImageSource(src);
+  const displayName = name || src.split('/').pop() || 'audio-clip';
+
+  if (resolved === undefined) {
+    return (
+      <div className="rounded-lg bg-[#0A130F] border border-[#223C2F] px-3 py-2 text-xs text-zinc-300">
+        Loading audio…
+      </div>
+    );
+  }
+
+  if (!resolved) {
+    return (
+      <div className="rounded-lg bg-[#0A130F] border border-[#223C2F] px-3 py-2 text-xs text-rose-300">
+        Audio attachment unavailable ({displayName})
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-lg bg-[#0A130F] border border-[#223C2F] px-3 py-2 flex flex-col gap-1.5 max-w-sm">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <div className="flex items-center gap-1.5 min-w-0">
+          <Volume2 className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+          <span className="text-[#E2F1E9] font-medium truncate">{displayName}</span>
+          <span className="px-1.5 py-0.2 rounded bg-[#152B20] border border-[#29533E] text-[9.5px] font-mono text-[#6EE7B7] shrink-0">
+            AUDIO
+          </span>
+        </div>
+        <a
+          href={resolved}
+          download={displayName}
+          onClick={(e) => e.stopPropagation()}
+          title="Download audio"
+          className="p-1 rounded text-[#6E8A7B] hover:text-[#6EE7B7] hover:bg-[#14251C] shrink-0"
+        >
+          <Download className="w-3.5 h-3.5" />
+        </a>
+      </div>
+      <audio controls preload="metadata" src={resolved} className="w-full h-8" />
+    </div>
+  );
 }

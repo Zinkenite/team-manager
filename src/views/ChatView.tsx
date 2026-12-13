@@ -1,18 +1,23 @@
-import { StudioImage } from '../components/StudioImage';
+import { StudioAudio, StudioImage } from '../components/StudioImage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   Clock3,
   AtSign,
   Check,
+  ChevronDown,
+  ChevronRight,
   Copy,
+  Folder,
+  FolderOpen,
   Hash,
-  ImagePlus,
   Loader2,
   MessageSquare,
+  Paperclip,
   Pencil,
   Send,
   Trash2,
+  Volume2,
   X,
 } from 'lucide-react';
 import type { ChatMessage, LivePresenceMember, TeamMemberProfile } from '../types';
@@ -21,7 +26,158 @@ import { UserAvatar } from '../components/UserAvatar';
 import { ImageLightbox } from '../components/ImageLightbox';
 import { formatShortDateTime } from '../lib/format';
 import { isMentionedInMessage } from '../lib/notifications';
-import { extractImageFromClipboard, uploadStudioImage } from '../lib/media';
+import {
+  extractImagesFromClipboard,
+  isAudioFile,
+  isImageFile,
+  uploadStudioAudio,
+  uploadStudioImage,
+} from '../lib/media';
+
+interface PendingAttachment {
+  id: string;
+  kind: 'image' | 'audio';
+  src: string;
+  name: string;
+}
+
+interface ParsedFolderItem {
+  kind: 'image' | 'audio';
+  name: string;
+  src: string;
+}
+
+function parseFolderItems(inner: string): ParsedFolderItem[] {
+  const items: ParsedFolderItem[] = [];
+  for (const line of inner.split(/\r?\n/)) {
+    const trimmed = line.trim();
+    if (!trimmed) continue;
+    const imgMatch = trimmed.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
+    if (imgMatch) {
+      items.push({ kind: 'image', name: imgMatch[1] || 'image', src: imgMatch[2] });
+      continue;
+    }
+    const audioMatch = trimmed.match(/^\[audio:([^\]]*)\]\(([^)]+)\)$/);
+    if (audioMatch) {
+      items.push({ kind: 'audio', name: audioMatch[1] || 'audio', src: audioMatch[2] });
+    }
+  }
+  return items;
+}
+
+function ChatFolderCard({
+  title,
+  items,
+  onOpenImage,
+}: {
+  title: string;
+  items: ParsedFolderItem[];
+  onOpenImage: (src: string, caption?: string) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const imgCount = items.filter((i) => i.kind === 'image').length;
+  const audioCount = items.filter((i) => i.kind === 'audio').length;
+  const summaryParts = [
+    imgCount > 0 ? `${imgCount} image${imgCount === 1 ? '' : 's'}` : '',
+    audioCount > 0 ? `${audioCount} audio` : '',
+  ].filter(Boolean);
+
+  return (
+    <div className="my-1.5 rounded-xl bg-[#0B1510] border border-[#223E30] overflow-hidden max-w-xl">
+      {/* Top Panel: Folder Name + Thumbnail Strip */}
+      <button
+        type="button"
+        onClick={() => setExpanded((v) => !v)}
+        className="w-full text-left px-3 py-2.5 bg-[#0F1E17] hover:bg-[#13261D] transition-colors cursor-pointer"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            {expanded ? (
+              <FolderOpen className="w-4 h-4 text-[#34D399] shrink-0" />
+            ) : (
+              <Folder className="w-4 h-4 text-[#34D399] shrink-0" />
+            )}
+            <span className="text-xs font-semibold text-white truncate">{title}</span>
+            <span className="text-[10px] font-mono text-[#789787] shrink-0">
+              {summaryParts.join(' · ') || `${items.length} files`}
+            </span>
+          </div>
+          {expanded ? (
+            <ChevronDown className="w-3.5 h-3.5 text-[#789787] shrink-0" />
+          ) : (
+            <ChevronRight className="w-3.5 h-3.5 text-[#789787] shrink-0" />
+          )}
+        </div>
+
+        {/* Thumbnail preview strip in top panel */}
+        <div className="mt-2 flex flex-wrap gap-1.5">
+          {items.map((item, idx) =>
+            item.kind === 'image' ? (
+              <div
+                key={`thumb-${idx}`}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenImage(item.src, item.name);
+                }}
+                title={item.name}
+                className="h-12 w-12 rounded-md border border-[#2A4D3C] hover:border-[#34D399] overflow-hidden bg-[#070C0A] cursor-pointer shrink-0 transition-colors"
+              >
+                <StudioImage
+                  src={item.src}
+                  alt={item.name}
+                  className="w-full h-full object-cover"
+                />
+              </div>
+            ) : (
+              <div
+                key={`thumb-${idx}`}
+                title={item.name}
+                className="h-12 max-w-[160px] px-2.5 rounded-md border border-[#2A4D3C] bg-[#0A130F] flex items-center gap-1.5 shrink-0"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                <span className="text-[11px] text-[#CFE8DC] truncate">{item.name}</span>
+              </div>
+            )
+          )}
+        </div>
+      </button>
+
+      {/* Expanded Full-Size Images & Playable Audio Clips */}
+      {expanded && (
+        <div className="p-3 border-t border-[#1C3227] space-y-2.5 bg-[#09120E]">
+          {imgCount > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {items
+                .filter((i) => i.kind === 'image')
+                .map((img, idx) => (
+                  <div key={`exp-img-${idx}`} className="space-y-1">
+                    <StudioImage
+                      src={img.src}
+                      alt={img.name}
+                      onClick={() => onOpenImage(img.src, img.name)}
+                      className="max-h-56 w-full object-contain rounded-lg border border-[rgba(110,231,183,0.18)] bg-[#070B09] cursor-pointer hover:opacity-90 transition-opacity"
+                    />
+                    <div className="text-[10px] font-mono text-[#6E8A7B] truncate px-0.5">
+                      {img.name}
+                    </div>
+                  </div>
+                ))}
+            </div>
+          )}
+          {audioCount > 0 && (
+            <div className="space-y-2">
+              {items
+                .filter((i) => i.kind === 'audio')
+                .map((aud, idx) => (
+                  <StudioAudio key={`exp-aud-${idx}`} src={aud.src} name={aud.name} />
+                ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 interface ChatViewProps {
   focusItem?: string | null;
@@ -96,12 +252,28 @@ function renderInlineText(text: string, myName: string, keyPrefix: string) {
 function renderRichMessage(
   body: string,
   myName: string,
-  onOpenImage: (src: string) => void,
+  onOpenImage: (src: string, caption?: string) => void,
   onCopyCode: (code: string) => void
 ) {
-  // Split fenced ```code``` blocks first
-  const blocks = body.split(/(```[\s\S]*?```)/g);
+  // Split fenced ```code``` blocks and :::folder[...] ... ::: bundles first
+  const blocks = body.split(/(```[\s\S]*?```|:::folder\[[^\]]+\]\r?\n[\s\S]*?\r?\n:::)/g);
   return blocks.map((block, bIdx) => {
+    const folderMatch = block.match(/^:::folder\[([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::$/);
+    if (folderMatch) {
+      const folderTitle = folderMatch[1].trim() || 'Attachments';
+      const items = parseFolderItems(folderMatch[2]);
+      if (items.length > 0) {
+        return (
+          <ChatFolderCard
+            key={`fld-${bIdx}`}
+            title={folderTitle}
+            items={items}
+            onOpenImage={onOpenImage}
+          />
+        );
+      }
+    }
+
     if (block.startsWith('```') && block.endsWith('```') && block.length >= 6) {
       const inner = block.slice(3, -3);
       const nlIdx = inner.indexOf('\n');
@@ -129,9 +301,9 @@ function renderRichMessage(
       );
     }
 
-    // Split embedded markdown images ![alt](src)
-    const imgParts = block.split(/(!\[[^\]]*\]\([^)]+\))/g);
-    return imgParts.map((part, pIdx) => {
+    // Split embedded markdown images ![alt](src) and audio [audio:name](src)
+    const mediaParts = block.split(/(!\[[^\]]*\]\([^)]+\)|\[audio:[^\]]*\]\([^)]+\))/g);
+    return mediaParts.map((part, pIdx) => {
       const imgMatch = part.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       if (imgMatch) {
         const [, alt, src] = imgMatch;
@@ -140,9 +312,18 @@ function renderRichMessage(
             <StudioImage
               src={src}
               alt={alt || 'Shared image'}
-              onClick={() => onOpenImage(src)}
+              onClick={() => onOpenImage(src, alt || undefined)}
               className="max-h-60 max-w-full rounded-lg border border-[rgba(110,231,183,0.18)] bg-[#070B09] cursor-pointer hover:opacity-90 transition-opacity"
             />
+          </div>
+        );
+      }
+      const audioMatch = part.match(/^\[audio:([^\]]*)\]\(([^)]+)\)$/);
+      if (audioMatch) {
+        const [, name, src] = audioMatch;
+        return (
+          <div key={`aud-${bIdx}-${pIdx}`} className="my-1.5">
+            <StudioAudio src={src} name={name || undefined} />
           </div>
         );
       }
@@ -172,8 +353,8 @@ export function ChatView({
     if (focusItem) requestAnimationFrame(() => document.getElementById('chat-' + focusItem)?.scrollIntoView({block:'center'}));
   }, [focusItem]);
   const [draft, setDraft] = useState('');
-  const [pendingImg, setPendingImg] = useState<string | null>(null);
-  const [uploadingImg, setUploadingImg] = useState(false);
+  const [pendingAttachments, setPendingAttachments] = useState<PendingAttachment[]>([]);
+  const [uploadingFiles, setUploadingFiles] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const [sending, setSending] = useState(false);
   const [editingId, setEditingId] = useState<string | null>(null);
@@ -318,27 +499,60 @@ export function ChatView({
     });
   };
 
-  const handleAttachImage = async (file: File) => {
-    if (uploadingImg) return;
-    setUploadingImg(true);
+  const handleAttachFiles = async (rawFiles: File[]) => {
+    const supported = rawFiles.filter((f) => isImageFile(f) || isAudioFile(f));
+    if (supported.length === 0) {
+      onToast('Supported attachments: images and audio files (.mp3, .wav, .ogg, .flac, .m4a).');
+      return;
+    }
+    setUploadingFiles(true);
     try {
-      const url = await uploadStudioImage(file, teamId, 'chat');
-      setPendingImg(url);
-    } catch (e) { onToast(String(e));
+      const uploaded: PendingAttachment[] = [];
+      for (const file of supported) {
+        const audio = isAudioFile(file);
+        const src = audio
+          ? await uploadStudioAudio(file, teamId, 'chat')
+          : await uploadStudioImage(file, teamId, 'chat');
+        uploaded.push({
+          id: crypto.randomUUID(),
+          kind: audio ? 'audio' : 'image',
+          src,
+          name: (file.name || (audio ? 'audio' : 'image')).replace(/[\[\]()\r\n]+/g, ' ').trim(),
+        });
+      }
+      setPendingAttachments((prev) => [...prev, ...uploaded]);
+    } catch (e) {
+      onToast(e instanceof Error ? e.message : String(e));
     } finally {
-      setUploadingImg(false);
+      setUploadingFiles(false);
     }
   };
 
   const handleSend = async () => {
     const clean = draft.trim();
-    if ((!clean && !pendingImg) || sending) return;
-    const finalBody = [clean, pendingImg ? `![image](${pendingImg})` : '']
-      .filter(Boolean)
-      .join('\n');
+    if ((!clean && pendingAttachments.length === 0) || sending) return;
+
+    let finalBody = clean;
+    if (pendingAttachments.length === 1) {
+      const att = pendingAttachments[0];
+      const token =
+        att.kind === 'audio' ? `[audio:${att.name}](${att.src})` : `![${att.name}](${att.src})`;
+      finalBody = [clean, token].filter(Boolean).join('\n');
+    } else if (pendingAttachments.length > 1) {
+      const folderTitle = (clean || `Attachments (${pendingAttachments.length} files)`)
+        .replace(/[\r\n\]]+/g, ' ')
+        .trim();
+      const lines = pendingAttachments
+        .map((att) =>
+          att.kind === 'audio' ? `[audio:${att.name}](${att.src})` : `![${att.name}](${att.src})`
+        )
+        .join('\n');
+      finalBody = `:::folder[${folderTitle}]\n${lines}\n:::`;
+    }
+
     setSending(true);
     setDraft('');
-    setPendingImg(null);
+    setPendingAttachments([]);
     setMentionQuery(null);
     try {
       await onSendMessage(finalBody);
@@ -372,20 +586,21 @@ export function ChatView({
       onDrop={(e) => {
         e.preventDefault();
         setDragOver(false);
-        const file = Array.from(e.dataTransfer.files).find((f) => f.type.startsWith('image/'));
-        if (file) void handleAttachImage(file);
+        const files = Array.from(e.dataTransfer.files);
+        if (files.length > 0) void handleAttachFiles(files);
       }}
       className="h-full max-w-4xl mx-auto w-full flex flex-col gap-3 min-h-0"
     >
       <input
         ref={fileInputRef}
         type="file"
-        accept="image/*"
+        multiple
+        accept="image/*,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus"
         className="hidden"
         onChange={(e) => {
-          const file = e.target.files?.[0];
+          const files = e.target.files ? Array.from(e.target.files) : [];
           e.target.value = '';
-          if (file) void handleAttachImage(file);
+          if (files.length > 0) void handleAttachFiles(files);
         }}
       />
 
@@ -602,10 +817,12 @@ export function ChatView({
                             {renderRichMessage(
                               msg.body,
                               currentUserName,
-                              (src) =>
+                              (src, caption) =>
                                 setLightbox({
                                   src,
-                                  caption: `${msg.authorName} · ${formatShortDateTime(msg.createdAt)}`,
+                                  caption:
+                                    caption ||
+                                    `${msg.authorName} · ${formatShortDateTime(msg.createdAt)}`,
                                 }),
                               (code) => {
                                 void navigator.clipboard.writeText(code);
@@ -691,8 +908,8 @@ export function ChatView({
           </div>
         )}
 
-        {uploadingImg && <div role="status" className="px-4 text-xs text-emerald-200">Preparing and uploading attachment…</div>}
-        {/* Bottom Composer with @Mention Autocomplete & Image Paste */}
+        {uploadingFiles && <div role="status" className="px-4 py-1 text-xs text-emerald-200">Preparing and uploading attachments…</div>}
+        {/* Bottom Composer with @Mention Autocomplete & Multi-Attachment Staging Panel */}
         <div className="relative p-3 border-t border-[rgba(110,231,183,0.08)] bg-[#0A100D] shrink-0 space-y-2">
           {mentionQuery !== null && mentionCandidates.length > 0 && (
             <div className="absolute bottom-full left-3 right-3 mb-1.5 max-w-xs rounded-lg py-1 z-30 ht-popover">
@@ -722,35 +939,78 @@ export function ChatView({
             </div>
           )}
 
-          {pendingImg && (
-            <div className="relative inline-block">
-              <StudioImage
-                src={pendingImg}
-                alt="Pending attachment"
-                className="h-20 rounded-lg border border-emerald-400/40 bg-[#070B09]"
-              />
-              <button
-                type="button"
-                onClick={() => setPendingImg(null)}
-                className="absolute -top-1.5 -right-1.5 w-5 h-5 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer"
-              >
-                <X className="w-3 h-3" />
-              </button>
+          {pendingAttachments.length > 0 && (
+            <div className="rounded-lg bg-[#0E1A14] border border-[#223C2F] p-2 space-y-2">
+              <div className="flex items-center justify-between gap-2 text-[11px] px-1">
+                <span className="flex items-center gap-1.5 text-[#A7F3D0] font-medium min-w-0">
+                  {pendingAttachments.length >= 2 && (
+                    <Folder className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                  )}
+                  <span className="truncate">
+                    {pendingAttachments.length === 1
+                      ? '1 attachment ready'
+                      : `${pendingAttachments.length} attachments · Typed message will be the folder name`}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setPendingAttachments([])}
+                  className="text-[10.5px] text-[#789787] hover:text-rose-300 cursor-pointer shrink-0"
+                >
+                  Clear all
+                </button>
+              </div>
+              <div className="flex items-center gap-2 overflow-x-auto pb-0.5">
+                {pendingAttachments.map((att) => (
+                  <div key={att.id} className="relative shrink-0 pt-1 pr-1">
+                    {att.kind === 'image' ? (
+                      <div className="h-14 w-14 rounded-md border border-emerald-400/35 bg-[#070B09] overflow-hidden">
+                        <StudioImage
+                          src={att.src}
+                          alt={att.name}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                    ) : (
+                      <div className="h-14 w-44 rounded-md border border-emerald-400/35 bg-[#070B09] px-2.5 flex items-center gap-2">
+                        <Volume2 className="w-4 h-4 text-[#34D399] shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-[#E2F1E9] font-medium truncate">
+                            {att.name}
+                          </div>
+                          <div className="text-[9.5px] font-mono text-[#6EE7B7]">AUDIO</div>
+                        </div>
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingAttachments((prev) => prev.filter((x) => x.id !== att.id))
+                      }
+                      title="Remove attachment"
+                      className="absolute top-0 right-0 w-4 h-4 rounded-full bg-rose-600 hover:bg-rose-500 text-white flex items-center justify-center cursor-pointer"
+                    >
+                      <X className="w-2.5 h-2.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
 
           <div className="rounded-xl ht-bar px-2.5 py-2 flex items-end gap-1.5">
             <button
               type="button"
-              aria-label={uploadingImg ? 'Uploading image' : 'Attach image'}
-              disabled={uploadingImg}
+              aria-label={uploadingFiles ? 'Uploading attachments' : 'Attach images or audio'}
+              title="Attach images or audio files"
+              disabled={uploadingFiles}
               onClick={() => fileInputRef.current?.click()}
               className="p-1.5 rounded-md text-[#6E8A7B] hover:text-[#34D399] hover:bg-[#17261E] transition-colors cursor-pointer shrink-0 disabled:opacity-40"
             >
-              {uploadingImg ? (
+              {uploadingFiles ? (
                 <Loader2 className="w-4 h-4 animate-spin" />
               ) : (
-                <ImagePlus className="w-4 h-4" />
+                <Paperclip className="w-4 h-4" />
               )}
             </button>
             <button
@@ -776,10 +1036,10 @@ export function ChatView({
                 updateMentionTrigger(e.target.value, e.target.selectionStart ?? e.target.value.length);
               }}
               onPaste={(e) => {
-                const file = extractImageFromClipboard(e);
-                if (file) {
+                const files = extractImagesFromClipboard(e);
+                if (files.length > 0) {
                   e.preventDefault();
-                  void handleAttachImage(file);
+                  void handleAttachFiles(files);
                 }
               }}
               onKeyDown={(e) => {
@@ -813,12 +1073,12 @@ export function ChatView({
                   void handleSend();
                 }
               }}
-              placeholder={`Message #${projectName || 'team'} · Ctrl+V image · \`\`\` code`}
+              placeholder={`Message #${projectName || 'team'} · Drop images/audio · Ctrl+V · \`\`\` code`}
               className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] resize-none max-h-28 py-1.5 leading-snug"
             />
             <button
               type="button"
-              disabled={(!draft.trim() && !pendingImg) || sending}
+              disabled={(!draft.trim() && pendingAttachments.length === 0) || sending}
               onClick={() => void handleSend()}
               className="h-8 px-3 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold flex items-center gap-1.5 cursor-pointer pixel-btn shrink-0"
             >
