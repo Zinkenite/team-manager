@@ -61,7 +61,7 @@ export function playNotificationSound(isMention = false): void {
 export async function sendDesktopNotification(
   title: string,
   body: string,
-  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github' = 'chat',
+  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github' | 'update' = 'chat',
   section: NavSection = 'dashboard'
 ): Promise<void> {
   playNotificationSound(title.startsWith('@Mention'));

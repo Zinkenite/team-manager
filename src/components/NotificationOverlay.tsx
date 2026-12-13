@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Bug, CheckSquare, GitBranch, MessageSquare, MessageSquarePlus, X } from 'lucide-react';
+import { Bug, CheckSquare, Download, GitBranch, MessageSquare, MessageSquarePlus, X } from 'lucide-react';
 import { api } from '../lib/tauri';
 import type { OverlayNotificationPayload } from '../types';
 import { HackTrackIcon } from './HackTrackIcon';
@@ -77,7 +77,9 @@ export function NotificationOverlay() {
           ? MessageSquarePlus
           : payload.kind === 'github'
             ? GitBranch
-            : MessageSquare;
+            : payload.kind === 'update'
+              ? Download
+              : MessageSquare;
 
   const accentText =
     payload.kind === 'bug'
@@ -88,7 +90,9 @@ export function NotificationOverlay() {
           ? 'text-amber-300'
           : payload.kind === 'github'
             ? 'text-sky-300'
-            : 'text-[#34D399]';
+            : payload.kind === 'update'
+              ? 'text-[#6EE7B7]'
+              : 'text-[#34D399]';
 
   return (
     <div className="w-screen h-screen p-1.5 flex items-center justify-center bg-transparent select-none">

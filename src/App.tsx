@@ -486,7 +486,8 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Automatic background update check on launch and every 4 hours
+  // Automatic background update check on launch and every 10 minutes
+  const notifiedUpdateVersionRef = useRef<string | null>(null);
   const runUpdateCheck = useCallback(
     async (manual = false) => {
       setCheckingUpdate(true);
@@ -495,6 +496,17 @@ export function App() {
         if (found) {
           setAvailableUpdate(found);
           setUpdateDismissed(false);
+          if (notifiedUpdateVersionRef.current !== found.version) {
+            notifiedUpdateVersionRef.current = found.version;
+            dispatchNotification(
+              `HackTrack v${found.version} Available`,
+              found.body?.trim()
+                ? found.body.trim()
+                : 'A new update is ready — click to open Settings and install.',
+              'update',
+              'settings'
+            );
+          }
           if (manual) showToast(`Update v${found.version} available!`);
         } else if (manual) {
           showToast('You are on the latest version of HackTrack.');
@@ -503,12 +515,12 @@ export function App() {
         setCheckingUpdate(false);
       }
     },
-    [showToast]
+    [showToast, dispatchNotification]
   );
 
   useEffect(() => {
     const t = setTimeout(() => void runUpdateCheck(false), 4000);
-    const interval = setInterval(() => void runUpdateCheck(false), 4 * 60 * 60 * 1000);
+    const interval = setInterval(() => void runUpdateCheck(false), 10 * 60 * 1000);
     return () => {
       clearTimeout(t);
       clearInterval(interval);

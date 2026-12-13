@@ -329,7 +329,7 @@ export interface AppNotification {
   id: string;
   title: string;
   body: string;
-  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github';
+  kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github' | 'update';
   section: NavSection;
   createdAt: string;
   read: boolean;

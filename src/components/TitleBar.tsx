@@ -7,6 +7,7 @@ import {
   CheckSquare,
   ChevronDown,
   Copy,
+  Download,
   FolderGit2,
   GitBranch,
   KeyRound,
@@ -316,7 +317,9 @@ export function TitleBar({
                               ? MessageSquarePlus
                               : n.kind === 'github'
                                 ? GitBranch
-                                : MessageSquare;
+                                : n.kind === 'update'
+                                  ? Download
+                                  : MessageSquare;
                       return (
                         <button
                           key={n.id}
