@@ -49,7 +49,7 @@ Download the latest Windows installer from **[GitHub Releases](https://github.co
   - New **HackTrack app updates** ready to install
 
 ### Multi-Project Accounts & Onboarding
-- Full-app Sign-In / Sign-Up gate followed by **Create Project** or **Join with 6-character Invite Code** (tracked Git repos sync automatically on join — teammates never have to configure repos manually).
+- Full-app Sign-In / Sign-Up gate followed by **Create Project** or **Join with Invite Code** (`HACK-XXXX-XXXX`). Tracked Git repos sync automatically on join.
 - TitleBar **Project Switcher** for switching between multiple projects, plus owner controls (add/remove tracked repos, copy invite code, kick members, delete project) and self-service account deletion.
 
 ---
@@ -77,6 +77,9 @@ Run all SQL migrations in `supabase/migrations/` in order inside your Supabase S
 6. `006_studio_overhaul.sql`
 7. `007_chat_messages.sql`
 8. `008_studio_media.sql` *(optional — enables Supabase Storage CDN hosting for Bug & Chat screenshots; compressed inline fallback works automatically without it)*
+9. `009_fix_team_roster.sql`
+10. `010_ensure_realtime_and_grants.sql`
+11. `011_replace_legacy_invite_codes.sql` *(replaces legacy branded invite codes with fresh `HACK-XXXX-XXXX` codes. Project owners can copy and share the new code from Project Settings.)*
 
 ---
 
