@@ -227,6 +227,7 @@ interface ChatViewProps {
   livePresence: LivePresenceMember[];
   currentUserId: string | null;
   currentUserName: string;
+  isOwner?: boolean;
   onSendMessage: (body: string) => Promise<void>;
   onEditMessage: (id: string, body: string) => Promise<void>;
   onDeleteMessage: (id: string) => Promise<void>;
@@ -422,6 +423,7 @@ export function ChatView({
   livePresence,
   currentUserId,
   currentUserName,
+  isOwner,
   onSendMessage,
   onEditMessage,
   onDeleteMessage,
@@ -768,6 +770,7 @@ export function ChatView({
                   5 * 60 * 1000 &&
                 msg.id !== firstUnreadId;
               const isMine = Boolean(currentUserId && msg.userId === currentUserId);
+              const canDelete = isMine || Boolean(isOwner);
               const deliveryState = isMine ? delivery(msg.id) : null;
               const isEditing = editingId === msg.id;
               const mentionsMe = !isMine && isMentionedInMessage(msg.body, currentUserName);
@@ -814,11 +817,16 @@ export function ChatView({
                                     setEditDraft(msg.body);
                                   },
                                 },
+                              ]
+                            : []),
+                          ...(canDelete
+                            ? [
                                 {
                                   id: 'delete',
                                   label: 'Delete Message',
                                   icon: <Trash2 className="w-3.5 h-3.5" />,
                                   danger: true,
+                                  dividerBefore: !isMine,
                                   onSelect: () => void onDeleteMessage(msg.id),
                                 },
                               ]
@@ -993,40 +1001,39 @@ export function ChatView({
                               <ThumbsUp className="w-3 h-3" />
                             </button>
                             {isMine && (
-                              <>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEditingId(msg.id);
+                                  setEditDraft(msg.body);
+                                  setConfirmDeleteId(null);
+                                }}
+                                className="p-1 rounded text-[#7F9B8C] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
+                              >
+                                <Pencil className="w-3 h-3" />
+                              </button>
+                            )}
+                            {canDelete &&
+                              (confirmDeleteId === msg.id ? (
                                 <button
                                   type="button"
                                   onClick={() => {
-                                    setEditingId(msg.id);
-                                    setEditDraft(msg.body);
                                     setConfirmDeleteId(null);
+                                    void onDeleteMessage(msg.id);
                                   }}
-                                  className="p-1 rounded text-[#7F9B8C] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
+                                  className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-[10px] font-medium text-white cursor-pointer"
                                 >
-                                  <Pencil className="w-3 h-3" />
+                                  Delete?
                                 </button>
-                                {confirmDeleteId === msg.id ? (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setConfirmDeleteId(null);
-                                      void onDeleteMessage(msg.id);
-                                    }}
-                                    className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-[10px] font-medium text-white cursor-pointer"
-                                  >
-                                    Delete?
-                                  </button>
-                                ) : (
-                                  <button
-                                    type="button"
-                                    onClick={() => setConfirmDeleteId(msg.id)}
-                                    className="p-1 rounded text-[#7F9B8C] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                                  >
-                                    <Trash2 className="w-3 h-3" />
-                                  </button>
-                                )}
-                              </>
-                            )}
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setConfirmDeleteId(msg.id)}
+                                  className="p-1 rounded text-[#7F9B8C] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3 h-3" />
+                                </button>
+                              ))}
                           </div>
                         );
                       })()}

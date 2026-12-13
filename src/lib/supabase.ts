@@ -821,12 +821,23 @@ async function saveChanges(client: SupabaseClient, table: 'tasks' | 'bugs' | 'fe
   const changes = Object.keys(patch);
   if (!changes.length) return;
   if ('comments_json' in patch) {
-    const old = before.comments_json as BugReport['comments'];
-    const current = next.comments_json as BugReport['comments'];
+    const old = (before.comments_json as BugReport['comments']) ?? [];
+    const current = (next.comments_json as BugReport['comments']) ?? [];
     patch.comments_json = [
-      ...current.filter(c => !old.some(p => p.id === c.id)),
-      ...old.filter(p => p.isAttachment && !current.some(c => c.id === p.id))
-        .map(c => ({ removeAttachment: c.id })),
+      ...current.filter((c) => !old.some((p) => p.id === c.id)),
+      ...current
+        .filter((c) => old.some((p) => p.id === c.id && p.body !== c.body))
+        .map((c) => ({
+          editComment: c.id,
+          body: c.body,
+          editedAt: c.editedAt ?? new Date().toISOString(),
+        })),
+      ...old
+        .filter((p) => p.isAttachment && !current.some((c) => c.id === p.id))
+        .map((c) => ({ removeAttachment: c.id })),
+      ...old
+        .filter((p) => !p.isAttachment && !current.some((c) => c.id === p.id))
+        .map((c) => ({ removeComment: c.id })),
     ];
   }
   if (table !== 'feedback_items') patch.updated_at = new Date().toISOString();

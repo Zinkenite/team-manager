@@ -1,6 +1,6 @@
 [package]
 name = "hacktrack"
-version = "0.10.16"
+version = "0.10.17"
 description = "HackTrack — Standalone game development team management and automatic activity tracker"
 authors = ["HackTrack"]
 edition = "2021"

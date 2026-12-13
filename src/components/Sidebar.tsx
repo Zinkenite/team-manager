@@ -40,9 +40,11 @@ interface SidebarProps {
   onCloudSyncAction?: () => void;
   counts: {
     tasks: number;
+    tasksUnread?: number;
     bugs: number;
     bugsUnread?: number;
     feedback: number;
+    feedbackUnread?: number;
     chat: number;
     github: number;
   };
@@ -287,9 +289,17 @@ export function Sidebar({
                       <span className="truncate">{item.label}</span>
                     </span>
                     <span className="flex items-center gap-1.5 shrink-0">
-                      {item.id === 'bugs' && (counts.bugsUnread ?? 0) > 0 && (
+                      {((item.id === 'bugs' && (counts.bugsUnread ?? 0) > 0) ||
+                        (item.id === 'tasks' && (counts.tasksUnread ?? 0) > 0) ||
+                        (item.id === 'feedback' && (counts.feedbackUnread ?? 0) > 0)) && (
                         <span
-                          title="Unread bug comments"
+                          title={
+                            item.id === 'bugs'
+                              ? 'Unread bug comments'
+                              : item.id === 'tasks'
+                                ? 'New To-Do task activity'
+                                : 'New feedback posted'
+                          }
                           className="inline-flex items-center justify-center w-4 h-4 rounded-full bg-rose-500/20 border border-rose-500/45 text-rose-400"
                         >
                           <Bell className="w-2.5 h-2.5" />

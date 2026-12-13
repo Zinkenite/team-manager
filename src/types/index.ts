@@ -213,10 +213,12 @@ export interface StudioTask {
 
 export interface BugComment {
   id: string;
+  authorId?: string;
   author: string;
   body: string;
   imageUrl?: string;
   isAttachment?: boolean;
+  editedAt?: string | null;
   createdAt: string;
 }
 

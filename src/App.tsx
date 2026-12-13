@@ -147,6 +147,9 @@ export function App() {
   bugsRef.current = bugs;
   const [unreadBugCommentIds, setUnreadBugCommentIds] = useState<Set<string>>(() => new Set());
   const activeBugIdRef = useRef<string | null>(null);
+  const [hasUnreadTasks, setHasUnreadTasks] = useState(false);
+  const [hasUnreadFeedback, setHasUnreadFeedback] = useState(false);
+  const hydratedNotifScopeRef = useRef<string>('');
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const chatMessagesRef = useRef<ChatMessage[]>([]);
@@ -236,12 +239,43 @@ export function App() {
     []
   );
 
-  // Clear unread chat count whenever user views Chat
+  // Clear section unread badges whenever user opens Chat, To-Do, or Feedback
   useEffect(() => {
     if (section === 'chat') {
       setUnreadChatCount(0);
+    } else if (section === 'tasks') {
+      setHasUnreadTasks(false);
+    } else if (section === 'feedback') {
+      setHasUnreadFeedback(false);
     }
   }, [section]);
+
+  useEffect(() => {
+    const scope = settings.userId && settings.teamId ? `${settings.userId}:${settings.teamId}` : '';
+    if (!scope || hydratedNotifScopeRef.current !== scope) return;
+    try {
+      localStorage.setItem(
+        `hacktrack:notifs:${scope}`,
+        JSON.stringify({
+          notifications: notifications.slice(0, 50),
+          unreadChatCount,
+          unreadBugCommentIds: Array.from(unreadBugCommentIds),
+          hasUnreadTasks,
+          hasUnreadFeedback,
+        })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  }, [
+    notifications,
+    unreadChatCount,
+    unreadBugCommentIds,
+    hasUnreadTasks,
+    hasUnreadFeedback,
+    settings.userId,
+    settings.teamId,
+  ]);
 
   // Listen to navigation requests triggered by clicking the floating desktop overlay
   useEffect(() => {
@@ -374,7 +408,7 @@ export function App() {
   }, [waiting, outbox]);
   useEffect(() => { if (!outbox.failures.length) setReviewSync(false); }, [outbox, queueVersion]);
   const [focusItem, setFocusItem] = useState<string | null>(null);
-  useEffect(() => { setFocusItem(null); setNotifications([]); setUnreadBugCommentIds(new Set()); }, [outbox]);
+  useEffect(() => { setFocusItem(null); }, [outbox]);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const chatDepth = useRef(200);
@@ -395,8 +429,48 @@ export function App() {
     setProjects([]);
     setLivePresence([]);
     setRoster([]);
-    setUnreadChatCount(0);
-    setNotifications([]);
+    const scope = settings.userId && settings.teamId ? `${settings.userId}:${settings.teamId}` : '';
+    if (scope) {
+      try {
+        const raw = localStorage.getItem(`hacktrack:notifs:${scope}`);
+        if (raw) {
+          const parsed = JSON.parse(raw) as {
+            notifications?: AppNotification[];
+            unreadChatCount?: number;
+            unreadBugCommentIds?: string[];
+            hasUnreadTasks?: boolean;
+            hasUnreadFeedback?: boolean;
+          };
+          setNotifications(Array.isArray(parsed.notifications) ? parsed.notifications : []);
+          setUnreadChatCount(Number(parsed.unreadChatCount) || 0);
+          setUnreadBugCommentIds(
+            new Set(Array.isArray(parsed.unreadBugCommentIds) ? parsed.unreadBugCommentIds : [])
+          );
+          setHasUnreadTasks(Boolean(parsed.hasUnreadTasks));
+          setHasUnreadFeedback(Boolean(parsed.hasUnreadFeedback));
+        } else {
+          setNotifications([]);
+          setUnreadChatCount(0);
+          setUnreadBugCommentIds(new Set());
+          setHasUnreadTasks(false);
+          setHasUnreadFeedback(false);
+        }
+      } catch {
+        setNotifications([]);
+        setUnreadChatCount(0);
+        setUnreadBugCommentIds(new Set());
+        setHasUnreadTasks(false);
+        setHasUnreadFeedback(false);
+      }
+      hydratedNotifScopeRef.current = scope;
+    } else {
+      hydratedNotifScopeRef.current = '';
+      setNotifications([]);
+      setUnreadChatCount(0);
+      setUnreadBugCommentIds(new Set());
+      setHasUnreadTasks(false);
+      setHasUnreadFeedback(false);
+    }
     if (isTauriRuntime()) {
       let disposed = false;
       void api.listSessions(250).then(rows => { if (!disposed) setSessions(rows); });
@@ -858,6 +932,9 @@ export function App() {
               const boardId = row.board_id ? String(row.board_id) : null;
 
               if (payload.eventType === 'INSERT') {
+                if (typeof setHasUnreadTasks !== 'undefined' && sectionRef.current !== 'tasks') {
+                  setHasUnreadTasks(true);
+                }
                 if (isAssignedToMeOrAll(assignee, myName)) {
                   dispatchNotification(
                     'New Task Assigned',
@@ -969,6 +1046,9 @@ export function App() {
             const rowId = row?.id ? String(row.id) : '';
             if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
               const author = String(row.author_name ?? 'Teammate');
+              if (typeof setHasUnreadFeedback !== 'undefined' && sectionRef.current !== 'feedback') {
+                setHasUnreadFeedback(true);
+              }
               dispatchNotification(
                 'New Feedback Posted',
                 `${author}: ${String(row.title ?? '')}`,
@@ -1402,8 +1482,6 @@ export function App() {
     setBugs([]);
     setFeedback([]);
     setChatMessages([]);
-    setUnreadChatCount(0);
-    setUnreadBugCommentIds(new Set());
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
@@ -1435,8 +1513,6 @@ export function App() {
     setBugs([]);
     setFeedback([]);
     setChatMessages([]);
-    setUnreadChatCount(0);
-    setUnreadBugCommentIds(new Set());
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
@@ -1844,7 +1920,9 @@ export function App() {
         bugs={bugs}
         projects={projects}
         roster={roster}
+        currentUserId={settings.userId}
         currentUserName={currentUserName}
+        isOwner={myProfile?.role === 'owner'}
         teamId={settings.teamId}
         unreadBugIds={unreadBugCommentIds}
         onMarkBugRead={markBugRead}
@@ -1881,6 +1959,7 @@ export function App() {
         livePresence={recentPresence}
         currentUserId={settings.userId}
         currentUserName={currentUserName}
+        isOwner={myProfile?.role === 'owner'}
         onSendMessage={handleSendChatMessage}
         onEditMessage={handleEditChatMessage}
         onDeleteMessage={handleDeleteChatMessage}
@@ -2042,9 +2121,11 @@ export function App() {
             }}
             counts={{
               tasks: tasks.filter((t) => t.status !== 'done').length,
+              tasksUnread: hasUnreadTasks ? 1 : 0,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
               bugsUnread: unreadBugCommentIds.size,
               feedback: feedback.filter((f) => !f.convertedTaskId).length,
+              feedbackUnread: hasUnreadFeedback ? 1 : 0,
               chat: unreadChatCount,
               github: (gitStatus?.changes.length ?? 0) + (gitStatus?.behind ?? 0),
             }}

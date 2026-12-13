@@ -293,12 +293,16 @@ pub struct StudioTask {
 #[serde(rename_all = "camelCase")]
 pub struct BugComment {
     pub id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub author_id: Option<String>,
     pub author: String,
     pub body: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub image_url: Option<String>,
     #[serde(default)]
     pub is_attachment: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edited_at: Option<String>,
     pub created_at: String,
 }
 

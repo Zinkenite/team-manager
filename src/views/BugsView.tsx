@@ -3,12 +3,15 @@ import { useEffect } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import {
   Bug,
+  Check,
   CheckCircle2,
   Flag,
   ImagePlus,
   Loader2,
   MessageSquare,
+  Pencil,
   Plus,
+  RotateCcw,
   Search,
   Send,
   Trash2,
@@ -31,7 +34,9 @@ interface BugsViewProps {
   bugs: BugReport[];
   projects: ApprovedProject[];
   roster: TeamMemberProfile[];
+  currentUserId: string | null;
   currentUserName: string;
+  isOwner?: boolean;
   teamId: string | null;
   unreadBugIds?: Set<string>;
   onMarkBugRead?: (bugId: string) => void;
@@ -57,7 +62,9 @@ export function BugsView({
   bugs,
   projects,
   roster,
+  currentUserId,
   currentUserName,
+  isOwner,
   teamId,
   unreadBugIds,
   onMarkBugRead,
@@ -80,9 +87,13 @@ export function BugsView({
   const [uploadingImg, setUploadingImg] = useState(false);
   const [dragOverBug, setDragOverBug] = useState(false);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
+  const [editCommentDraft, setEditCommentDraft] = useState('');
+  const [confirmDeleteCommentId, setConfirmDeleteCommentId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const discussionScrollRef = useRef<HTMLDivElement>(null);
 
   const assigneeOptions = useMemo(() => {
     const names = new Set<string>(['All', currentUserName]);
@@ -131,6 +142,20 @@ export function BugsView({
     ? selected.comments.filter((c) => c.isAttachment && c.imageUrl)
     : [];
   const selectedDiscussion = selected ? selected.comments.filter((c) => !c.isAttachment) : [];
+
+  useEffect(() => {
+    setEditingCommentId(null);
+    setEditCommentDraft('');
+    setConfirmDeleteCommentId(null);
+  }, [selectedBugId]);
+
+  useEffect(() => {
+    if (!selectedBugId) return;
+    requestAnimationFrame(() => {
+      const el = discussionScrollRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+  }, [selectedBugId, selectedDiscussion.length]);
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -201,6 +226,7 @@ export function BugsView({
         ...selected.comments,
         {
           id: crypto.randomUUID(),
+          authorId: currentUserId ?? undefined,
           author: currentUserName,
           body,
           imageUrl,
@@ -208,6 +234,32 @@ export function BugsView({
           createdAt: new Date().toISOString(),
         },
       ],
+    });
+  };
+
+  const handleSaveCommentEdit = async (commentId: string) => {
+    if (!selected) return;
+    const trimmed = editCommentDraft.trim();
+    if (!trimmed) {
+      setEditingCommentId(null);
+      return;
+    }
+    const editedAt = new Date().toISOString();
+    setEditingCommentId(null);
+    await onSaveBug({
+      ...selected,
+      comments: selected.comments.map((c) =>
+        c.id === commentId ? { ...c, body: trimmed, editedAt } : c
+      ),
+    });
+  };
+
+  const handleDeleteComment = async (commentId: string) => {
+    if (!selected) return;
+    setConfirmDeleteCommentId(null);
+    await onSaveBug({
+      ...selected,
+      comments: selected.comments.filter((c) => c.id !== commentId),
     });
   };
 
@@ -434,7 +486,7 @@ export function BugsView({
                       {b.severity}
                     </button>
                     <span className="text-[10px] uppercase font-mono text-[#6E8A7B]">
-                      {b.status.replace('_', ' ')}
+                      {b.status === 'fixed' || b.status === 'closed' ? 'FIXED' : 'OPEN'}
                     </span>
                   </div>
                   <div className="text-xs font-medium text-white mt-2">
@@ -544,24 +596,25 @@ export function BugsView({
                     menuMinWidth={145}
                   />
 
-                  <SelectDropdown
-                    size="sm"
-                    value={selected.status}
-                    options={[
-                      { value: 'open', label: 'Open', dotColor: '#38BDF8' },
-                      { value: 'triaged', label: 'Triaged', dotColor: '#A78BFA' },
-                      { value: 'in_progress', label: 'In Progress', dotColor: '#FBBF24' },
-                      { value: 'fixed', label: 'Fixed', dotColor: '#34D399' },
-                      { value: 'closed', label: 'Closed', dotColor: '#71717A' },
-                    ]}
-                    onChange={(val) =>
-                      void onSaveBug({
-                        ...selected,
-                        status: val as BugReport['status'],
-                      })
-                    }
-                    menuMinWidth={135}
-                  />
+                  {selected.status === 'fixed' || selected.status === 'closed' ? (
+                    <button
+                      type="button"
+                      onClick={() => void onSaveBug({ ...selected, status: 'open' })}
+                      className="h-7 px-2.5 rounded-md bg-[#182B22] hover:bg-[#223C30] border border-[#2D503F] text-[11px] font-medium text-[#D5EAE0] inline-flex items-center gap-1.5 cursor-pointer transition-colors"
+                    >
+                      <RotateCcw className="w-3 h-3 text-sky-300" />
+                      Open
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => void onSaveBug({ ...selected, status: 'fixed' })}
+                      className="h-7 px-2.5 rounded-md bg-[#10B981] hover:bg-[#059669] text-[11px] font-semibold text-[#05140C] inline-flex items-center gap-1.5 cursor-pointer pixel-btn"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" />
+                      Mark as Fixed
+                    </button>
+                  )}
 
                   {confirmDeleteId === selected.id ? (
                     <div className="flex items-center gap-1">
@@ -678,35 +731,125 @@ export function BugsView({
                 <div className="text-xs font-semibold text-[#BDD5C8] shrink-0">
                   Discussion ({selectedDiscussion.length})
                 </div>
-                <div className="flex-1 min-h-[140px] space-y-2 overflow-y-auto pr-1">
-                  {selectedDiscussion.map((c) => (
-                    <div
-                      key={c.id}
-                      className="rounded-lg bg-[#111B16] border border-[rgba(110,231,183,0.08)] px-3 py-2 text-xs"
-                    >
-                      <div className="flex items-center justify-between text-[11px] text-[#6F8B7C]">
-                        <span className="inline-flex items-center gap-1.5 font-medium text-[#CFE2D8]">
-                          <UserAvatar name={c.author} size="xs" />
-                          {c.author}
-                        </span>
-                        <span>{formatShortDateTime(c.createdAt)}</span>
+                <div
+                  ref={discussionScrollRef}
+                  className="flex-1 min-h-[140px] space-y-2 overflow-y-auto pr-1"
+                >
+                  {selectedDiscussion.map((c) => {
+                    const isOwnComment = Boolean(
+                      (c.authorId && currentUserId && c.authorId === currentUserId) ||
+                        c.author.trim().toLowerCase() === currentUserName.trim().toLowerCase()
+                    );
+                    const canEdit = isOwnComment;
+                    const canDelete = isOwnComment || Boolean(isOwner);
+                    const isEditing = editingCommentId === c.id;
+                    return (
+                      <div
+                        key={c.id}
+                        className="group rounded-lg bg-[#111B16] border border-[rgba(110,231,183,0.08)] px-3 py-2 text-xs"
+                      >
+                        <div className="flex items-center justify-between gap-2 text-[11px] text-[#6F8B7C]">
+                          <span className="inline-flex items-center gap-1.5 font-medium text-[#CFE2D8]">
+                            <UserAvatar name={c.author} size="xs" />
+                            {c.author}
+                          </span>
+                          <div className="flex items-center gap-2">
+                            {(canEdit || canDelete) && !isEditing && (
+                              <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1">
+                                {canEdit && (
+                                  <button
+                                    type="button"
+                                    title="Edit comment"
+                                    onClick={() => {
+                                      setEditingCommentId(c.id);
+                                      setEditCommentDraft(c.body);
+                                      setConfirmDeleteCommentId(null);
+                                    }}
+                                    className="p-0.5 rounded text-[#7F9B8C] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
+                                  >
+                                    <Pencil className="w-3 h-3" />
+                                  </button>
+                                )}
+                                {canDelete &&
+                                  (confirmDeleteCommentId === c.id ? (
+                                    <button
+                                      type="button"
+                                      onClick={() => void handleDeleteComment(c.id)}
+                                      className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-[10px] font-medium text-white cursor-pointer"
+                                    >
+                                      Delete?
+                                    </button>
+                                  ) : (
+                                    <button
+                                      type="button"
+                                      title="Delete comment"
+                                      onClick={() => setConfirmDeleteCommentId(c.id)}
+                                      className="p-0.5 rounded text-[#7F9B8C] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                                    >
+                                      <Trash2 className="w-3 h-3" />
+                                    </button>
+                                  ))}
+                              </div>
+                            )}
+                            <span>
+                              {formatShortDateTime(c.createdAt)}
+                              {c.editedAt ? ' (edited)' : ''}
+                            </span>
+                          </div>
+                        </div>
+                        {isEditing ? (
+                          <div className="space-y-1.5 mt-1.5">
+                            <input
+                              autoFocus
+                              type="text"
+                              value={editCommentDraft}
+                              onChange={(e) => setEditCommentDraft(e.target.value)}
+                              onKeyDown={(e) => {
+                                if (e.key === 'Enter') {
+                                  e.preventDefault();
+                                  void handleSaveCommentEdit(c.id);
+                                } else if (e.key === 'Escape') {
+                                  setEditingCommentId(null);
+                                }
+                              }}
+                              className="w-full h-7 rounded-md ht-input px-2.5 text-xs text-white"
+                            />
+                            <div className="flex items-center gap-1.5 text-[10px]">
+                              <button
+                                type="button"
+                                onClick={() => void handleSaveCommentEdit(c.id)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#10B981] text-[#05140C] font-semibold cursor-pointer"
+                              >
+                                <Check className="w-3 h-3" /> Save
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingCommentId(null)}
+                                className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-[#1A2B22] text-[#C8DDD2] cursor-pointer"
+                              >
+                                <X className="w-3 h-3" /> Cancel
+                              </button>
+                            </div>
+                          </div>
+                        ) : (
+                          c.body && <p className="text-[#D7E8DF] mt-1.5 whitespace-pre-wrap">{c.body}</p>
+                        )}
+                        {c.imageUrl && (
+                          <StudioImage
+                            src={c.imageUrl}
+                            alt="Comment screenshot"
+                            onClick={() =>
+                              setLightbox({
+                                src: c.imageUrl!,
+                                caption: `${c.author} · ${formatShortDateTime(c.createdAt)}`,
+                              })
+                            }
+                            className="mt-2 max-h-36 rounded-lg border border-[rgba(110,231,183,0.16)] cursor-pointer hover:opacity-90 transition-opacity"
+                          />
+                        )}
                       </div>
-                      {c.body && <p className="text-[#D7E8DF] mt-1.5 whitespace-pre-wrap">{c.body}</p>}
-                      {c.imageUrl && (
-                        <StudioImage
-                          src={c.imageUrl}
-                          alt="Comment screenshot"
-                          onClick={() =>
-                            setLightbox({
-                              src: c.imageUrl!,
-                              caption: `${c.author} · ${formatShortDateTime(c.createdAt)}`,
-                            })
-                          }
-                          className="mt-2 max-h-36 rounded-lg border border-[rgba(110,231,183,0.16)] cursor-pointer hover:opacity-90 transition-opacity"
-                        />
-                      )}
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
 
                 {pendingCommentImg && (
