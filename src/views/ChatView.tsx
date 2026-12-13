@@ -25,6 +25,9 @@ interface ChatViewProps {
   projectName: string;
   teamId: string | null;
   messages: ChatMessage[];
+  hasOlder: boolean;
+  loadingOlder: boolean;
+  onLoadOlder: () => Promise<void>;
   roster: TeamMemberProfile[];
   livePresence: LivePresenceMember[];
   currentUserId: string | null;
@@ -148,6 +151,7 @@ export function ChatView({
   projectName,
   teamId,
   messages,
+  hasOlder, loadingOlder, onLoadOlder,
   roster,
   livePresence,
   currentUserId,
@@ -180,7 +184,7 @@ export function ChatView({
   const listRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const prevLenRef = useRef(0);
+  const lastId = useRef<string | undefined>(undefined);
   const isAtBottomRef = useRef(true);
 
   const scrollToBottom = (smooth = false) => {
@@ -195,16 +199,15 @@ export function ChatView({
 
   // Initial scroll + smart auto-scroll on new messages
   useEffect(() => {
-    const prevLen = prevLenRef.current;
-    prevLenRef.current = messages.length;
-
-    if (prevLen === 0 && messages.length > 0) {
+    const previous = lastId.current;
+    lastId.current = messages.at(-1)?.id;
+    if (!previous && messages.length) {
       requestAnimationFrame(() => scrollToBottom(false));
       return;
     }
-
-    if (messages.length > prevLen) {
-      const added = messages.slice(prevLen);
+    const index = messages.findIndex(message => message.id === previous);
+    if (index >= 0 && index < messages.length - 1) {
+      const added = messages.slice(index + 1);
       const lastMsg = added[added.length - 1];
       const sentByMe = Boolean(currentUserId && lastMsg?.userId === currentUserId);
 
@@ -234,7 +237,7 @@ export function ChatView({
     const now = Date.now();
     for (const p of livePresence) {
       const age = now - new Date(p.updatedAt).getTime();
-      if (age < 120_000 && p.state !== 'inactive') {
+      if (age < 65000) {
         set.add(p.userId);
       }
     }
@@ -413,6 +416,21 @@ export function ChatView({
           onScroll={handleScroll}
           className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-1"
         >
+          {hasOlder && (
+            <button
+              className="block mx-auto py-2 text-xs text-emerald-300 hover:underline disabled:opacity-60"
+              disabled={loadingOlder}
+              onClick={async () => {
+                const list = listRef.current;
+                if (!list) return;
+                const offset = list.scrollHeight - list.scrollTop;
+                await onLoadOlder();
+                requestAnimationFrame(() => { list.scrollTop = list.scrollHeight - offset; });
+              }}
+            >
+              {loadingOlder ? 'Loading…' : 'Load earlier messages'}
+            </button>
+          )}
           {messages.length === 0 ? (
             <div className="h-full flex flex-col items-center justify-center text-center gap-2 py-10">
               <div className="w-10 h-10 rounded-xl bg-[#13251C] border border-[rgba(110,231,183,0.16)] flex items-center justify-center">

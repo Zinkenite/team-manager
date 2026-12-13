@@ -66,14 +66,15 @@ export async function ensureSupabaseSession(
   url: string,
   anonKey: string,
   savedAccessToken?: string | null,
-  savedRefreshToken?: string | null
+  savedRefreshToken?: string | null,
+  expectedUser?: string | null
 ): Promise<EnsureSessionResult> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return { ok: false, reason: 'Supabase is not configured' };
 
   try {
     const { data } = await client.auth.getSession();
-    const existing = data.session;
+    const existing = !expectedUser || data.session?.user.id === expectedUser ? data.session : null;
     const nowSec = Math.floor(Date.now() / 1000);
 
     if (existing?.access_token && (!existing.expires_at || existing.expires_at - nowSec > 60)) {
@@ -104,7 +105,7 @@ export async function ensureSupabaseSession(
         access_token: savedAccessToken,
         refresh_token: savedRefreshToken,
       });
-      if (restored.data.session?.access_token) {
+      if (restored.data.session?.access_token && (!expectedUser || restored.data.session.user.id === expectedUser)) {
         client.realtime.setAuth(restored.data.session.access_token);
         return {
           ok: true,
@@ -321,7 +322,7 @@ export async function fetchUserProjects(
     .eq('user_id', userId)
     .order('joined_at', { ascending: false });
 
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
   return data
     .filter((row) => Boolean(row.team_id))
@@ -498,7 +499,7 @@ export async function fetchTeamPresence(
 
   let query = client
     .from('live_presence')
-    .select('user_id, display_name, state, app_name, project_name, updated_at')
+    .select('user_id, display_name, state, app_name, project_name, session_started_at, updated_at')
     .order('updated_at', { ascending: false });
 
   if (teamId) {
@@ -506,16 +507,21 @@ export async function fetchTeamPresence(
   }
 
   const { data, error } = await query;
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => ({
+  return data.map(toLivePresenceMember);
+}
+
+export function toLivePresenceMember(row: Record<string, unknown>): LivePresenceMember {
+  return {
     userId: String(row.user_id),
     displayName: String(row.display_name),
     state: String(row.state),
     appName: row.app_name ? String(row.app_name) : null,
     projectName: row.project_name ? String(row.project_name) : null,
+    sessionStartedAt: row.session_started_at ? String(row.session_started_at) : null,
     updatedAt: String(row.updated_at),
-  }));
+  };
 }
 
 export async function fetchTeamRoster(
@@ -602,7 +608,7 @@ export async function fetchTeamRoster(
     .select('user_id, role, weekly_target_hours')
     .eq('team_id', teamId);
   if (plainMembers.error || !plainMembers.data || plainMembers.data.length === 0) {
-    if (plainMembers.error) console.warn('fetchTeamRoster failed:', plainMembers.error.message);
+    if (plainMembers.error) throw new Error(plainMembers.error.message);
     return [];
   }
 
@@ -651,7 +657,7 @@ export async function fetchCloudProjects(
     .eq('team_id', teamId)
     .order('created_at', { ascending: false });
 
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
   return data.map((p) => {
     const reposRaw = (p.project_repos as Array<Record<string, unknown>> | null) ?? [];
@@ -693,7 +699,7 @@ export async function pushCloudProject(
     weekly_target_hours: project.weeklyTargetHours,
     description: project.description,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function pushCloudRepo(
@@ -710,7 +716,7 @@ export async function pushCloudRepo(
     raw_url: repo.rawUrl,
     label: repo.label,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export const DEFAULT_BOARD_COLUMNS = [
@@ -732,15 +738,19 @@ export async function fetchCloudBoards(
     .select('*')
     .eq('team_id', teamId)
     .order('sort_order', { ascending: true });
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => ({
+  return data.map(toTaskBoard);
+}
+
+export function toTaskBoard(row: Record<string, unknown>): TaskBoard {
+  return {
     id: String(row.id),
     name: String(row.name),
     columns: Array.isArray(row.columns) ? row.columns : DEFAULT_BOARD_COLUMNS,
     sortOrder: Number(row.sort_order ?? 0),
     createdAt: String(row.created_at),
-  }));
+  };
 }
 
 export async function pushCloudBoard(
@@ -758,7 +768,7 @@ export async function pushCloudBoard(
     columns: board.columns,
     sort_order: board.sortOrder,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function fetchCloudTasks(
@@ -773,9 +783,13 @@ export async function fetchCloudTasks(
     .select('*')
     .eq('team_id', teamId)
     .order('created_at', { ascending: false });
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => ({
+  return data.map(toStudioTask);
+}
+
+export function toStudioTask(row: Record<string, unknown>): StudioTask {
+  return {
     id: String(row.id),
     boardId: row.board_id ? String(row.board_id) : null,
     projectId: row.project_id ? String(row.project_id) : null,
@@ -794,7 +808,7 @@ export async function fetchCloudTasks(
     subtasks: Array.isArray(row.subtasks) ? row.subtasks : [],
     githubPrUrl: String(row.github_pr_url ?? ''),
     createdAt: String(row.created_at),
-  }));
+  };
 }
 
 export async function pushCloudTask(
@@ -823,7 +837,7 @@ export async function pushCloudTask(
     github_pr_url: task.githubPrUrl,
     updated_at: new Date().toISOString(),
   });
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function deleteCloudRow(
@@ -843,7 +857,7 @@ export async function deleteCloudRow(
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
   const { error } = await client.from(table).delete().eq('id', id);
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function fetchCloudBugs(
@@ -858,9 +872,13 @@ export async function fetchCloudBugs(
     .select('*')
     .eq('team_id', teamId)
     .order('created_at', { ascending: false });
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => ({
+  return data.map(toBugReport);
+}
+
+export function toBugReport(row: Record<string, unknown>): BugReport {
+  return {
     id: String(row.id),
     projectId: row.project_id ? String(row.project_id) : null,
     title: String(row.title),
@@ -874,7 +892,7 @@ export async function fetchCloudBugs(
     reporter: String(row.reporter_name ?? 'Team Member'),
     comments: Array.isArray(row.comments_json) ? row.comments_json : [],
     createdAt: String(row.created_at),
-  }));
+  };
 }
 
 export async function pushCloudBug(
@@ -899,7 +917,7 @@ export async function pushCloudBug(
     comments_json: bug.comments,
     updated_at: new Date().toISOString(),
   });
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function fetchCloudFeedback(
@@ -914,9 +932,13 @@ export async function fetchCloudFeedback(
     .select('*')
     .eq('team_id', teamId)
     .order('sort_order', { ascending: true });
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => ({
+  return data.map(toFeedbackItem);
+}
+
+export function toFeedbackItem(row: Record<string, unknown>): FeedbackItem {
+  return {
     id: String(row.id),
     projectId: row.project_id ? String(row.project_id) : null,
     title: String(row.title),
@@ -927,7 +949,7 @@ export async function fetchCloudFeedback(
     author: String(row.author_name ?? 'Team Member'),
     convertedTaskId: row.converted_task_id ? String(row.converted_task_id) : null,
     createdAt: String(row.created_at),
-  }));
+  };
 }
 
 export async function pushCloudFeedback(
@@ -950,7 +972,7 @@ export async function pushCloudFeedback(
     author_name: item.author,
     converted_task_id: item.convertedTaskId || null,
   });
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 // ============================================================================
@@ -975,31 +997,33 @@ export async function fetchCloudTimeEntries(
     .order('started_at', { ascending: false })
     .limit(limit);
 
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => {
-    const profile = Array.isArray(row.profiles)
-      ? (row.profiles[0] as { display_name?: string; email?: string } | undefined)
-      : (row.profiles as { display_name?: string; email?: string } | null);
-    const userName =
-      profile?.display_name ||
-      (profile?.email ? profile.email.split('@')[0] : null) ||
-      'Teammate';
-    return {
-      id: String(row.id),
-      userId: String(row.user_id),
-      userName,
-      projectId: row.project_id ? String(row.project_id) : null,
-      projectName: String(row.project_name ?? ''),
-      appName: String(row.app_name ?? 'manual'),
-      source: String(row.source ?? 'automatic'),
-      startedAt: String(row.started_at),
-      endedAt: String(row.ended_at ?? row.started_at),
-      durationSeconds: Number(row.duration_seconds ?? 0),
-      verified: Boolean(row.verified),
-      repoIdentity: row.repo_identity ? String(row.repo_identity) : null,
-    };
-  });
+  return data.map(toTeamTimeEntry);
+}
+
+export function toTeamTimeEntry(row: Record<string, unknown>): TeamTimeEntry {
+  const profile = Array.isArray(row.profiles)
+    ? (row.profiles[0] as { display_name?: string; email?: string } | undefined)
+    : (row.profiles as { display_name?: string; email?: string } | null);
+  const userName =
+    profile?.display_name ||
+    (profile?.email ? profile.email.split('@')[0] : null) ||
+    'Teammate';
+  return {
+    id: String(row.id),
+    userId: String(row.user_id),
+    userName,
+    projectId: row.project_id ? String(row.project_id) : null,
+    projectName: String(row.project_name ?? ''),
+    appName: String(row.app_name ?? 'manual'),
+    source: String(row.source ?? 'automatic'),
+    startedAt: String(row.started_at),
+    endedAt: String(row.ended_at ?? row.started_at),
+    durationSeconds: Number(row.duration_seconds ?? 0),
+    verified: Boolean(row.verified),
+    repoIdentity: row.repo_identity ? String(row.repo_identity) : null,
+  };
 }
 
 // ============================================================================
@@ -1010,21 +1034,37 @@ export async function fetchCloudChatMessages(
   url: string,
   anonKey: string,
   teamId: string,
-  limit = 200
+  limit = 200,
+  before?: ChatMessage
 ): Promise<ChatMessage[]> {
   const client = getSupabaseClient(url, anonKey);
   if (!client || !teamId) return [];
 
-  const { data, error } = await client
+  if (limit > 1000) {
+    const recent = await fetchCloudChatMessages(url, anonKey, teamId, 1000, before);
+    if (recent.length < 1000) return recent;
+    const older = await fetchCloudChatMessages(url, anonKey, teamId, limit - 1000, recent[0]);
+    return [...older, ...recent];
+  }
+  let query = client
     .from('chat_messages')
     .select('*')
     .eq('team_id', teamId)
-    .order('created_at', { ascending: true })
-    .limit(limit);
+    .order('created_at', { ascending: false })
+    .order('id', { ascending: false });
+  if (before) {
+    const { createdAt, id } = before;
+    query = query.or(`created_at.lt.${createdAt},and(created_at.eq.${createdAt},id.lt.${id})`);
+  }
+  const { data, error } = await query.limit(limit);
 
-  if (error || !data) return [];
+  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
 
-  return data.map((row) => ({
+  return data.reverse().map(toChatMessage);
+}
+
+export function toChatMessage(row: Record<string, unknown>): ChatMessage {
+  return {
     id: String(row.id),
     teamId: String(row.team_id),
     userId: String(row.user_id),
@@ -1032,7 +1072,7 @@ export async function fetchCloudChatMessages(
     body: String(row.body ?? ''),
     editedAt: row.edited_at ? String(row.edited_at) : null,
     createdAt: String(row.created_at),
-  }));
+  };
 }
 
 export async function sendCloudChatMessage(
@@ -1042,15 +1082,15 @@ export async function sendCloudChatMessage(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  const { error } = await client.from('chat_messages').insert({
+  const { error } = await client.from('chat_messages').upsert({
     id: msg.id,
     team_id: msg.teamId,
     user_id: msg.userId,
     author_name: msg.authorName,
     body: msg.body,
     created_at: msg.createdAt,
-  });
-  if (error) throw new Error(error.message);
+  }, { onConflict: 'id', ignoreDuplicates: true });
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 
 export async function editCloudChatMessage(
@@ -1066,5 +1106,5 @@ export async function editCloudChatMessage(
     .from('chat_messages')
     .update({ body, edited_at: editedAt })
     .eq('id', id);
-  if (error) throw new Error(error.message);
+  if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }

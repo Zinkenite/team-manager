@@ -22,7 +22,7 @@ import type {
   TeamTimeEntry,
   TrackerStatus,
 } from '../types';
-import { formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
+import { formatTimer, formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
 import { formatRelativeTime, matchCommitToUserId } from '../lib/gitMatch';
 import { UserAvatar } from '../components/UserAvatar';
 
@@ -35,7 +35,6 @@ interface DashboardViewProps {
   roster: TeamMemberProfile[];
   livePresence: LivePresenceMember[];
   manualActive: boolean;
-  manualElapsedSeconds: number;
   trackedRepos: ApprovedRepo[];
   gitStatus: GitRepoStatus | null;
   gitCommits: GitCommitEntry[];
@@ -79,7 +78,6 @@ export function DashboardView({
   roster,
   livePresence,
   manualActive,
-  manualElapsedSeconds,
   trackedRepos,
   gitStatus,
   gitCommits,
@@ -91,17 +89,6 @@ export function DashboardView({
   const myDisplayName = settings.userDisplayName || 'You';
   const weeklyTarget = settings.weeklyTargetHours || 20;
 
-  // Live active seconds on this PC
-  const myLiveAutoSecs = status.state === 'tracking' ? status.activeSessionSeconds : 0;
-  const myLiveManualSecs = manualActive ? manualElapsedSeconds : 0;
-  const myLiveTotalSecs = myLiveAutoSecs + myLiveManualSecs;
-  const myLiveTool: 'godot' | 'blender' | 'manual' | null =
-    myLiveAutoSecs > 0 && status.activeApp
-      ? classifyTool(status.activeApp)
-      : myLiveManualSecs > 0
-      ? 'manual'
-      : null;
-
   const weekEntries = useMemo(
     () => teamEntries.filter((e) => isWithinDays(e.startedAt, 7)),
     [teamEntries]
@@ -109,12 +96,12 @@ export function DashboardView({
 
   // Team & Personal 7-day totals
   const teamWeekSecs =
-    weekEntries.reduce((acc, e) => acc + e.durationSeconds, 0) + myLiveTotalSecs;
+    weekEntries.reduce((acc, e) => acc + e.durationSeconds, 0);
 
   const myWeekSecs =
     weekEntries
       .filter((e) => e.userId === myUserId)
-      .reduce((acc, e) => acc + e.durationSeconds, 0) + myLiveTotalSecs;
+      .reduce((acc, e) => acc + e.durationSeconds, 0);
 
   const myTargetPct = Math.min(100, Math.round((myWeekSecs / 3600 / weeklyTarget) * 100));
 
@@ -129,16 +116,12 @@ export function DashboardView({
       else if (tool === 'blender') blender += e.durationSeconds;
       else manual += e.durationSeconds;
     }
-    if (myLiveTool === 'godot') godot += myLiveTotalSecs;
-    else if (myLiveTool === 'blender') blender += myLiveTotalSecs;
-    else if (myLiveTool === 'manual') manual += myLiveTotalSecs;
     const total = godot + blender + manual;
     return { godot, blender, manual, total };
-  }, [weekEntries, myLiveTool, myLiveTotalSecs]);
+  }, [weekEntries]);
 
   // 7-day stacked bar data (Team vs Me)
   const last7Days = useMemo(() => {
-    const todayKey = new Date().toISOString().slice(0, 10);
     const sourceEntries =
       chartScope === 'me'
         ? weekEntries.filter((e) => e.userId === myUserId)
@@ -161,16 +144,10 @@ export function DashboardView({
         else manual += e.durationSeconds;
       }
 
-      if (key === todayKey && myLiveTotalSecs > 0) {
-        if (myLiveTool === 'godot') godot += myLiveTotalSecs;
-        else if (myLiveTool === 'blender') blender += myLiveTotalSecs;
-        else manual += myLiveTotalSecs;
-      }
-
       const total = godot + blender + manual;
       return { key, label, godot, blender, manual, total };
     });
-  }, [weekEntries, chartScope, myUserId, myLiveTool, myLiveTotalSecs]);
+  }, [weekEntries, chartScope, myUserId]);
 
   const maxDaySecs = Math.max(3600, ...last7Days.map((d) => d.total));
 
@@ -193,7 +170,9 @@ export function DashboardView({
   const memberRows = useMemo(() => {
     const presenceMap = new Map(livePresence.map((p) => [p.userId, p]));
     const weekByUser = new Map<string, number>();
+    const liveByUser = new Map<string, number>();
     for (const e of weekEntries) {
+      if (e.live) liveByUser.set(e.userId, (liveByUser.get(e.userId) ?? 0) + e.durationSeconds);
       weekByUser.set(e.userId, (weekByUser.get(e.userId) ?? 0) + e.durationSeconds);
     }
 
@@ -235,8 +214,9 @@ export function DashboardView({
           : p?.state === 'tracking'
           ? p.appName
           : null;
-        const weekSecs = (weekByUser.get(m.userId) ?? 0) + (isMe ? myLiveTotalSecs : 0);
-        const isOnline = liveState === 'tracking' || liveState === 'idle' || liveState === 'paused';
+        const liveSeconds = liveByUser.get(m.userId) ?? 0;
+        const weekSecs = (weekByUser.get(m.userId) ?? 0);
+        const isOnline = isMe || Boolean(p);
 
         return {
           ...m,
@@ -244,7 +224,7 @@ export function DashboardView({
           liveState,
           liveApp,
           isOnline,
-          weekSecs,
+          weekSecs, liveSeconds,
           weekCommits: commitsByUser7d.get(m.userId) ?? 0,
         };
       })
@@ -263,7 +243,6 @@ export function DashboardView({
     manualActive,
     status.state,
     status.activeApp,
-    myLiveTotalSecs,
     commitsByUser7d,
   ]);
 
@@ -672,7 +651,7 @@ export function DashboardView({
                   ? 'Idle'
                   : member.liveState === 'paused'
                   ? 'Paused'
-                  : 'Offline';
+                  : member.isOnline ? 'Online' : 'Offline';
 
               return (
                 <div
@@ -696,7 +675,7 @@ export function DashboardView({
                       </div>
                       <div className="flex items-center gap-1.5 text-[11px] text-[#6E8A7B] truncate capitalize">
                         <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${dotClass}`} />
-                        <span className="truncate">{statusLine}</span>
+                        <span className="truncate">{statusLine}{member.liveSeconds > 0 && ` · ${formatTimer(member.liveSeconds)}`}</span>
                       </div>
                     </div>
                   </div>

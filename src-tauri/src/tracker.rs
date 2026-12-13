@@ -164,9 +164,15 @@ impl TrackerEngine {
         tauri::async_runtime::spawn(async move {
             let mut interval = tokio::time::interval(Duration::from_secs(1));
             interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+            let mut last = None;
             loop {
                 interval.tick().await;
                 let snapshot = engine.tick_once();
+                let identity = (snapshot.state.clone(), snapshot.active_session_id.clone());
+                if last.as_ref() != Some(&identity) {
+                    engine.db.sync_needed.notify_one();
+                    last = Some(identity);
+                }
                 update_tray_status(&app_handle, &snapshot);
                 let _ = app_handle.emit("tracker:status", &snapshot);
             }
@@ -313,6 +319,12 @@ impl TrackerEngine {
     }
 
     fn tick_once(&self) -> TrackerStatus {
+        let owner_changed = self.active_session.lock().ok()
+            .and_then(|guard| guard.as_ref().map(|session| session.session_id.clone()))
+            .is_some_and(|id| !self.db.session_in_workspace(&id));
+        if owner_changed {
+            self.finalize_active_session(0);
+        }
         // Guard against PC sleep/hibernate wall-clock jumps (> 30s between ticks)
         let now_utc = Utc::now();
         let slept = {

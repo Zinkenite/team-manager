@@ -125,6 +125,9 @@ pub struct TimeSession {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ManualEntryInput {
+    pub user_id: Option<String>,
+    pub team_id: Option<String>,
+    pub team_name: Option<String>,
     pub project_id: String,
     pub started_at: String,
     pub duration_minutes: i64,

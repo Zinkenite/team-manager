@@ -720,7 +720,7 @@ export function ReportsView({
                           {meta.label}
                         </span>
                       </td>
-                      <td className="py-2 px-3 capitalize text-[#8CA698]">{entry.source}</td>
+                      <td className="py-2 px-3 capitalize text-[#8CA698]">{entry.source}{entry.live && ' · Live'}</td>
                       <td className="py-2 px-3 text-[#7E998B] font-mono text-[11px]">
                         {formatShortDateTime(entry.startedAt)}
                       </td>

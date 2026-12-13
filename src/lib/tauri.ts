@@ -50,8 +50,8 @@ export const api = {
     weeklyTargetHours: number;
     description: string;
   }) => invoke<void>('update_project', args),
-  syncCloudProjectsToLocal: (projects: ApprovedProject[]) =>
-    invoke<void>('sync_cloud_projects_to_local', { projects }),
+  syncCloudProjectsToLocal: (projects: ApprovedProject[], teamId?: string) =>
+    invoke<void>('sync_cloud_projects_to_local', { projects, teamId }),
   deleteProject: (projectId: string) => invoke<void>('delete_project', { projectId }),
   addApprovedRepo: (args: { projectId: string; rawUrl: string; label: string }) =>
     invoke<ApprovedRepo>('add_approved_repo', args),
@@ -89,7 +89,13 @@ export const api = {
   }) => invoke<AppSettings>('update_app_settings', args),
   setAutostart: (enabled: boolean) => invoke<boolean>('set_autostart', { enabled }),
   saveAuthSession: (auth: AuthSessionPayload) => invoke<void>('save_auth_session', { auth }),
+  updateAuthTokens: (userId: string, accessToken: string, refreshToken?: string) =>
+    invoke<void>('update_auth_tokens', { userId, accessToken, refreshToken }),
   clearAuthSession: () => invoke<void>('clear_auth_session'),
+  reconcileSessionOwners: (userId: string, teamId: string, ids: string[]) =>
+    invoke<number>('reconcile_session_owners', { userId, teamId, ids }),
+  setManualPresence: (userId: string, teamId: string, seconds: number | null) =>
+    invoke<void>('set_manual_presence', { userId, teamId, seconds }),
   triggerSyncNow: () => invoke<number>('trigger_sync_now'),
 
   // Studio Collaboration

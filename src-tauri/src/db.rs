@@ -14,6 +14,7 @@ use crate::models::{
 
 pub struct Database {
     conn: Mutex<Connection>,
+    pub sync_needed: tokio::sync::Notify,
 }
 
 impl Database {
@@ -36,6 +37,7 @@ impl Database {
 
         let db = Self {
             conn: Mutex::new(conn),
+            sync_needed: tokio::sync::Notify::new(),
         };
         db.migrate()?;
         db.recover_crashed_sessions()?;
@@ -179,6 +181,41 @@ impl Database {
         )
         .map_err(|e| format!("Migration failed: {e}"))?;
 
+        // Never guess the account for a legacy session on a shared device.
+        for (table, column) in [
+            ("time_sessions", "user_id"),
+            ("time_sessions", "team_id"),
+            ("approved_projects", "team_id"),
+        ] {
+            let exists: bool = conn.query_row(
+                "SELECT EXISTS(SELECT 1 FROM pragma_table_info(?1) WHERE name = ?2)",
+                params![table, column], |row| row.get(0),
+            ).map_err(|e| e.to_string())?;
+            if !exists {
+                conn.execute(&format!("ALTER TABLE {table} ADD COLUMN {column} TEXT"), [])
+                    .map_err(|e| e.to_string())?;
+            }
+        }
+        conn.execute_batch("
+            CREATE TABLE IF NOT EXISTS deleted_sessions (
+                id TEXT PRIMARY KEY, user_id TEXT NOT NULL, team_id TEXT NOT NULL
+            );
+            CREATE INDEX IF NOT EXISTS idx_session_owner ON time_sessions(user_id, team_id, started_at);
+            CREATE TRIGGER IF NOT EXISTS scope_new_session AFTER INSERT ON time_sessions
+            WHEN NEW.user_id IS NULL
+            BEGIN
+                UPDATE time_sessions SET
+                    user_id = (SELECT value FROM app_settings WHERE key = 'user_id'),
+                    team_id = (SELECT value FROM app_settings WHERE key = 'team_id')
+                WHERE id = NEW.id;
+            END;
+            CREATE TRIGGER IF NOT EXISTS scope_new_project AFTER INSERT ON approved_projects
+            BEGIN
+                UPDATE approved_projects SET team_id = (SELECT value FROM app_settings WHERE key = 'team_id')
+                WHERE id = NEW.id;
+            END;
+        ").map_err(|e| e.to_string())?;
+
         // Safe incremental column migrations for existing local SQLite databases
         let _ = conn.execute("ALTER TABLE studio_tasks ADD COLUMN board_id TEXT", []);
         let _ = conn.execute(
@@ -280,7 +317,10 @@ impl Database {
     }
 
     pub fn get_app_settings(&self) -> Result<AppSettings, String> {
-        let get = |k: &str| self.get_setting(k).unwrap_or(None);
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let get = |key: &str| conn.query_row(
+            "SELECT value FROM app_settings WHERE key = ?1", [key], |row| row.get::<_, String>(0)
+        ).optional().unwrap_or(None);
         Ok(AppSettings {
             supabase_url: get("supabase_url").unwrap_or_default(),
             supabase_anon_key: get("supabase_anon_key").unwrap_or_default(),
@@ -301,56 +341,49 @@ impl Database {
     }
 
     pub fn save_auth_session(&self, auth: &AuthSessionPayload) -> Result<(), String> {
-        self.set_setting("user_id", &auth.user_id)?;
-        self.set_setting("user_email", &auth.email)?;
-        self.set_setting("user_display_name", &auth.display_name)?;
-        if !auth.access_token.is_empty() {
-            self.set_setting("access_token", &auth.access_token)?;
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        for (key, value) in [
+            ("user_id", Some(auth.user_id.as_str())),
+            ("user_email", Some(auth.email.as_str())),
+            ("user_display_name", Some(auth.display_name.as_str())),
+            ("team_id", auth.team_id.as_deref()),
+            ("team_name", auth.team_name.as_deref()),
+            ("access_token", Some(auth.access_token.as_str())),
+            ("refresh_token", auth.refresh_token.as_deref()),
+        ] {
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                tx.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES (?1,?2)", [key, value])
+            } else {
+                tx.execute("DELETE FROM app_settings WHERE key = ?1", [key])
+            }.map_err(|e| e.to_string())?;
         }
-        if let Some(ref rt) = auth.refresh_token {
-            if !rt.is_empty() {
-                self.set_setting("refresh_token", rt)?;
-            }
-        }
-        match auth.team_id {
-            Some(ref tid) if !tid.is_empty() => self.set_setting("team_id", tid)?,
-            _ => {
-                let _ = self.delete_setting("team_id");
-            }
-        }
-        match auth.team_name {
-            Some(ref tname) if !tname.is_empty() => self.set_setting("team_name", tname)?,
-            _ => {
-                let _ = self.delete_setting("team_name");
-            }
-        }
+        tx.commit().map_err(|e| e.to_string())?;
+        self.sync_needed.notify_one();
         Ok(())
     }
 
-    pub fn update_tokens(&self, access_token: &str, refresh_token: Option<&str>) -> Result<(), String> {
-        if !access_token.is_empty() {
-            self.set_setting("access_token", access_token)?;
-        }
-        if let Some(rt) = refresh_token {
-            if !rt.is_empty() {
-                self.set_setting("refresh_token", rt)?;
+    pub fn update_tokens(&self, user: &str, access: &str, refresh: Option<&str>) -> Result<(), String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let current: Option<String> = tx.query_row(
+            "SELECT value FROM app_settings WHERE key='user_id'", [], |row| row.get(0)
+        ).optional().map_err(|e| e.to_string())?;
+        if current.as_deref() != Some(user) { return Err("Account changed".into()); }
+        for (key, value) in [("access_token", Some(access)), ("refresh_token", refresh)] {
+            if let Some(value) = value.filter(|v| !v.is_empty()) {
+                tx.execute("INSERT OR REPLACE INTO app_settings(key,value) VALUES (?1,?2)", [key, value])
+                    .map_err(|e| e.to_string())?;
             }
         }
-        Ok(())
+        tx.commit().map_err(|e| e.to_string())
     }
 
     pub fn clear_auth_session(&self) -> Result<(), String> {
-        for key in [
-            "user_id",
-            "user_email",
-            "user_display_name",
-            "access_token",
-            "refresh_token",
-            "team_id",
-            "team_name",
-        ] {
-            let _ = self.delete_setting(key);
-        }
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM app_settings WHERE key IN
+            ('user_id','user_email','user_display_name','access_token','refresh_token','team_id','team_name')", [])
+            .map_err(|e| e.to_string())?;
         Ok(())
     }
 
@@ -363,7 +396,7 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, name, slug, color, weekly_target_hours, description, created_at
-                 FROM approved_projects ORDER BY created_at DESC",
+                 FROM approved_projects WHERE team_id = (SELECT value FROM app_settings WHERE key = 'team_id') ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
 
@@ -470,13 +503,25 @@ impl Database {
         Ok(())
     }
 
-    pub fn sync_cloud_projects_to_local(&self, projects: &[ApprovedProject]) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+    pub fn sync_cloud_projects_to_local(&self, projects: &[ApprovedProject], team: Option<String>) -> Result<(), String> {
+        let mut guard = self.conn.lock().map_err(|e| e.to_string())?;
+        let conn = guard.transaction().map_err(|e| e.to_string())?;
+        let current: Option<String> = conn.query_row(
+            "SELECT value FROM app_settings WHERE key = 'team_id'", [], |row| row.get(0)
+        ).optional().map_err(|e| e.to_string())?;
+        if team.is_some() && team != current {
+            return Err("Workspace changed during refresh".into());
+        }
+        if team.is_some() {
+            conn.execute("UPDATE approved_projects SET team_id = NULL WHERE team_id = ?1", [&current])
+                .map_err(|e| e.to_string())?;
+        }
         for p in projects {
             conn.execute(
                 "INSERT INTO approved_projects (id, name, slug, color, weekly_target_hours, description, created_at)
                  VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
                  ON CONFLICT(id) DO UPDATE SET
+                   team_id = (SELECT value FROM app_settings WHERE key = 'team_id'),
                    name = excluded.name,
                    color = excluded.color,
                    weekly_target_hours = excluded.weekly_target_hours,
@@ -484,7 +529,7 @@ impl Database {
                 params![
                     p.id,
                     p.name,
-                    p.slug,
+                    format!("{}-{}", p.slug, p.id),
                     p.color,
                     p.weekly_target_hours,
                     p.description,
@@ -493,6 +538,8 @@ impl Database {
             )
             .map_err(|e| e.to_string())?;
 
+            conn.execute("DELETE FROM approved_repos WHERE project_id = ?1", [&p.id])
+                .map_err(|e| e.to_string())?;
             for r in &p.repos {
                 let norm = normalize_git_url(&r.raw_url).unwrap_or_else(|| r.normalized_url.clone());
                 conn.execute(
@@ -507,7 +554,7 @@ impl Database {
                 .map_err(|e| e.to_string())?;
             }
         }
-        Ok(())
+        conn.commit().map_err(|e| e.to_string())
     }
 
     pub fn delete_project(&self, project_id: &str) -> Result<(), String> {
@@ -565,7 +612,7 @@ impl Database {
                     r.id, r.project_id, r.normalized_url, r.raw_url, r.root_commit, r.label, r.created_at
              FROM approved_repos r
              JOIN approved_projects p ON p.id = r.project_id
-             WHERE r.normalized_url = ?1",
+             WHERE r.normalized_url = ?1 AND p.team_id = (SELECT value FROM app_settings WHERE key = 'team_id')",
             params![normalized_url],
             |row| {
                 let project = ApprovedProject {
@@ -607,13 +654,15 @@ impl Database {
         let id = Uuid::new_v4().to_string();
         let now = Utc::now().to_rfc3339();
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
+        let inserted = conn.execute(
             "INSERT INTO time_sessions
              (id, project_id, project_name, project_color, repo_identity, app_name, source, started_at, ended_at, duration_seconds, status, verified, category, notes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'automatic', ?7, ?7, 0, 'active', 1, 'development', '')",
+             SELECT ?1, ?2, ?3, ?4, ?5, ?6, 'automatic', ?7, ?7, 0, 'active', 1, 'development', ''
+             FROM approved_projects WHERE id=?2 AND team_id IS (SELECT value FROM app_settings WHERE key='team_id')",
             params![id, project.id, project.name, project.color, repo_identity, app_name, now],
         )
         .map_err(|e| e.to_string())?;
+        if inserted == 0 { return Err("Workspace changed".into()); }
         Ok(id)
     }
 
@@ -653,8 +702,9 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let found: Option<(String, String)> = conn
             .query_row(
-                "SELECT name, color FROM approved_projects WHERE id = ?1",
-                params![input.project_id],
+                "SELECT name, color FROM approved_projects WHERE id = ?1 AND team_id IS
+                 COALESCE(?2,(SELECT value FROM app_settings WHERE key='team_id'))",
+                params![input.project_id, input.team_id],
                 |row| Ok((row.get(0)?, row.get(1)?)),
             )
             .optional()
@@ -673,7 +723,7 @@ impl Database {
                     .ok()
                     .flatten()
                     .unwrap_or_else(|| "Project".to_string());
-                (None, fallback_name, "#10B981".to_string())
+                (None, input.team_name.clone().unwrap_or(fallback_name), "#10B981".to_string())
             }
         };
 
@@ -689,8 +739,8 @@ impl Database {
 
         conn.execute(
             "INSERT INTO time_sessions
-             (id, project_id, project_name, project_color, repo_identity, app_name, source, started_at, ended_at, duration_seconds, status, verified, category, notes, task_id)
-             VALUES (?1, ?2, ?3, ?4, NULL, 'manual', 'manual', ?5, ?6, ?7, 'completed', 1, ?8, ?9, ?10)",
+             (id, project_id, project_name, project_color, repo_identity, app_name, source, started_at, ended_at, duration_seconds, status, verified, category, notes, task_id, user_id, team_id)
+             VALUES (?1, ?2, ?3, ?4, NULL, 'manual', 'manual', ?5, ?6, ?7, 'completed', 1, ?8, ?9, ?10, ?11, ?12)",
             params![
                 id,
                 resolved_project_id,
@@ -701,7 +751,9 @@ impl Database {
                 duration_seconds,
                 input.category,
                 input.notes.trim(),
-                input.task_id
+                input.task_id,
+                input.user_id,
+                input.team_id
             ],
         )
         .map_err(|e| e.to_string())?;
@@ -713,6 +765,7 @@ impl Database {
             );
         }
 
+        self.sync_needed.notify_one();
         Ok(TimeSession {
             id,
             project_id: resolved_project_id,
@@ -742,6 +795,8 @@ impl Database {
                         started_at, ended_at, duration_seconds, status, verified, category, notes,
                         task_id, synced_at, sync_error
                  FROM time_sessions
+                 WHERE user_id = (SELECT value FROM app_settings WHERE key = 'user_id')
+                   AND team_id = (SELECT value FROM app_settings WHERE key = 'team_id')
                  ORDER BY started_at DESC
                  LIMIT ?1",
             )
@@ -776,16 +831,39 @@ impl Database {
     }
 
     pub fn delete_session(&self, session_id: &str) -> Result<(), String> {
-        let conn = self.conn.lock().map_err(|e| e.to_string())?;
-        conn.execute(
-            "DELETE FROM time_sessions WHERE id = ?1 AND status != 'active'",
-            params![session_id],
-        )
-        .map_err(|e| e.to_string())?;
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let removed = tx.execute(
+            "INSERT OR IGNORE INTO deleted_sessions (id,user_id,team_id)
+             SELECT id,user_id,team_id FROM time_sessions WHERE id=?1 AND status!='active'
+             AND user_id=(SELECT value FROM app_settings WHERE key='user_id')
+             AND team_id=(SELECT value FROM app_settings WHERE key='team_id')",
+            [session_id],
+        ).map_err(|e| e.to_string())?;
+        if removed > 0 {
+            tx.execute("DELETE FROM time_sessions WHERE id=?1", [session_id])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        self.sync_needed.notify_one();
         Ok(())
     }
 
-    pub fn list_unsynced_sessions(&self) -> Result<Vec<TimeSession>, String> {
+    pub fn pending_deletes(&self, user: &str, team: &str) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn.prepare("SELECT id FROM deleted_sessions WHERE user_id=?1 AND team_id=?2")
+            .map_err(|e| e.to_string())?;
+        let ids = stmt.query_map([user, team], |row| row.get(0)).map_err(|e| e.to_string())?;
+        ids.collect::<Result<_, _>>().map_err(|e| e.to_string())
+    }
+
+    pub fn acknowledge_delete(&self, id: &str) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        conn.execute("DELETE FROM deleted_sessions WHERE id=?1", [id]).map_err(|e| e.to_string())?;
+        Ok(())
+    }
+
+    pub fn list_unsynced_sessions(&self, user: &str, team: &str) -> Result<Vec<TimeSession>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         let mut stmt = conn
             .prepare(
@@ -793,14 +871,14 @@ impl Database {
                         started_at, ended_at, duration_seconds, status, verified, category, notes,
                         task_id, synced_at, sync_error
                  FROM time_sessions
-                 WHERE synced_at IS NULL AND status != 'active' AND duration_seconds > 0
+                 WHERE user_id = ?1 AND team_id = ?2 AND synced_at IS NULL AND status != 'active' AND duration_seconds > 0
                  ORDER BY started_at ASC
                  LIMIT 50",
             )
             .map_err(|e| e.to_string())?;
 
         let rows = stmt
-            .query_map([], |row| {
+            .query_map([user, team], |row| {
                 Ok(TimeSession {
                     id: row.get(0)?,
                     project_id: row.get(1)?,
@@ -827,12 +905,51 @@ impl Database {
         Ok(rows)
     }
 
+    // Only a matching cloud row for this user and team can establish legacy ownership.
+    pub fn reconcile_session_owners(&self, user: &str, team: &str, ids: &[String]) -> Result<usize, String> {
+        let mut conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let tx = conn.transaction().map_err(|e| e.to_string())?;
+        let mut count = 0;
+        {
+            let mut statement = tx.prepare(
+                "UPDATE time_sessions SET user_id=?1, team_id=?2, synced_at=COALESCE(synced_at,?3)
+                 WHERE id=?4 AND user_id IS NULL AND team_id IS NULL"
+            ).map_err(|e| e.to_string())?;
+            let now = Utc::now().to_rfc3339();
+            for id in ids {
+                count += statement.execute(params![user, team, now, id]).map_err(|e| e.to_string())?;
+            }
+        }
+        tx.commit().map_err(|e| e.to_string())?;
+        Ok(count)
+    }
+
+    pub fn session_in_workspace(&self, id: &str) -> bool {
+        let Ok(conn) = self.conn.lock() else { return false };
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM time_sessions WHERE id=?1
+                AND user_id IS (SELECT value FROM app_settings WHERE key='user_id')
+                AND team_id IS (SELECT value FROM app_settings WHERE key='team_id'))",
+            [id], |row| row.get(0)
+        ).unwrap_or(false)
+    }
+
+    pub fn owns_session(&self, id: &str, user: &str, team: &str) -> bool {
+        let Ok(conn) = self.conn.lock() else { return false };
+        conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM time_sessions WHERE id=?1 AND user_id=?2 AND team_id=?3 AND status='active')",
+            [id, user, team], |row| row.get(0)
+        ).unwrap_or(false)
+    }
+
     pub fn count_unsynced_sessions(&self) -> i64 {
         let Ok(conn) = self.conn.lock() else {
             return 0;
         };
         conn.query_row(
-            "SELECT COUNT(*) FROM time_sessions WHERE synced_at IS NULL AND status != 'active' AND duration_seconds > 0",
+            "SELECT COUNT(*) FROM time_sessions
+             WHERE user_id = (SELECT value FROM app_settings WHERE key = 'user_id')
+               AND team_id = (SELECT value FROM app_settings WHERE key = 'team_id') AND synced_at IS NULL AND status != 'active' AND duration_seconds > 0",
             [],
             |row| row.get(0),
         )
@@ -1369,4 +1486,68 @@ pub fn default_board_columns() -> Vec<BoardColumn> {
             color: "#22C55E".to_string(),
         },
     ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sessions_keep_their_owner_across_switches_and_upgrades() -> Result<(), String> {
+        let db = Database {
+            conn: Mutex::new(Connection::open_in_memory().unwrap()),
+            sync_needed: tokio::sync::Notify::new(),
+        };
+        db.migrate()?;
+        let mut auth = AuthSessionPayload {
+            user_id: "alice".into(), email: String::new(), display_name: "Alice".into(),
+            team_id: Some("first".into()), team_name: None, access_token: "token".into(),
+            refresh_token: None,
+        };
+        let mut manual = ManualEntryInput {
+            user_id: None, team_id: None, team_name: None, project_id: String::new(),
+            started_at: Utc::now().to_rfc3339(), duration_minutes: 1,
+            category: "manual".into(), notes: String::new(), task_id: None,
+        };
+        let legacy = db.add_manual_entry(&manual)?;
+        db.migrate()?;
+        db.save_auth_session(&auth)?;
+        assert!(db.list_unsynced_sessions("alice", "first")?.is_empty());
+        let project = db.create_project("Game", "#000", 20.0, "")?;
+        db.sync_cloud_projects_to_local(std::slice::from_ref(&project), auth.team_id.clone())?;
+        assert_eq!(db.list_projects()?.len(), 1);
+        let auto = db.start_auto_session(&project, "repo", "godot")?;
+        assert!(db.owns_session(&auto, "alice", "first"));
+        manual.user_id = Some(auth.user_id.clone());
+        manual.team_id = auth.team_id.clone();
+        manual.project_id = project.id.clone();
+
+        auth.team_id = Some("second".into());
+        db.save_auth_session(&auth)?;
+        assert!(!db.session_in_workspace(&auto));
+        assert!(db.list_projects()?.is_empty());
+        assert!(db.sync_cloud_projects_to_local(&[], Some("first".into())).is_err());
+        assert!(db.start_auto_session(&project, "repo", "godot").is_err());
+        db.finish_active_session(&auto, 90, &Utc::now().to_rfc3339())?;
+        db.add_manual_entry(&manual)?;
+        assert!(db.list_sessions(250)?.is_empty());
+        assert!(db.list_unsynced_sessions("alice", "second")?.is_empty());
+        assert_eq!(db.list_unsynced_sessions("alice", "first")?.len(), 2);
+
+        auth.user_id = "bob".into();
+        auth.team_id = Some("first".into());
+        db.save_auth_session(&auth)?;
+        assert!(db.list_sessions(250)?.is_empty());
+        assert_eq!(db.count_unsynced_sessions(), 0);
+        assert_eq!(db.reconcile_session_owners("bob", "first", &[legacy.id])?, 1);
+        let sessions = db.list_sessions(250)?;
+        assert_eq!(sessions.len(), 1);
+        db.delete_session(&sessions[0].id)?;
+        assert!(db.pending_deletes("alice", "first")?.is_empty());
+        assert_eq!(db.pending_deletes("bob", "first")?.len(), 1);
+        db.acknowledge_delete(&sessions[0].id)?;
+        assert!(db.pending_deletes("bob", "first")?.is_empty());
+        assert_eq!(db.count_unsynced_sessions(), 0);
+        Ok(())
+    }
 }

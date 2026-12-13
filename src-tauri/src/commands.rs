@@ -87,9 +87,10 @@ pub fn update_project(
 #[tauri::command]
 pub fn sync_cloud_projects_to_local(
     projects: Vec<ApprovedProject>,
+    team_id: Option<String>,
     db: State<'_, Arc<Database>>,
 ) -> Result<(), String> {
-    db.sync_cloud_projects_to_local(&projects)
+    db.sync_cloud_projects_to_local(&projects, team_id)
 }
 
 #[tauri::command]
@@ -235,8 +236,38 @@ pub fn save_auth_session(
 }
 
 #[tauri::command]
+pub fn update_auth_tokens(
+    db: State<'_, Arc<Database>>,
+    user_id: String,
+    access_token: String,
+    refresh_token: Option<String>,
+) -> Result<(), String> {
+    db.update_tokens(&user_id, &access_token, refresh_token.as_deref())
+}
+
+#[tauri::command]
 pub fn clear_auth_session(db: State<'_, Arc<Database>>) -> Result<(), String> {
     db.clear_auth_session()
+}
+
+#[tauri::command]
+pub async fn reconcile_session_owners(
+    db: State<'_, Arc<Database>>,
+    user_id: String,
+    team_id: String,
+    ids: Vec<String>,
+) -> Result<usize, String> {
+    db.reconcile_session_owners(&user_id, &team_id, &ids)
+}
+
+#[tauri::command]
+pub fn set_manual_presence(
+    sync: State<'_, Arc<SyncService>>,
+    user_id: String,
+    team_id: String,
+    seconds: Option<i64>,
+) {
+    sync.set_manual_presence(user_id, team_id, seconds);
 }
 
 #[tauri::command]

@@ -67,6 +67,7 @@ export interface TimeSession {
 }
 
 export interface TeamTimeEntry {
+  live?: boolean;
   id: string;
   userId: string;
   userName: string;
@@ -82,6 +83,9 @@ export interface TeamTimeEntry {
 }
 
 export interface ManualEntryInput {
+  userId?: string;
+  teamId?: string;
+  teamName?: string;
   projectId: string;
   startedAt: string;
   durationMinutes: number;
@@ -249,6 +253,7 @@ export interface LivePresenceMember {
   state: string;
   appName: string | null;
   projectName: string | null;
+  sessionStartedAt?: string | null;
   updatedAt: string;
 }
 
