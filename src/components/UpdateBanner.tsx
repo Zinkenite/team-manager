@@ -36,7 +36,7 @@ export function UpdateBanner({
             <div className="flex items-center gap-2 text-[#A7F3D0]">
               <RefreshCw className="w-3.5 h-3.5 animate-spin" />
               <span className="font-mono tabular-nums">
-                {progress !== null ? `Downloading ${progress}%` : 'Installing...'}
+                {progress === null ? 'Installing…' : progress === 0 ? 'Downloading…' : `Downloading ${progress}%`}
               </span>
             </div>
             <a

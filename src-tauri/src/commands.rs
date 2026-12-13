@@ -472,8 +472,9 @@ pub async fn get_local_git_identity() -> Result<LocalGitIdentity, String> {
 
 pub struct OverlayNotificationState(pub Mutex<Option<OverlayNotificationPayload>>);
 
+// Creating a WebView2 window inside a synchronous IPC handler can deadlock Windows.
 #[tauri::command]
-pub fn show_desktop_overlay(
+pub async fn show_desktop_overlay(
     app: AppHandle,
     state: State<'_, OverlayNotificationState>,
     title: String,

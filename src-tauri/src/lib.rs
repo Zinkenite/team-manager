@@ -13,15 +13,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 use tauri::{Manager, WindowEvent};
-
-pub static ALLOW_CLOSE_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
-
-#[tauri::command]
-async fn prepare_for_update(app: tauri::AppHandle) {
-    ALLOW_CLOSE_FOR_UPDATE.store(true, Ordering::SeqCst);
-    let engine = app.state::<Arc<TrackerEngine>>();
-    engine.shutdown();
-}
 use tauri_plugin_autostart::{MacosLauncher, ManagerExt};
 
 use crate::blender_ipc::BlenderBridge;
@@ -29,6 +20,60 @@ use crate::db::Database;
 use crate::sync::SyncService;
 use crate::tracker::TrackerEngine;
 use crate::tray::{setup_tray, show_main_window};
+
+static ALLOW_CLOSE_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+async fn install_app_update(
+    webview: tauri::Webview,
+    rid: tauri::ResourceId,
+    progress: tauri::ipc::Channel<Option<u8>>,
+) -> Result<(), String> {
+    // Reuse the exact release checked by the updater, including its signature.
+    let update = webview
+        .resources_table()
+        .get::<tauri_plugin_updater::Update>(rid)
+        .map_err(|err| err.to_string())?;
+    let bytes = download_update(&update, &progress).await?;
+
+    // The download has passed signature verification. Windows exits on success.
+    let _ = progress.send(None);
+    let engine = webview.state::<Arc<TrackerEngine>>().inner().clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        engine.shutdown();
+        ALLOW_CLOSE_FOR_UPDATE.store(true, Ordering::SeqCst);
+        let result = update.install(bytes);
+        ALLOW_CLOSE_FOR_UPDATE.store(false, Ordering::SeqCst);
+        result.map_err(|err| err.to_string())
+    })
+    .await
+    .map_err(|err| err.to_string())?
+}
+
+async fn download_update(
+    update: &tauri_plugin_updater::Update,
+    progress: &tauri::ipc::Channel<Option<u8>>,
+) -> Result<Vec<u8>, String> {
+    let mut downloaded = 0_u64;
+    let mut last_percent = 0;
+    let download = update.download(
+        |chunk, total| {
+            downloaded += chunk as u64;
+            if let Some(size) = total.filter(|size| *size > 0) {
+                let percent = (downloaded * 100 / size).min(99) as u8;
+                if percent > last_percent {
+                    last_percent = percent;
+                    let _ = progress.send(Some(percent));
+                }
+            }
+        },
+        || {},
+    );
+    tokio::time::timeout(std::time::Duration::from_secs(60), download)
+        .await
+        .map_err(|_| "Download timed out. Retry or use the direct installer.".to_string())?
+        .map_err(|err| err.to_string())
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -102,7 +147,7 @@ pub fn run() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            prepare_for_update,
+            install_app_update,
             commands::get_tracker_status,
             commands::set_tracking_paused,
             commands::toggle_tracking_paused,

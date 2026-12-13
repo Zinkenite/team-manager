@@ -166,6 +166,7 @@ export function App() {
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [installingUpdate, setInstallingUpdate] = useState(false);
+  const installInFlight = useRef(false);
   const [updateProgress, setUpdateProgress] = useState<number | null>(null);
 
   // Live Manual Session with 10-minute (600s) "Still working?" check-in popup
@@ -565,6 +566,7 @@ export function App() {
   const notifiedUpdateVersionRef = useRef<string | null>(null);
   const runUpdateCheck = useCallback(
     async (manual = false) => {
+      if (installInFlight.current) return;
       setCheckingUpdate(true);
       try {
         const found = await checkForAppUpdate();
@@ -603,11 +605,14 @@ export function App() {
   }, [runUpdateCheck]);
 
   const handleInstallUpdate = async () => {
-    if (!availableUpdate) return;
+    if (!availableUpdate || installInFlight.current) return;
+    installInFlight.current = true;
+    setUpdateDismissed(false);
     setInstallingUpdate(true);
     try {
       await installAppUpdate(availableUpdate.raw, setUpdateProgress);
     } catch (err) {
+      installInFlight.current = false;
       setInstallingUpdate(false);
       setUpdateProgress(null);
       showToast(`Update failed: ${String(err)}`);
@@ -1836,6 +1841,7 @@ export function App() {
                   }}
                   availableUpdate={availableUpdate}
                   checkingUpdate={checkingUpdate}
+                  installingUpdate={installingUpdate}
                   onCheckUpdates={() => runUpdateCheck(true)}
                   onInstallUpdate={handleInstallUpdate}
                 />

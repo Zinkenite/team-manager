@@ -32,6 +32,7 @@ interface SettingsViewProps {
   onRefreshSettings: () => Promise<void>;
   availableUpdate: UpdateInfo | null;
   checkingUpdate: boolean;
+  installingUpdate: boolean;
   onCheckUpdates: () => Promise<void>;
   onInstallUpdate: () => Promise<void>;
 }
@@ -43,6 +44,7 @@ export function SettingsView({
   onRefreshSettings,
   availableUpdate,
   checkingUpdate,
+  installingUpdate,
   onCheckUpdates,
   onInstallUpdate,
 }: SettingsViewProps) {
@@ -236,7 +238,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.9.10</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.9.11</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -249,10 +251,11 @@ export function SettingsView({
           {availableUpdate ? (
             <button
               onClick={onInstallUpdate}
+              disabled={installingUpdate}
               className="h-8 flex items-center gap-1.5 px-3.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
             >
               <ArrowDownToLine className="w-3.5 h-3.5" />
-              Update to v{availableUpdate.version}
+              {installingUpdate ? 'Updating…' : `Update to v${availableUpdate.version}`}
             </button>
           ) : (
             <button
