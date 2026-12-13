@@ -17,11 +17,8 @@ use tauri::{Manager, WindowEvent};
 pub static ALLOW_CLOSE_FOR_UPDATE: AtomicBool = AtomicBool::new(false);
 
 #[tauri::command]
-fn prepare_for_update(app: tauri::AppHandle) {
+async fn prepare_for_update(app: tauri::AppHandle) {
     ALLOW_CLOSE_FOR_UPDATE.store(true, Ordering::SeqCst);
-    if let Some(overlay) = app.get_webview_window("notification-overlay") {
-        let _ = overlay.close();
-    }
     let engine = app.state::<Arc<TrackerEngine>>();
     engine.shutdown();
 }

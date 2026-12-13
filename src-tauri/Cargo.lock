@@ -1479,7 +1479,7 @@ dependencies = [
 
 [[package]]
 name = "hacktrack"
-version = "0.9.7"
+version = "0.9.8"
 dependencies = [
  "chrono",
  "dirs 5.0.1",

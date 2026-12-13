@@ -38,20 +38,27 @@ export async function installAppUpdate(
 ): Promise<void> {
   let downloaded = 0;
   let total = 0;
+  let lastReportedPct = 0;
   const FALLBACK_TOTAL_BYTES = 3.3 * 1024 * 1024;
   onProgress?.(0);
 
-  // Download with explicit 45s HTTP timeout + 60s JS watchdog so it can never hang at 0% forever
+  // Download with explicit 45s HTTP timeout + 60s JS watchdog + throttled progress updates
   const downloadPromise = update.download(
     (event) => {
       if (event.event === 'Started') {
         total = event.data.contentLength ?? 0;
+        lastReportedPct = 1;
         onProgress?.(1);
       } else if (event.event === 'Progress') {
         downloaded += event.data.chunkLength;
         const denom = total > 0 ? total : FALLBACK_TOTAL_BYTES;
-        onProgress?.(Math.min(99, Math.max(1, Math.round((downloaded / denom) * 100))));
+        const pct = Math.min(99, Math.max(1, Math.round((downloaded / denom) * 100)));
+        if (pct !== lastReportedPct) {
+          lastReportedPct = pct;
+          onProgress?.(pct);
+        }
       } else if (event.event === 'Finished') {
+        lastReportedPct = 100;
         onProgress?.(100);
       }
     },
