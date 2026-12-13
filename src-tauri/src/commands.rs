@@ -525,6 +525,23 @@ pub async fn get_local_git_identity() -> Result<LocalGitIdentity, String> {
 
 pub struct OverlayNotificationState(pub Mutex<Option<OverlayNotificationPayload>>);
 
+fn hide_overlay_window(win: &tauri::WebviewWindow) {
+    let _ = win.set_ignore_cursor_events(true);
+    let _ = win.set_always_on_top(false);
+    let _ = win.hide();
+    #[cfg(windows)]
+    {
+        if let Ok(hwnd) = win.hwnd() {
+            unsafe {
+                windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                    hwnd.0 as _,
+                    windows_sys::Win32::UI::WindowsAndMessaging::SW_HIDE,
+                );
+            }
+        }
+    }
+}
+
 // Creating a WebView2 window inside a synchronous IPC handler can deadlock Windows.
 #[tauri::command]
 pub async fn show_desktop_overlay(
@@ -571,6 +588,7 @@ pub async fn show_desktop_overlay(
         let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
             pos_x, pos_y,
         )));
+        let _ = existing.set_ignore_cursor_events(false);
         let _ = existing.set_always_on_top(true);
         #[cfg(windows)]
         {
@@ -611,6 +629,7 @@ pub async fn show_desktop_overlay(
     .build()
     .map_err(|e| format!("Failed creating notification overlay: {e}"))?;
 
+    let _ = win.set_ignore_cursor_events(false);
     let _ = win.emit("overlay:notify", &payload);
     Ok(())
 }
@@ -631,7 +650,7 @@ pub fn hide_desktop_overlay(
         *guard = None;
     }
     if let Some(win) = app.get_webview_window("notification-overlay") {
-        let _ = win.hide();
+        hide_overlay_window(&win);
     }
     Ok(())
 }
@@ -646,7 +665,7 @@ pub fn focus_main_on_section(
         *guard = None;
     }
     if let Some(overlay) = app.get_webview_window("notification-overlay") {
-        let _ = overlay.hide();
+        hide_overlay_window(&overlay);
     }
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.show();
@@ -681,6 +700,7 @@ pub async fn show_still_working_overlay(app: AppHandle) -> Result<(), String> {
     if let Some(existing) = app.get_webview_window("still-working-overlay") {
         let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(sw, sh)));
         let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(ox, oy)));
+        let _ = existing.set_ignore_cursor_events(false);
         let _ = existing.set_always_on_top(true);
         let _ = existing.show();
         let _ = existing.set_focus();
@@ -706,6 +726,7 @@ pub async fn show_still_working_overlay(app: AppHandle) -> Result<(), String> {
     .build()
     .map_err(|e| format!("Failed creating still-working overlay: {e}"))?;
 
+    let _ = win.set_ignore_cursor_events(false);
     let _ = win.emit("still-working:show", ());
     Ok(())
 }
@@ -713,7 +734,7 @@ pub async fn show_still_working_overlay(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn hide_still_working_overlay(app: AppHandle) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("still-working-overlay") {
-        let _ = win.hide();
+        hide_overlay_window(&win);
     }
     Ok(())
 }
@@ -721,7 +742,7 @@ pub fn hide_still_working_overlay(app: AppHandle) -> Result<(), String> {
 #[tauri::command]
 pub fn respond_still_working(app: AppHandle, keep_working: bool) -> Result<(), String> {
     if let Some(win) = app.get_webview_window("still-working-overlay") {
-        let _ = win.hide();
+        hide_overlay_window(&win);
     }
     if let Some(main) = app.get_webview_window("main") {
         let _ = main.emit("still-working:response", keep_working);

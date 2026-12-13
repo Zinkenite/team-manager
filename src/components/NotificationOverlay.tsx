@@ -81,6 +81,7 @@ export function NotificationOverlay() {
   const [paused, setPaused] = useState(false);
 
   const activeIdRef = useRef<string | null>(null);
+  const pausedRef = useRef(false);
   const remainingMsRef = useRef<number>(AUTO_DISMISS_MS);
   const startedAtRef = useRef<number>(0);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -99,6 +100,8 @@ export function NotificationOverlay() {
       }
       clearTimer();
       activeIdRef.current = null;
+      pausedRef.current = false;
+      setPaused(false);
       setPayload(null);
       await api.hideDesktopOverlay().catch(() => {});
     },
@@ -120,12 +123,21 @@ export function NotificationOverlay() {
     (next: OverlayNotificationPayload) => {
       activeIdRef.current = next.id;
       remainingMsRef.current = AUTO_DISMISS_MS;
+      pausedRef.current = false;
       setPaused(false);
       setPayload(next);
       startTimer(next.id, AUTO_DISMISS_MS);
     },
     [startTimer]
   );
+
+  const resumeTimerOnLeave = useCallback(() => {
+    const id = activeIdRef.current;
+    if (!id || !pausedRef.current) return;
+    pausedRef.current = false;
+    setPaused(false);
+    startTimer(id, remainingMsRef.current);
+  }, [startTimer]);
 
   useEffect(() => {
     // Ensure completely transparent backdrop for the floating desktop overlay window
@@ -135,7 +147,11 @@ export function NotificationOverlay() {
     api
       .getPendingOverlayNotification()
       .then((initial) => {
-        if (initial) showPayload(initial);
+        if (initial) {
+          showPayload(initial);
+        } else if (!activeIdRef.current) {
+          void api.hideDesktopOverlay().catch(() => {});
+        }
       })
       .catch(() => {});
 
@@ -146,24 +162,26 @@ export function NotificationOverlay() {
       unlisten = fn;
     });
 
+    document.addEventListener('mouseleave', resumeTimerOnLeave);
+
     return () => {
       clearTimer();
+      document.removeEventListener('mouseleave', resumeTimerOnLeave);
       if (unlisten) unlisten();
     };
-  }, [showPayload, clearTimer]);
+  }, [showPayload, clearTimer, resumeTimerOnLeave]);
 
   const handleMouseEnter = () => {
     if (!payload) return;
     clearTimer();
     const elapsed = Date.now() - startedAtRef.current;
     remainingMsRef.current = Math.max(250, remainingMsRef.current - elapsed);
+    pausedRef.current = true;
     setPaused(true);
   };
 
   const handleMouseLeave = () => {
-    if (!payload) return;
-    setPaused(false);
-    startTimer(payload.id, remainingMsRef.current);
+    resumeTimerOnLeave();
   };
 
   if (!payload) return null;
