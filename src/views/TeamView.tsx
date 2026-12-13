@@ -710,7 +710,7 @@ export function TeamView({
                   required
                   value={newProjectName}
                   onChange={(e) => setNewProjectName(e.target.value)}
-                  placeholder="e.g. Wizard 1v1"
+                  placeholder="e.g. My Studio Project"
                   className="w-full h-9 rounded-lg ht-input px-3 text-xs text-white"
                 />
               </div>

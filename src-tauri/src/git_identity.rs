@@ -5,8 +5,8 @@ use crate::models::GitRepoInspection;
 
 /// Normalizes any Git remote URL (SSH, HTTPS, SCP-like, with or without .git / port / trailing slash)
 /// into a canonical lowercase repository identifier, e.g.:
-/// `git@github.com:WizardStudio/SpellGame.git` -> `github.com/wizardstudio/spellgame`
-/// `https://github.com/WizardStudio/SpellGame/` -> `github.com/wizardstudio/spellgame`
+/// `git@github.com:StudioOrg/MyProject.git` -> `github.com/studioorg/myproject`
+/// `https://github.com/StudioOrg/MyProject/` -> `github.com/studioorg/myproject`
 pub fn normalize_git_url(raw: &str) -> Option<String> {
     let trimmed = raw.trim();
     if trimmed.is_empty() {
@@ -204,24 +204,24 @@ mod tests {
     #[test]
     fn normalizes_ssh_and_https_equivalently() {
         assert_eq!(
-            normalize_git_url("git@github.com:WizardStudio/SpellGame.git"),
-            Some("github.com/wizardstudio/spellgame".to_string())
+            normalize_git_url("git@github.com:StudioOrg/MyProject.git"),
+            Some("github.com/studioorg/myproject".to_string())
         );
         assert_eq!(
-            normalize_git_url("https://github.com/WizardStudio/SpellGame.git"),
-            Some("github.com/wizardstudio/spellgame".to_string())
+            normalize_git_url("https://github.com/StudioOrg/MyProject.git"),
+            Some("github.com/studioorg/myproject".to_string())
         );
         assert_eq!(
-            normalize_git_url("https://github.com/WizardStudio/SpellGame/"),
-            Some("github.com/wizardstudio/spellgame".to_string())
+            normalize_git_url("https://github.com/StudioOrg/MyProject/"),
+            Some("github.com/studioorg/myproject".to_string())
         );
         assert_eq!(
-            normalize_git_url("ssh://git@github.com:22/WizardStudio/SpellGame.git"),
-            Some("github.com/wizardstudio/spellgame".to_string())
+            normalize_git_url("ssh://git@github.com:22/StudioOrg/MyProject.git"),
+            Some("github.com/studioorg/myproject".to_string())
         );
         assert_eq!(
-            normalize_git_url("https://oauth2:ghp_secret@github.com/WizardStudio/SpellGame.git"),
-            Some("github.com/wizardstudio/spellgame".to_string())
+            normalize_git_url("https://oauth2:ghp_secret@github.com/StudioOrg/MyProject.git"),
+            Some("github.com/studioorg/myproject".to_string())
         );
     }
 
@@ -234,7 +234,7 @@ mod tests {
     #[test]
     fn parses_git_config_from_temp_repo() {
         let tmp = std::env::temp_dir().join(format!("hacktrack_git_test_{}", uuid::Uuid::new_v4()));
-        let nested = tmp.join("scenes").join("wizard");
+        let nested = tmp.join("scenes").join("main");
         let dot_git = tmp.join(".git");
         fs::create_dir_all(&nested).unwrap();
         fs::create_dir_all(&dot_git).unwrap();
@@ -246,7 +246,7 @@ mod tests {
 [remote "upstream"]
     url = https://gitlab.com/other/repo.git
 [remote "origin"]
-    url = git@github.com:WizardStudio/ArcaneQuest.git
+    url = git@github.com:StudioOrg/SampleProject.git
 "#,
         )
         .unwrap();
@@ -254,7 +254,7 @@ mod tests {
         let inspected = inspect_git_repo(&nested).expect("should find git repo");
         assert_eq!(
             inspected.normalized_url,
-            Some("github.com/wizardstudio/arcanequest".to_string())
+            Some("github.com/studioorg/sampleproject".to_string())
         );
 
         let _ = fs::remove_dir_all(&tmp);

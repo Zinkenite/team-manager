@@ -458,7 +458,7 @@ mod tests {
     fn parses_godot_path_flag() {
         let tmp = std::env::temp_dir().join(format!("hacktrack_godot_test_{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&tmp).unwrap();
-        std::fs::write(tmp.join("project.godot"), "[application]\nconfig/name=\"Wizard\"\n").unwrap();
+        std::fs::write(tmp.join("project.godot"), "[application]\nconfig/name=\"SampleProject\"\n").unwrap();
 
         let cmd = format!(
             "\"C:\\Godot\\Godot_v4.3.exe\" --path \"{}\" --editor",

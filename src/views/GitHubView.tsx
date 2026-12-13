@@ -682,7 +682,7 @@ export function GitHubView({
                   void handleCommit(true);
                 }
               }}
-              placeholder="Commit summary (e.g. Updated wizard staff model)"
+              placeholder="Commit summary (e.g. Update player controller)"
               className="w-full h-8 rounded-lg ht-input px-3 text-xs text-white placeholder-[#567062]"
             />
             <textarea
