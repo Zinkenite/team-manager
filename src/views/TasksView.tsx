@@ -770,7 +770,14 @@ export function TasksView({
                       {isCreatingHere && (
                         <div
                           onBlur={(e) => {
-                            if (e.currentTarget.contains(e.relatedTarget as Node | null)) return;
+                            const next = e.relatedTarget as HTMLElement | null;
+                            if (
+                              next &&
+                              (e.currentTarget.contains(next) ||
+                                next.closest('[data-ht-select-menu="true"]'))
+                            ) {
+                              return;
+                            }
                             if (inlineDraftTitle.trim()) {
                               void submitColumnInline(false);
                             } else {
@@ -916,16 +923,6 @@ export function TasksView({
                                   </div>
                                 </div>
 
-                                <select aria-label={'Move ' + task.title} title="Move task" value=""
-                                  className="w-5 text-xs text-emerald-200 bg-[#12231B]"
-                                  onChange={e => {
-                                    if (!e.target.value) return;
-                                    const [boardId, status] = JSON.parse(e.target.value);
-                                    void onSaveTask({ ...task, boardId, status });
-                                  }}>
-                                  <option value="">Move to…</option>
-                                  {effectiveBoards.flatMap(b => b.columns.map(c => <option key={b.id+c.id} value={JSON.stringify([b.id,c.id])}>{b.name} · {c.title}</option>))}
-                                </select>
                                 <button
                                   onClick={() =>
                                     setInspectedId(isSelected ? null : task.id)

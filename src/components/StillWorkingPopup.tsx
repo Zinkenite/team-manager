@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Clock, Check, Square } from 'lucide-react';
 
 interface StillWorkingPopupProps {
@@ -15,25 +15,31 @@ export function StillWorkingPopup({
   onConfirmNo,
 }: StillWorkingPopupProps) {
   const [remainingMs, setRemainingMs] = useState(COUNTDOWN_SECONDS * 1000);
+  const onConfirmNoRef = useRef(onConfirmNo);
+  onConfirmNoRef.current = onConfirmNo;
 
   useEffect(() => {
     if (!open) return;
     setRemainingMs(COUNTDOWN_SECONDS * 1000);
 
+    let fired = false;
     const startedAt = Date.now();
     const timer = setInterval(() => {
       const left = COUNTDOWN_SECONDS * 1000 - (Date.now() - startedAt);
       if (left <= 0) {
         clearInterval(timer);
         setRemainingMs(0);
-        onConfirmNo();
+        if (!fired) {
+          fired = true;
+          onConfirmNoRef.current();
+        }
       } else {
         setRemainingMs(left);
       }
     }, 100);
 
     return () => clearInterval(timer);
-  }, [open, onConfirmNo]);
+  }, [open]);
 
   if (!open) return null;
 

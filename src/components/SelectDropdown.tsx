@@ -110,14 +110,16 @@ export function SelectDropdown({
       setOpen(false);
     };
 
+    const onResize = () => setOpen(false);
     window.addEventListener('pointerdown', onPointerDown, true);
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('resize', () => setOpen(false));
+    window.addEventListener('resize', onResize);
     return () => {
       window.removeEventListener('pointerdown', onPointerDown, true);
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('scroll', onScroll, true);
+      window.removeEventListener('resize', onResize);
     };
   }, [open, options, highlightIdx, onChange]);
 
@@ -161,7 +163,9 @@ export function SelectDropdown({
         createPortal(
           <div
             ref={menuRef}
+            data-ht-select-menu="true"
             style={{ left: pos.left, top: pos.top, minWidth: pos.width }}
+            onMouseDown={(e) => e.preventDefault()}
             onPointerDown={(e) => e.stopPropagation()}
             className="fixed z-[120] max-h-64 overflow-y-auto rounded-lg py-1 ht-popover select-none"
           >
