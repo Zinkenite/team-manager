@@ -22,6 +22,7 @@ import { api, isTauriRuntime } from './lib/tauri';
 import {
   isAssignedToMeOrAll,
   isMentionedInMessage,
+  playNotificationSound,
   sendDesktopNotification,
 } from './lib/notifications';
 import { checkForAppUpdate, installAppUpdate, type UpdateInfo } from './lib/updater';
@@ -1321,6 +1322,40 @@ export function App() {
   const handleStillWorkingYes = () => controlManual('continue');
   const handleStillWorkingNo = handleStopManualSession;
 
+  const stillWorkingYesRef = useRef(handleStillWorkingYes);
+  stillWorkingYesRef.current = handleStillWorkingYes;
+  const stillWorkingNoRef = useRef(handleStillWorkingNo);
+  stillWorkingNoRef.current = handleStillWorkingNo;
+  const prevStillWorkingRef = useRef(false);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    if (stillWorkingOpen && !prevStillWorkingRef.current) {
+      playNotificationSound(true);
+      void api.showStillWorkingOverlay();
+    } else if (!stillWorkingOpen && prevStillWorkingRef.current) {
+      void api.hideStillWorkingOverlay();
+    }
+    prevStillWorkingRef.current = stillWorkingOpen;
+  }, [stillWorkingOpen]);
+
+  useEffect(() => {
+    if (!isTauriRuntime()) return;
+    let unlisten: (() => void) | undefined;
+    listen<boolean>('still-working:response', (ev) => {
+      if (ev.payload) {
+        void stillWorkingYesRef.current();
+      } else {
+        void stillWorkingNoRef.current();
+      }
+    }).then((fn) => {
+      unlisten = fn;
+    });
+    return () => {
+      if (unlisten) unlisten();
+    };
+  }, []);
+
   const handleDeleteSession = async (id: string) => {
     await api.deleteSession(id);
     touch('time_entries');
@@ -1363,6 +1398,7 @@ export function App() {
       estimatedHours: 2,
       trackedSeconds: 0,
       subtasks: [],
+      attachments: [],
       githubPrUrl: '',
       createdAt: new Date().toISOString(),
     };
@@ -1590,6 +1626,7 @@ export function App() {
         projects={projects}
         roster={roster}
         currentUserName={currentUserName}
+        teamId={settings.teamId}
         onSaveBoard={saveBoard}
         onDeleteBoard={removeBoard}
         onSaveTask={saveTask}
@@ -1970,11 +2007,13 @@ export function App() {
 
       <ContextMenu menu={contextMenu} onClose={() => setContextMenu(null)} />
 
-      <StillWorkingPopup
-        open={stillWorkingOpen}
-        onConfirmYes={handleStillWorkingYes}
-        onConfirmNo={handleStillWorkingNo}
-      />
+      {!isTauriRuntime() && (
+        <StillWorkingPopup
+          open={stillWorkingOpen}
+          onConfirmYes={handleStillWorkingYes}
+          onConfirmNo={handleStillWorkingNo}
+        />
+      )}
 
       {toast && (
         <div className="fixed top-12 right-4 z-50 rounded-lg bg-[#0D1A14]/95 border border-[#2A4D3C] px-3.5 py-2 text-xs text-[#E5F4EC] shadow-[0_10px_24px_rgba(0,0,0,0.55)] pixel-surface ht-animate-overlay">

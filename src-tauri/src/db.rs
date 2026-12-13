@@ -9,7 +9,7 @@ use crate::git_identity::normalize_git_url;
 use crate::models::{
     ActivityLogEntry, AppSettings, ApprovedProject, ApprovedRepo, AuthSessionPayload, BoardColumn,
     BugComment, BugReport, FeedbackItem, ManualEntryInput, RoadmapMilestone, StudioTask,
-    TaskBoard, TaskSubtask, TimeSession,
+    TaskAttachment, TaskBoard, TaskSubtask, TimeSession,
 };
 
 pub struct Database {
@@ -139,6 +139,7 @@ impl Database {
                 estimated_hours REAL NOT NULL DEFAULT 0,
                 tracked_seconds INTEGER NOT NULL DEFAULT 0,
                 subtasks_json TEXT NOT NULL DEFAULT '[]',
+                attachments_json TEXT NOT NULL DEFAULT '[]',
                 github_pr_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
@@ -259,6 +260,10 @@ impl Database {
 
         // Safe incremental column migrations for existing local SQLite databases
         let _ = conn.execute("ALTER TABLE studio_tasks ADD COLUMN board_id TEXT", []);
+        let _ = conn.execute(
+            "ALTER TABLE studio_tasks ADD COLUMN attachments_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
         let _ = conn.execute(
             "ALTER TABLE studio_bugs ADD COLUMN description TEXT NOT NULL DEFAULT ''",
             [],
@@ -1229,7 +1234,7 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, board_id, project_id, milestone_id, title, description, status, priority, assignee,
-                        due_date, estimated_hours, tracked_seconds, subtasks_json, github_pr_url, created_at
+                        due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, github_pr_url, created_at
                  FROM studio_tasks ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -1238,6 +1243,9 @@ impl Database {
                 let subtasks_str: String = row.get(12)?;
                 let subtasks: Vec<TaskSubtask> =
                     serde_json::from_str(&subtasks_str).unwrap_or_default();
+                let attachments_str: String = row.get(13)?;
+                let attachments: Vec<TaskAttachment> =
+                    serde_json::from_str(&attachments_str).unwrap_or_default();
                 Ok(StudioTask {
                     id: row.get(0)?,
                     board_id: row.get(1)?,
@@ -1252,8 +1260,9 @@ impl Database {
                     estimated_hours: row.get(10)?,
                     tracked_seconds: row.get(11)?,
                     subtasks,
-                    github_pr_url: row.get(13)?,
-                    created_at: row.get(14)?,
+                    attachments,
+                    github_pr_url: row.get(14)?,
+                    created_at: row.get(15)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -1271,11 +1280,12 @@ impl Database {
             t.created_at = Utc::now().to_rfc3339();
         }
         let subtasks_json = serde_json::to_string(&t.subtasks).unwrap_or_else(|_| "[]".to_string());
+        let attachments_json = serde_json::to_string(&t.attachments).unwrap_or_else(|_| "[]".to_string());
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_tasks
-             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, github_pr_url, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15)
+             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, github_pr_url, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16)
              ON CONFLICT(id) DO UPDATE SET
                board_id = excluded.board_id,
                project_id = excluded.project_id,
@@ -1289,6 +1299,7 @@ impl Database {
                estimated_hours = excluded.estimated_hours,
                tracked_seconds = excluded.tracked_seconds,
                subtasks_json = excluded.subtasks_json,
+               attachments_json = excluded.attachments_json,
                github_pr_url = excluded.github_pr_url",
             params![
                 t.id,
@@ -1304,6 +1315,7 @@ impl Database {
                 t.estimated_hours,
                 t.tracked_seconds,
                 subtasks_json,
+                attachments_json,
                 t.github_pr_url,
                 t.created_at
             ],

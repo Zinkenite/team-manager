@@ -194,12 +194,31 @@ export function BugsView({
     });
   };
 
-  const handlePasteOnDetail = async (e: React.ClipboardEvent) => {
-    const file = extractImageFromClipboard(e);
-    if (!file || !selected) return;
-    e.preventDefault();
-    await attachScreenshotToBug(file);
-  };
+  const attachScreenshotRef = useRef(attachScreenshotToBug);
+  attachScreenshotRef.current = attachScreenshotToBug;
+
+  const selectedIdForPaste = selected?.id ?? null;
+  useEffect(() => {
+    if (!selectedIdForPaste) return;
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (target?.closest('[data-comment-composer="true"]')) return;
+      const items = e.clipboardData?.items;
+      if (!items) return;
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].type.startsWith('image/')) {
+          const file = items[i].getAsFile();
+          if (file) {
+            e.preventDefault();
+            void attachScreenshotRef.current(file);
+            return;
+          }
+        }
+      }
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [selectedIdForPaste]);
 
   const handlePasteInComment = async (e: React.ClipboardEvent) => {
     const file = extractImageFromClipboard(e);
@@ -430,7 +449,6 @@ export function BugsView({
 
         {/* Bug Detail + Screenshots + Threaded Discussion */}
         <div
-          onPaste={handlePasteOnDetail}
           onDragOver={(e) => {
             if (e.dataTransfer.types.includes('Files')) {
               e.preventDefault();
@@ -585,7 +603,7 @@ export function BugsView({
                     ) : (
                       <ImagePlus className="w-3 h-3" />
                     )}
-                    <span>{uploadingImg ? 'Uploading...' : 'Attach / Ctrl+V'}</span>
+                    <span>{uploadingImg ? 'Uploading...' : 'Attach Screenshot'}</span>
                   </button>
                 </div>
 
@@ -621,11 +639,8 @@ export function BugsView({
                     ))}
                   </div>
                 ) : (
-                  <div
-                    onClick={() => fileInputRef.current?.click()}
-                    className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] hover:border-[rgba(52,211,153,0.35)] bg-[#0A110E]/60 px-3 py-2.5 text-[11px] text-[#5D796A] hover:text-[#8FB3A0] text-center cursor-pointer transition-colors"
-                  >
-                    Paste a screenshot with <span className="font-mono text-[#A7F3D0]">Ctrl+V</span>, drop an image here, or click to attach
+                  <div className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] bg-[#0A110E]/60 px-3 py-2.5 text-[11px] text-[#5D796A] text-center select-none">
+                    Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere to paste a screenshot, or drag &amp; drop an image here.
                   </div>
                 )}
               </div>
@@ -683,7 +698,11 @@ export function BugsView({
                   </div>
                 )}
 
-                <form onSubmit={handleAddComment} className="flex gap-2">
+                <form
+                  data-comment-composer="true"
+                  onSubmit={handleAddComment}
+                  className="flex gap-2"
+                >
                   <input
                     type="text"
                     value={commentText}

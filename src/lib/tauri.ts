@@ -155,4 +155,10 @@ export const api = {
     invoke<OverlayNotificationPayload | null>('get_pending_overlay_notification'),
   hideDesktopOverlay: () => invoke<void>('hide_desktop_overlay'),
   focusMainOnSection: (section: string) => invoke<void>('focus_main_on_section', { section }),
+
+  // Full-Screen Always-On-Top "Are you still working?" Check-In Overlay
+  showStillWorkingOverlay: () => invoke<void>('show_still_working_overlay'),
+  hideStillWorkingOverlay: () => invoke<void>('hide_still_working_overlay'),
+  respondStillWorking: (keepWorking: boolean) =>
+    invoke<void>('respond_still_working', { keepWorking }),
 };

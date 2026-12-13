@@ -656,3 +656,75 @@ pub fn focus_main_on_section(
     }
     Ok(())
 }
+
+// ----------------------------------------------------------------------------
+// Full-Screen Always-On-Top "Are you still working?" Check-In Overlay
+// ----------------------------------------------------------------------------
+
+#[tauri::command]
+pub async fn show_still_working_overlay(app: AppHandle) -> Result<(), String> {
+    let (ox, oy, sw, sh) = app
+        .primary_monitor()
+        .ok()
+        .flatten()
+        .map(|m| {
+            let scale = m.scale_factor();
+            (
+                m.position().x as f64 / scale,
+                m.position().y as f64 / scale,
+                m.size().width as f64 / scale,
+                m.size().height as f64 / scale,
+            )
+        })
+        .unwrap_or((0.0, 0.0, 1920.0, 1080.0));
+
+    if let Some(existing) = app.get_webview_window("still-working-overlay") {
+        let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(sw, sh)));
+        let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(ox, oy)));
+        let _ = existing.set_always_on_top(true);
+        let _ = existing.show();
+        let _ = existing.set_focus();
+        let _ = existing.emit("still-working:show", ());
+        return Ok(());
+    }
+
+    let win = WebviewWindowBuilder::new(
+        &app,
+        "still-working-overlay",
+        WebviewUrl::App("index.html?stillworking=1".into()),
+    )
+    .title("HackTrack Check-In")
+    .inner_size(sw, sh)
+    .position(ox, oy)
+    .decorations(false)
+    .transparent(true)
+    .always_on_top(true)
+    .skip_taskbar(true)
+    .resizable(false)
+    .shadow(false)
+    .focused(true)
+    .build()
+    .map_err(|e| format!("Failed creating still-working overlay: {e}"))?;
+
+    let _ = win.emit("still-working:show", ());
+    Ok(())
+}
+
+#[tauri::command]
+pub fn hide_still_working_overlay(app: AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("still-working-overlay") {
+        let _ = win.hide();
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn respond_still_working(app: AppHandle, keep_working: bool) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("still-working-overlay") {
+        let _ = win.hide();
+    }
+    if let Some(main) = app.get_webview_window("main") {
+        let _ = main.emit("still-working:response", keep_working);
+    }
+    Ok(())
+}

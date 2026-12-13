@@ -293,7 +293,7 @@ const TOOLS = [
   {
     name: 'list_attachments',
     description:
-      'List all uploaded images/screenshots and audio files from HackTrack Chat and Bug reports with their studio-media paths.',
+      'List all uploaded images/screenshots and audio files from HackTrack Chat, Tasks, and Bug reports with their studio-media paths.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -548,12 +548,15 @@ async function handleToolCall(name, args = {}) {
       const cfg = readAuthConfig();
       const kindFilter = args.kind || 'all';
       const limit = Math.min(200, Math.max(1, Number(args.limit) || 50));
-      const [chatRes, bugsRes] = await Promise.all([
+      const [chatRes, bugsRes, tasksRes] = await Promise.all([
         supabaseJson(
           `/rest/v1/chat_messages?team_id=eq.${encodeURIComponent(cfg.teamId)}&order=created_at.desc&limit=100`
         ),
         supabaseJson(
           `/rest/v1/bugs?team_id=eq.${encodeURIComponent(cfg.teamId)}&order=created_at.desc&limit=100`
+        ),
+        supabaseJson(
+          `/rest/v1/tasks?team_id=eq.${encodeURIComponent(cfg.teamId)}&order=created_at.desc&limit=100`
         ),
       ]);
 
@@ -569,6 +572,23 @@ async function handleToolCall(name, args = {}) {
             folderName: folder?.name || null,
             createdAt: m.created_at,
             ...att,
+          });
+        }
+      }
+      for (const t of tasksRes.data || []) {
+        const taskAtts = Array.isArray(t.attachments) ? t.attachments : [];
+        for (const att of taskAtts) {
+          const kind = att?.kind === 'audio' ? 'audio' : 'image';
+          if (kindFilter !== 'all' && kind !== kindFilter) continue;
+          if (!att?.src) continue;
+          found.push({
+            source: 'task',
+            taskId: t.id,
+            taskTitle: t.title,
+            createdAt: att.createdAt || t.created_at,
+            kind,
+            name: String(att.name || 'attachment'),
+            path: String(att.src),
           });
         }
       }
@@ -655,7 +675,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.11' },
+          serverInfo: { name: 'hacktrack', version: '0.10.12' },
         },
       });
     } else if (method === 'ping') {

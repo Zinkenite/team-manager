@@ -170,6 +170,14 @@ export interface TaskSubtask {
   done: boolean;
 }
 
+export interface TaskAttachment {
+  id: string;
+  kind: 'image' | 'audio';
+  name: string;
+  src: string;
+  createdAt: string;
+}
+
 export interface BoardColumn {
   id: string;
   title: string;
@@ -198,6 +206,7 @@ export interface StudioTask {
   estimatedHours: number;
   trackedSeconds: number;
   subtasks: TaskSubtask[];
+  attachments?: TaskAttachment[];
   githubPrUrl: string;
   createdAt: string;
 }

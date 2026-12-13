@@ -59,7 +59,7 @@ async function compressImageFile(file: File | Blob): Promise<{ blob: Blob; dataU
 export async function uploadStudioImage(
   file: File | Blob,
   teamId: string | null,
-  folder: 'bugs' | 'chat'
+  folder: 'bugs' | 'chat' | 'tasks'
 ): Promise<string> {
   const { blob, dataUrl, ext } = await compressImageFile(file);
 
@@ -100,7 +100,7 @@ export function isImageFile(file: File): boolean {
 export async function uploadStudioAudio(
   file: File,
   teamId: string | null,
-  folder: 'bugs' | 'chat' = 'chat'
+  folder: 'bugs' | 'chat' | 'tasks' = 'chat'
 ): Promise<string> {
   if (file.size > MAX_AUDIO_BYTES) {
     throw new Error(`Audio file "${file.name}" exceeds the 25 MB limit.`);

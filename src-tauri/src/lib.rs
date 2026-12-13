@@ -213,6 +213,9 @@ pub fn run() {
             commands::get_pending_overlay_notification,
             commands::hide_desktop_overlay,
             commands::focus_main_on_section,
+            commands::show_still_working_overlay,
+            commands::hide_still_working_overlay,
+            commands::respond_still_working,
         ])
         .run(tauri::generate_context!())
         .expect("error while running HackTrack");

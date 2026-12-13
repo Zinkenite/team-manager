@@ -1,15 +1,21 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
+  AlignLeft,
   ArrowDown,
   ArrowUp,
   CheckSquare,
   ChevronDown,
   ChevronRight,
   Clock,
+  ExternalLink,
   Flag,
   GitPullRequest,
   GripVertical,
+  ImagePlus,
   LayoutGrid,
+  Loader2,
+  Paperclip,
   Plus,
   Search,
   SlidersHorizontal,
@@ -18,13 +24,23 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type { ApprovedProject, BoardColumn, StudioTask, TaskBoard, TeamMemberProfile } from '../types';
+import type {
+  ApprovedProject,
+  BoardColumn,
+  StudioTask,
+  TaskAttachment,
+  TaskBoard,
+  TeamMemberProfile,
+} from '../types';
 import { InlineEditableText } from '../components/InlineEditableText';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { UserAvatar } from '../components/UserAvatar';
+import { ImageLightbox } from '../components/ImageLightbox';
+import { StudioAudio, StudioImage } from '../components/StudioImage';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
-import { formatDurationShort } from '../lib/format';
+import { formatDurationShort, formatShortDateTime } from '../lib/format';
+import { isAudioFile, isImageFile, uploadStudioAudio, uploadStudioImage } from '../lib/media';
 
 interface TasksViewProps {
   focusItem?: string | null;
@@ -34,6 +50,7 @@ interface TasksViewProps {
   projects: ApprovedProject[];
   roster: TeamMemberProfile[];
   currentUserName: string;
+  teamId: string | null;
   onSaveBoard: (board: TaskBoard) => Promise<void>;
   onDeleteBoard: (boardId: string, destination: string, column: string) => Promise<void>;
   onSaveTask: (task: StudioTask) => Promise<void>;
@@ -78,6 +95,7 @@ export function TasksView({
   projects,
   roster,
   currentUserName,
+  teamId,
   onSaveBoard,
   onDeleteBoard,
   onSaveTask,
@@ -109,22 +127,49 @@ export function TasksView({
   const dragRef = useRef<ActivePointerDrag | null>(null);
   const hoverTargetRef = useRef<{ boardId: string; colId: string } | null>(null);
 
-  // Right-hand slide-over detail inspector
+  // Task Detail Modal state
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [subtaskDraft, setSubtaskDraft] = useState('');
+  const [titleDraft, setTitleDraft] = useState('');
+  const [descDraft, setDescDraft] = useState('');
+  const [prDraft, setPrDraft] = useState('');
+  const [confirmDeleteTask, setConfirmDeleteTask] = useState(false);
+  const [uploadingTaskMedia, setUploadingTaskMedia] = useState(false);
+  const [dragOverTaskModal, setDragOverTaskModal] = useState(false);
+  const [attachmentError, setAttachmentError] = useState<string | null>(null);
+  const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
+  const taskFileInputRef = useRef<HTMLInputElement>(null);
 
   useEffect(() => { if (focusItem) setInspectedId(focusItem); }, [focusItem]);
   const [moveTarget, setMoveTarget] = useState('');
   const inspectedTask = tasks.find((t) => t.id === inspectedId) ?? null;
 
   useEffect(() => {
+    setTitleDraft(inspectedTask?.title ?? '');
+    setDescDraft(inspectedTask?.description ?? '');
+    setPrDraft(inspectedTask?.githubPrUrl ?? '');
+    setSubtaskDraft('');
+    setConfirmDeleteTask(false);
+    setAttachmentError(null);
+  }, [inspectedTask?.id]);
+
+  // Keep draft inputs in sync if updated externally while user isn't actively editing them
+  useEffect(() => {
+    if (inspectedTask) {
+      setTitleDraft((prev) => (document.activeElement?.getAttribute('data-task-field') === 'title' ? prev : inspectedTask.title));
+      setDescDraft((prev) => (document.activeElement?.getAttribute('data-task-field') === 'desc' ? prev : inspectedTask.description));
+      setPrDraft((prev) => (document.activeElement?.getAttribute('data-task-field') === 'pr' ? prev : inspectedTask.githubPrUrl));
+    }
+  }, [inspectedTask?.title, inspectedTask?.description, inspectedTask?.githubPrUrl]);
+
+  useEffect(() => {
     if (!inspectedId) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setInspectedId(null);
+      if (e.key === 'Escape' && !lightbox) setInspectedId(null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [inspectedId]);
+  }, [inspectedId, lightbox]);
 
   const effectiveBoards = useMemo<TaskBoard[]>(() => {
     if (boards.length > 0) {
@@ -222,6 +267,8 @@ export function TasksView({
             status: target.colId,
           });
         }
+      } else if (current && !current.active) {
+        setInspectedId(current.task.id);
       }
     };
 
@@ -357,6 +404,7 @@ export function TasksView({
       estimatedHours: 0,
       trackedSeconds: 0,
       subtasks: [],
+      attachments: [],
       githubPrUrl: '',
       createdAt: '',
     });
@@ -380,6 +428,82 @@ export function TasksView({
     await onSaveTask({
       ...inspectedTask,
       subtasks: [...inspectedTask.subtasks, { id: crypto.randomUUID(), title: text, done: false }],
+    });
+  };
+
+  const attachFilesToTask = async (files: File[]) => {
+    if (!inspectedTask || files.length === 0 || uploadingTaskMedia) return;
+    const valid = files.filter((f) => isImageFile(f) || isAudioFile(f));
+    if (valid.length === 0) return;
+    setUploadingTaskMedia(true);
+    setAttachmentError(null);
+    try {
+      const uploaded: TaskAttachment[] = [];
+      for (const file of valid) {
+        if (isAudioFile(file)) {
+          const src = await uploadStudioAudio(file, teamId, 'tasks');
+          uploaded.push({
+            id: crypto.randomUUID(),
+            kind: 'audio',
+            name: file.name || 'Audio clip',
+            src,
+            createdAt: new Date().toISOString(),
+          });
+        } else {
+          const src = await uploadStudioImage(file, teamId, 'tasks');
+          uploaded.push({
+            id: crypto.randomUUID(),
+            kind: 'image',
+            name: file.name || 'Screenshot',
+            src,
+            createdAt: new Date().toISOString(),
+          });
+        }
+      }
+      if (uploaded.length > 0) {
+        await onSaveTask({
+          ...inspectedTask,
+          attachments: [...(inspectedTask.attachments ?? []), ...uploaded],
+        });
+      }
+    } catch (err) {
+      setAttachmentError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUploadingTaskMedia(false);
+    }
+  };
+
+  const attachFilesRef = useRef(attachFilesToTask);
+  attachFilesRef.current = attachFilesToTask;
+
+  useEffect(() => {
+    if (!inspectedId) return;
+    const onWindowPaste = (e: ClipboardEvent) => {
+      const items = e.clipboardData?.items;
+      const files: File[] = [];
+      if (items) {
+        for (let i = 0; i < items.length; i++) {
+          const item = items[i];
+          if (item.type.startsWith('image/') || item.type.startsWith('audio/')) {
+            const f = item.getAsFile();
+            if (f) files.push(f);
+          }
+        }
+      }
+      if (files.length > 0) {
+        e.preventDefault();
+        void attachFilesRef.current(files);
+      }
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [inspectedId]);
+
+  const removeTaskAttachment = async (attachmentId: string) => {
+    if (!inspectedTask) return;
+    await onSaveTask({
+      ...inspectedTask,
+      attachments: (inspectedTask.attachments ?? []).filter((a) => a.id !== attachmentId),
     });
   };
 
@@ -898,7 +1022,7 @@ export function TasksView({
                               key={task.id}
                               onPointerDown={(e) => startCardDrag(e, task)}
                               onContextMenu={openTaskMenu}
-                              className={`group relative overflow-hidden rounded-lg ht-card pl-3.5 pr-2.5 py-2.5 space-y-2 select-none cursor-grab active:cursor-grabbing ${
+                              className={`group relative overflow-hidden rounded-lg ht-card pl-3.5 pr-3 py-2.5 space-y-2 select-none cursor-pointer active:cursor-grabbing ${
                                 isSelected
                                   ? '!border-[#10B981] ring-1 ring-[#10B981]/30'
                                   : ''
@@ -912,25 +1036,11 @@ export function TasksView({
                                 className={`absolute left-0 top-0 bottom-0 w-[3px] cursor-pointer hover:w-[4px] transition-all ${PRIORITY_STRIPE[task.priority]}`}
                               />
 
-                              <div className="flex items-start justify-between gap-2">
-                                <div className="flex items-start gap-1.5 min-w-0 flex-1">
-                                  <GripVertical className="w-3 h-3 mt-0.5 shrink-0 text-[#3E584A] group-hover:text-[#7F9B8C]" />
-                                  <div className="text-[12.5px] font-medium text-[#ECF7F1] leading-snug break-words min-w-0">
-                                    <InlineEditableText
-                                      value={task.title}
-                                      onSave={(next) => onSaveTask({ ...task, title: next })}
-                                    />
-                                  </div>
+                              <div className="flex items-start gap-1.5 min-w-0">
+                                <GripVertical className="w-3 h-3 mt-0.5 shrink-0 text-[#3E584A] group-hover:text-[#7F9B8C]" />
+                                <div className="text-[12.5px] font-medium text-[#ECF7F1] leading-snug break-words min-w-0">
+                                  {task.title}
                                 </div>
-
-                                <button
-                                  onClick={() =>
-                                    setInspectedId(isSelected ? null : task.id)
-                                  }
-                                  className="p-1 rounded text-[#607C6D] hover:text-white hover:bg-[#22382C] opacity-0 group-hover:opacity-100 transition-opacity cursor-pointer shrink-0"
-                                >
-                                  <SlidersHorizontal className="w-3 h-3" />
-                                </button>
                               </div>
 
                               <div className="flex items-center justify-between gap-2 text-[10.5px] text-[#6D897A] pl-4">
@@ -945,6 +1055,20 @@ export function TasksView({
                                   {task.dueDate && (
                                     <span className="font-mono text-[#6E8A7B]">
                                       {task.dueDate.slice(5)}
+                                    </span>
+                                  )}
+                                  {task.description.trim().length > 0 && (
+                                    <span title="Has description">
+                                      <AlignLeft className="w-3 h-3 text-[#6E8A7B]" />
+                                    </span>
+                                  )}
+                                  {(task.attachments?.length ?? 0) > 0 && (
+                                    <span
+                                      title={`${task.attachments!.length} attachment(s)`}
+                                      className="inline-flex items-center gap-0.5 font-mono text-[#80CFA9]"
+                                    >
+                                      <Paperclip className="w-2.5 h-2.5" />
+                                      {task.attachments!.length}
                                     </span>
                                   )}
                                   {task.githubPrUrl && (
@@ -1009,211 +1133,521 @@ export function TasksView({
         </div>
       )}
 
-      {/* Slide-Over Task Detail Drawer */}
-      {inspectedTask && (
-        <div className="fixed top-10 right-0 h-[calc(100vh-2.5rem)] w-[380px] bg-[#0E1612] border-l border-[#253D30] shadow-2xl z-40 flex flex-col">
-          <div className="px-5 py-3.5 border-b border-[#1E3127] flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-[#7F9B8C]">
-              Task Details
-            </span>
-            <div className="flex items-center gap-1.5">
-              <button
-                onClick={async () => {
-                  const id = inspectedTask.id;
-                  setInspectedId(null);
-                  await onDeleteTask(id);
-                }}
-                className="p-1.5 rounded text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                title="Delete task"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-              </button>
-              <button
-                onClick={() => setInspectedId(null)}
-                className="p-1.5 rounded text-[#779384] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div className="flex-1 overflow-y-auto p-5 space-y-5">
-            <div className="text-base font-semibold text-white">
-              <InlineEditableText
-                value={inspectedTask.title}
-                onSave={(next) => onSaveTask({ ...inspectedTask, title: next })}
-              />
-            </div>
-
-            <div className="grid grid-cols-2 gap-3 text-xs">
-              <div>
-                <label className="block text-[11px] text-[#6C8879] mb-1">Board</label>
-                <SelectDropdown
-                  value={inspectedTask.boardId || firstBoardId}
-                  options={effectiveBoards.map((b) => ({ value: b.id, label: b.name }))}
-                  onChange={(val) => {
-                    const nextBoard = effectiveBoards.find((b) => b.id === val);
-                    const nextCol = nextBoard?.columns[0]?.id ?? 'todo';
-                    void onSaveTask({
-                      ...inspectedTask,
-                      boardId: val,
-                      status: nextCol,
-                    });
-                  }}
-                  className="w-full"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-[#6C8879] mb-1">Column</label>
-                <SelectDropdown
-                  value={inspectedTask.status}
-                  options={(inspectedBoard?.columns ?? DEFAULT_BOARD_COLUMNS).map((c) => ({
-                    value: c.id,
-                    label: c.title,
-                    dotColor: c.color,
-                  }))}
-                  onChange={(val) => void onSaveTask({ ...inspectedTask, status: val })}
-                  className="w-full"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-[#6C8879] mb-1">Priority</label>
-                <SelectDropdown
-                  value={inspectedTask.priority}
-                  options={[
-                    { value: 'urgent', label: 'Urgent', dotColor: '#FB7185' },
-                    { value: 'high', label: 'High', dotColor: '#FBBF24' },
-                    { value: 'medium', label: 'Medium', dotColor: '#38BDF8' },
-                    { value: 'low', label: 'Low', dotColor: '#71717A' },
-                  ]}
-                  onChange={(val) =>
-                    void onSaveTask({
-                      ...inspectedTask,
-                      priority: val as StudioTask['priority'],
-                    })
-                  }
-                  className="w-full"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] text-[#6C8879] mb-1">Assignee</label>
-                <SelectDropdown
-                  value={inspectedTask.assignee}
-                  options={assigneeOptions.map((a) => ({ value: a, label: a }))}
-                  onChange={(val) => void onSaveTask({ ...inspectedTask, assignee: val })}
-                  icon={<User className="w-3 h-3" />}
-                  className="w-full"
-                />
-              </div>
-              <div className="col-span-2">
-                <label className="block text-[11px] text-[#6C8879] mb-1">Due Date</label>
-                <input
-                  type="date"
-                  value={inspectedTask.dueDate ?? ''}
-                  onChange={(e) =>
-                    onSaveTask({ ...inspectedTask, dueDate: e.target.value || null })
-                  }
-                  className="w-full h-8 rounded-lg ht-input px-2.5 text-xs text-white"
-                />
-              </div>
-            </div>
-
-            <div>
-              <label className="block text-[11px] text-[#6C8879] mb-1">Description</label>
-              <textarea
-                key={inspectedTask.id + '-desc'}
-                rows={4}
-                defaultValue={inspectedTask.description}
-                onBlur={(e) => {
-                  if (e.target.value !== inspectedTask.description) {
-                    void onSaveTask({ ...inspectedTask, description: e.target.value });
-                  }
-                }}
-                placeholder="Notes, implementation details, scene paths..."
-                className="w-full rounded-lg ht-input px-3 py-2 text-xs text-white placeholder-[#486355]"
-              />
-            </div>
-
-            <div>
-              <label className="block text-[11px] text-[#6C8879] mb-1">GitHub PR Link</label>
+      {/* Spacious 2-Column Centered Task Detail Modal */}
+      {inspectedTask &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            onClick={() => setInspectedId(null)}
+            className="fixed inset-0 z-[140] bg-black/70 backdrop-blur-xs flex items-center justify-center p-4 sm:p-6"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              onDragOver={(e) => {
+                if (e.dataTransfer.types.includes('Files')) {
+                  e.preventDefault();
+                  setDragOverTaskModal(true);
+                }
+              }}
+              onDragLeave={() => setDragOverTaskModal(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverTaskModal(false);
+                void attachFilesToTask(Array.from(e.dataTransfer.files));
+              }}
+              className={`w-full max-w-4xl max-h-[88vh] flex flex-col rounded-xl bg-[#0E1612] border shadow-[0_24px_70px_rgba(0,0,0,0.8)] overflow-hidden pixel-surface transition-colors ${
+                dragOverTaskModal ? 'border-[#10B981] ring-2 ring-[#10B981]/35' : 'border-[#243E30]'
+              }`}
+            >
               <input
-                key={inspectedTask.id + '-pr'}
-                type="url"
-                defaultValue={inspectedTask.githubPrUrl}
-                onBlur={(e) => {
-                  if (e.target.value !== inspectedTask.githubPrUrl) {
-                    void onSaveTask({ ...inspectedTask, githubPrUrl: e.target.value });
-                  }
+                ref={taskFileInputRef}
+                type="file"
+                accept="image/*,audio/*"
+                multiple
+                className="hidden"
+                onChange={(e) => {
+                  const picked = Array.from(e.target.files ?? []);
+                  e.target.value = '';
+                  if (picked.length > 0) void attachFilesToTask(picked);
                 }}
-                placeholder="https://github.com/..."
-                className="w-full h-8 rounded-lg ht-input px-3 text-xs font-mono text-white placeholder-[#486355]"
               />
-            </div>
 
-            <div className="space-y-2">
-              <label className="block text-[11px] text-[#6C8879]">
-                Subtasks ({inspectedTask.subtasks.filter((s) => s.done).length}/
-                {inspectedTask.subtasks.length})
-              </label>
-              {inspectedTask.subtasks.map((st) => (
-                <div key={st.id} className="flex items-center justify-between gap-2 text-xs">
-                  <button
-                    onClick={() =>
-                      onSaveTask({
-                        ...inspectedTask,
-                        subtasks: inspectedTask.subtasks.map((x) =>
-                          x.id === st.id ? { ...x, done: !x.done } : x
-                        ),
-                      })
-                    }
-                    className="flex items-center gap-2 text-left text-[#C8DDD2] cursor-pointer"
-                  >
-                    {st.done ? (
-                      <CheckSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                    ) : (
-                      <Square className="w-3.5 h-3.5 text-[#5A7667] shrink-0" />
-                    )}
-                    <span className={st.done ? 'line-through text-[#5A7667]' : ''}>{st.title}</span>
-                  </button>
-                  <button
-                    onClick={() =>
-                      onSaveTask({
-                        ...inspectedTask,
-                        subtasks: inspectedTask.subtasks.filter((x) => x.id !== st.id),
-                      })
-                    }
-                    className="text-[#5A7667] hover:text-rose-400 cursor-pointer"
-                  >
-                    <Trash2 className="w-3 h-3" />
-                  </button>
+              {/* Modal Header */}
+              <div className="px-6 py-3 border-b border-[#1C3025] bg-[#0B120E] flex items-center justify-between gap-3 shrink-0">
+                <div className="flex items-center gap-2 text-xs text-[#7F9B8C] min-w-0">
+                  <span className="font-semibold text-[#A7C4B5] truncate">
+                    {inspectedBoard?.name ?? 'Board'}
+                  </span>
+                  <span>/</span>
+                  {(() => {
+                    const col = (inspectedBoard?.columns ?? DEFAULT_BOARD_COLUMNS).find(
+                      (c) => c.id === inspectedTask.status
+                    );
+                    return (
+                      <span className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-[#13221A] border border-[#244032] text-[11px] font-medium text-[#D6EAE0]">
+                        {col && (
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: col.color }}
+                          />
+                        )}
+                        <span>{col?.title ?? inspectedTask.status}</span>
+                      </span>
+                    );
+                  })()}
+                  <span className="hidden sm:inline text-[11px] text-[#557162] font-mono">
+                    · Created {formatShortDateTime(inspectedTask.createdAt)}
+                  </span>
                 </div>
-              ))}
-              <div className="flex gap-2 pt-1">
-                <input
-                  type="text"
-                  value={subtaskDraft}
-                  onChange={(e) => setSubtaskDraft(e.target.value)}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      e.preventDefault();
-                      void handleAddSubtask();
-                    }
-                  }}
-                  placeholder="Add subtask, press Enter..."
-                  className="flex-1 rounded-lg bg-[#090E0B] border border-[#243B2F] px-2.5 py-1.5 text-xs text-white"
-                />
+
                 <button
                   type="button"
-                  onClick={() => void handleAddSubtask()}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#1F3328] hover:bg-[#2B4738] text-xs text-white cursor-pointer"
+                  onClick={() => setInspectedId(null)}
+                  className="p-1.5 rounded-lg text-[#779384] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
+                  title="Close (Esc)"
                 >
-                  Add
+                  <X className="w-4 h-4" />
                 </button>
               </div>
+
+              {/* Modal 2-Column Body */}
+              <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
+                {/* Left Primary Content */}
+                <div className="flex-1 min-w-0 overflow-y-auto p-6 space-y-6">
+                  {/* Title */}
+                  <div>
+                    <input
+                      data-task-field="title"
+                      type="text"
+                      value={titleDraft}
+                      onChange={(e) => setTitleDraft(e.target.value)}
+                      onBlur={() => {
+                        const clean = titleDraft.trim();
+                        if (clean && clean !== inspectedTask.title) {
+                          void onSaveTask({ ...inspectedTask, title: clean });
+                        } else if (!clean) {
+                          setTitleDraft(inspectedTask.title);
+                        }
+                      }}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.currentTarget.blur();
+                        }
+                      }}
+                      className="w-full bg-transparent text-lg font-semibold text-white rounded-lg px-2 py-1 -mx-2 border border-transparent hover:border-[#21382B] focus:border-[#10B981]/60 focus:bg-[#09100C] focus:outline-none transition-colors"
+                      placeholder="Task title..."
+                    />
+                  </div>
+
+                  {/* Description */}
+                  <div>
+                    <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
+                      Description
+                    </label>
+                    <textarea
+                      data-task-field="desc"
+                      rows={5}
+                      value={descDraft}
+                      onChange={(e) => setDescDraft(e.target.value)}
+                      onBlur={() => {
+                        if (descDraft !== inspectedTask.description) {
+                          void onSaveTask({ ...inspectedTask, description: descDraft });
+                        }
+                      }}
+                      placeholder="Describe the goal, acceptance criteria, technical notes..."
+                      className="w-full rounded-lg ht-input px-3 py-2.5 text-xs text-[#DCECE3] placeholder-[#486355] leading-relaxed"
+                    />
+                  </div>
+
+                  {/* Task Attachments (Images + Audio) */}
+                  {(() => {
+                    const taskAtts = inspectedTask.attachments ?? [];
+                    const imgAtts = taskAtts.filter((a) => a.kind !== 'audio');
+                    const audioAtts = taskAtts.filter((a) => a.kind === 'audio');
+                    return (
+                      <div className="space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#617D6E]">
+                            <Paperclip className="w-3.5 h-3.5 text-[#34D399]" />
+                            Attachments ({taskAtts.length})
+                          </span>
+                          <button
+                            type="button"
+                            disabled={uploadingTaskMedia}
+                            onClick={() => taskFileInputRef.current?.click()}
+                            className="h-7 px-2.5 rounded-md bg-[#14231B] hover:bg-[#1B3126] border border-[rgba(110,231,183,0.18)] text-[11px] text-[#A7F3D0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {uploadingTaskMedia ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <ImagePlus className="w-3.5 h-3.5" />
+                            )}
+                            <span>{uploadingTaskMedia ? 'Uploading...' : 'Attach File'}</span>
+                          </button>
+                        </div>
+
+                        {attachmentError && (
+                          <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200">
+                            {attachmentError}
+                          </div>
+                        )}
+
+                        {taskAtts.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] bg-[#0A110E]/60 px-3 py-2.5 text-[11px] text-[#5D796A] text-center select-none">
+                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag &amp; drop images / audio files here.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {imgAtts.length > 0 && (
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                {imgAtts.map((att) => (
+                                  <div
+                                    key={att.id}
+                                    onClick={() =>
+                                      setLightbox({
+                                        src: att.src,
+                                        caption: `${att.name} · ${formatShortDateTime(att.createdAt)}`,
+                                      })
+                                    }
+                                    className="group relative rounded-lg overflow-hidden border border-[rgba(110,231,183,0.14)] bg-[#080E0B] aspect-video cursor-pointer"
+                                  >
+                                    <StudioImage
+                                      src={att.src}
+                                      alt={att.name || 'Task attachment'}
+                                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-150"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void removeTaskAttachment(att.id);
+                                      }}
+                                      className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                                      title="Remove attachment"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {audioAtts.length > 0 && (
+                              <div className="space-y-2">
+                                {audioAtts.map((att) => (
+                                  <div key={att.id} className="flex items-start gap-2">
+                                    <div className="flex-1 min-w-0">
+                                      <StudioAudio src={att.src} name={att.name} />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => void removeTaskAttachment(att.id)}
+                                      className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                      title="Remove audio attachment"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Subtasks Checklist */}
+                  {(() => {
+                    const doneCount = inspectedTask.subtasks.filter((s) => s.done).length;
+                    const totalCount = inspectedTask.subtasks.length;
+                    const pct = totalCount > 0 ? Math.round((doneCount / totalCount) * 100) : 0;
+                    return (
+                      <div className="space-y-2.5 pt-1 border-t border-[rgba(110,231,183,0.08)]">
+                        <div className="flex items-center justify-between">
+                          <label className="text-[11px] uppercase tracking-wider text-[#617D6E]">
+                            Subtasks ({doneCount}/{totalCount})
+                          </label>
+                          {totalCount > 0 && (
+                            <span className="text-[10.5px] font-mono text-[#6EE7B7]">{pct}%</span>
+                          )}
+                        </div>
+                        {totalCount > 0 && (
+                          <div className="h-1.5 w-full rounded-full bg-[#09100C] overflow-hidden border border-[#1A2E23]">
+                            <div
+                              className="h-full bg-[#10B981] transition-all duration-200"
+                              style={{ width: `${pct}%` }}
+                            />
+                          </div>
+                        )}
+                        <div className="space-y-1.5">
+                          {inspectedTask.subtasks.map((st) => (
+                            <div
+                              key={st.id}
+                              className="group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[#132019] text-xs"
+                            >
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSaveTask({
+                                    ...inspectedTask,
+                                    subtasks: inspectedTask.subtasks.map((x) =>
+                                      x.id === st.id ? { ...x, done: !x.done } : x
+                                    ),
+                                  })
+                                }
+                                className="flex items-center gap-2 text-left text-[#D2E6DC] cursor-pointer flex-1 min-w-0"
+                              >
+                                {st.done ? (
+                                  <CheckSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                ) : (
+                                  <Square className="w-3.5 h-3.5 text-[#5A7667] shrink-0" />
+                                )}
+                                <span className={`break-words ${st.done ? 'line-through text-[#5A7667]' : ''}`}>
+                                  {st.title}
+                                </span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  onSaveTask({
+                                    ...inspectedTask,
+                                    subtasks: inspectedTask.subtasks.filter((x) => x.id !== st.id),
+                                  })
+                                }
+                                className="opacity-0 group-hover:opacity-100 text-[#5A7667] hover:text-rose-400 cursor-pointer p-1"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="flex gap-2 pt-1">
+                          <input
+                            type="text"
+                            value={subtaskDraft}
+                            onChange={(e) => setSubtaskDraft(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                void handleAddSubtask();
+                              }
+                            }}
+                            placeholder="Add a subtask checklist item and press Enter..."
+                            className="flex-1 h-8 rounded-lg ht-input px-3 text-xs text-white placeholder-[#486355]"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => void handleAddSubtask()}
+                            disabled={!subtaskDraft.trim()}
+                            className="h-8 px-3 rounded-lg bg-[#1A2E24] hover:bg-[#234031] disabled:opacity-40 text-xs font-medium text-[#D8EDE2] cursor-pointer"
+                          >
+                            Add
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })()}
+                </div>
+
+                {/* Right Metadata Sidebar */}
+                <div className="w-full md:w-[270px] shrink-0 border-t md:border-t-0 md:border-l border-[#1C3025] bg-[#0A110E] p-5 flex flex-col justify-between gap-5 overflow-y-auto">
+                  <div className="space-y-4 text-xs">
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
+                        Board
+                      </label>
+                      <SelectDropdown
+                        value={inspectedTask.boardId || firstBoardId}
+                        options={effectiveBoards.map((b) => ({ value: b.id, label: b.name }))}
+                        onChange={(val) => {
+                          const nextBoard = effectiveBoards.find((b) => b.id === val);
+                          const nextCol = nextBoard?.columns[0]?.id ?? 'todo';
+                          void onSaveTask({
+                            ...inspectedTask,
+                            boardId: val,
+                            status: nextCol,
+                          });
+                        }}
+                        className="w-full"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
+                        Column
+                      </label>
+                      <SelectDropdown
+                        value={inspectedTask.status}
+                        options={(inspectedBoard?.columns ?? DEFAULT_BOARD_COLUMNS).map((c) => ({
+                          value: c.id,
+                          label: c.title,
+                          dotColor: c.color,
+                        }))}
+                        onChange={(val) => void onSaveTask({ ...inspectedTask, status: val })}
+                        className="w-full"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
+                        Priority
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            ['urgent', 'Urgent', 'border-rose-500/45 bg-rose-500/15 text-rose-200'],
+                            ['high', 'High', 'border-amber-500/45 bg-amber-500/15 text-amber-200'],
+                            ['medium', 'Medium', 'border-sky-500/45 bg-sky-500/15 text-sky-200'],
+                            ['low', 'Low', 'border-zinc-500/40 bg-zinc-500/15 text-zinc-200'],
+                          ] as const
+                        ).map(([pVal, pLabel, activeCls]) => {
+                          const active = inspectedTask.priority === pVal;
+                          return (
+                            <button
+                              key={pVal}
+                              type="button"
+                              onClick={() => void onSaveTask({ ...inspectedTask, priority: pVal })}
+                              className={`h-7 rounded-md border text-[11px] font-medium cursor-pointer transition-colors ${
+                                active
+                                  ? activeCls
+                                  : 'border-[#1E3227] bg-[#0F1914] text-[#7D998A] hover:text-white hover:border-[#2C4A3A]'
+                              }`}
+                            >
+                              {pLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
+                        Assignee
+                      </label>
+                      <SelectDropdown
+                        value={inspectedTask.assignee}
+                        options={assigneeOptions.map((a) => ({ value: a, label: a }))}
+                        onChange={(val) => void onSaveTask({ ...inspectedTask, assignee: val })}
+                        icon={<UserAvatar name={inspectedTask.assignee} size="xs" />}
+                        className="w-full"
+                      />
+                    </div>
+
+                    <div>
+                      <div className="flex items-center justify-between mb-1.5">
+                        <label className="text-[11px] uppercase tracking-wider text-[#617D6E]">
+                          Due Date
+                        </label>
+                        {inspectedTask.dueDate && (
+                          <button
+                            type="button"
+                            onClick={() => void onSaveTask({ ...inspectedTask, dueDate: null })}
+                            className="text-[10px] text-[#6E8A7B] hover:text-white cursor-pointer"
+                          >
+                            Clear
+                          </button>
+                        )}
+                      </div>
+                      <input
+                        type="date"
+                        value={inspectedTask.dueDate ?? ''}
+                        onChange={(e) =>
+                          void onSaveTask({ ...inspectedTask, dueDate: e.target.value || null })
+                        }
+                        className="w-full h-8 rounded-lg ht-input px-2.5 text-xs text-white"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
+                        GitHub PR Link
+                      </label>
+                      <div className="flex items-center gap-1.5">
+                        <input
+                          data-task-field="pr"
+                          type="url"
+                          value={prDraft}
+                          onChange={(e) => setPrDraft(e.target.value)}
+                          onBlur={() => {
+                            if (prDraft !== inspectedTask.githubPrUrl) {
+                              void onSaveTask({ ...inspectedTask, githubPrUrl: prDraft });
+                            }
+                          }}
+                          placeholder="https://github.com/..."
+                          className="flex-1 min-w-0 h-8 rounded-lg ht-input px-2.5 text-xs font-mono text-white placeholder-[#486355]"
+                        />
+                        {/^https?:\/\//i.test(prDraft.trim()) && (
+                          <a
+                            href={prDraft.trim()}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="h-8 w-8 rounded-lg bg-[#14231B] hover:bg-[#1C3227] border border-[#244032] text-[#8CE6BD] flex items-center justify-center shrink-0"
+                            title="Open Pull Request"
+                          >
+                            <ExternalLink className="w-3.5 h-3.5" />
+                          </a>
+                        )}
+                      </div>
+                    </div>
+
+                    {inspectedTask.trackedSeconds > 0 && (
+                      <div className="rounded-lg bg-[#0F1B15] border border-[#1E3529] px-3 py-2 flex items-center justify-between">
+                        <span className="text-[11px] text-[#6C8879]">Tracked time</span>
+                        <span className="font-mono text-xs text-[#6EE7B7]">
+                          {formatDurationShort(inspectedTask.trackedSeconds)}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Delete Task */}
+                  <div className="pt-3 border-t border-[#1A2D23]">
+                    {confirmDeleteTask ? (
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            const id = inspectedTask.id;
+                            setConfirmDeleteTask(false);
+                            setInspectedId(null);
+                            await onDeleteTask(id);
+                          }}
+                          className="flex-1 h-8 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white cursor-pointer"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteTask(false)}
+                          className="h-8 px-3 rounded-lg bg-[#192A21] hover:bg-[#21382C] text-xs text-[#CEE1D7] cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmDeleteTask(true)}
+                        className="w-full h-8 rounded-lg border border-rose-500/20 bg-rose-500/5 hover:bg-rose-500/15 text-xs font-medium text-rose-300 inline-flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        Delete Task
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
+
+      <ImageLightbox
+        src={lightbox?.src ?? null}
+        caption={lightbox?.caption}
+        onClose={() => setLightbox(null)}
+      />
     </div>
   );
 }

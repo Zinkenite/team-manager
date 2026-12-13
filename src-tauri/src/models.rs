@@ -241,6 +241,16 @@ pub struct TaskSubtask {
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct TaskAttachment {
+    pub id: String,
+    pub kind: String, // image | audio
+    pub name: String,
+    pub src: String,
+    pub created_at: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct BoardColumn {
     pub id: String,
     pub title: String,
@@ -273,6 +283,8 @@ pub struct StudioTask {
     pub estimated_hours: f64,
     pub tracked_seconds: i64,
     pub subtasks: Vec<TaskSubtask>,
+    #[serde(default)]
+    pub attachments: Vec<TaskAttachment>,
     pub github_pr_url: String,
     pub created_at: String,
 }

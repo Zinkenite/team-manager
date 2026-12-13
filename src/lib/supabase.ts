@@ -800,6 +800,7 @@ export function toStudioTask(row: Record<string, unknown>): StudioTask {
     estimatedHours: Number(row.estimated_hours ?? 0),
     trackedSeconds: Number(row.tracked_seconds ?? 0),
     subtasks: Array.isArray(row.subtasks) ? row.subtasks : [],
+    attachments: Array.isArray(row.attachments) ? row.attachments : [],
     githubPrUrl: String(row.github_pr_url ?? ''),
     createdAt: String(row.created_at),
   };
@@ -874,6 +875,7 @@ export async function pushCloudTask(
     estimated_hours: task.estimatedHours,
     tracked_seconds: task.trackedSeconds,
     subtasks: task.subtasks,
+    attachments: task.attachments ?? [],
     github_pr_url: task.githubPrUrl,
   });
   return saveChanges(client,'tasks',record(task),previous && record(previous));
