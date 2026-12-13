@@ -143,6 +143,10 @@ export function App() {
   }, [tasks]);
 
   const [bugs, setBugs] = useState<BugReport[]>([]);
+  const bugsRef = useRef<BugReport[]>([]);
+  bugsRef.current = bugs;
+  const [unreadBugCommentIds, setUnreadBugCommentIds] = useState<Set<string>>(() => new Set());
+  const activeBugIdRef = useRef<string | null>(null);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
   const chatMessagesRef = useRef<ChatMessage[]>([]);
@@ -370,7 +374,7 @@ export function App() {
   }, [waiting, outbox]);
   useEffect(() => { if (!outbox.failures.length) setReviewSync(false); }, [outbox, queueVersion]);
   const [focusItem, setFocusItem] = useState<string | null>(null);
-  useEffect(() => { setFocusItem(null); setNotifications([]); }, [outbox]);
+  useEffect(() => { setFocusItem(null); setNotifications([]); setUnreadBugCommentIds(new Set()); }, [outbox]);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const chatDepth = useRef(200);
@@ -895,18 +899,58 @@ export function App() {
             const row = payload.new as Record<string, unknown> | null;
             const rowId = row?.id ? String(row.id) : '';
             const myName = settingsRef.current.userDisplayName || '';
-            if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
-              const assignee = String(row.assignee_name ?? 'All');
-              if (isAssignedToMeOrAll(assignee, myName)) {
-                const sev = String(row.severity ?? 'bug').toUpperCase();
-                dispatchNotification(
-                  'New Bug Assigned',
-                  `[${sev}] ${String(row.title ?? 'Bug report')}`,
-                  'bug',
-                  'bugs', rowId
+              if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
+                const assignee = String(row.assignee_name ?? 'All');
+                if (isAssignedToMeOrAll(assignee, myName)) {
+                  const sev = String(row.severity ?? 'bug').toUpperCase();
+                  dispatchNotification(
+                    'New Bug Assigned',
+                    `[${sev}] ${String(row.title ?? 'Bug report')}`,
+                    'bug',
+                    'bugs', rowId
+                  );
+                }
+              } else if (
+                payload.eventType === 'UPDATE' &&
+                row &&
+                rowId &&
+                typeof bugsRef !== 'undefined' &&
+                typeof setUnreadBugCommentIds !== 'undefined' &&
+                !isRecentLocalMutation(rowId)
+              ) {
+                const prevBug = bugsRef.current.find((b) => b.id === rowId);
+                const nextBug = toBugReport(row);
+                const prevIds = new Set(
+                  (prevBug?.comments ?? []).filter((c) => !c.isAttachment).map((c) => c.id)
                 );
+                const myClean = myName.trim().toLowerCase();
+                const newComments = nextBug.comments.filter(
+                  (c) =>
+                    !c.isAttachment &&
+                    !prevIds.has(c.id) &&
+                    (!myClean || c.author.trim().toLowerCase() !== myClean)
+                );
+                if (newComments.length > 0) {
+                  if (!(sectionRef.current === 'bugs' && activeBugIdRef.current === rowId)) {
+                    setUnreadBugCommentIds((prev) => {
+                      if (prev.has(rowId)) return prev;
+                      const next = new Set(prev);
+                      next.add(rowId);
+                      return next;
+                    });
+                  }
+                  const latest = newComments[newComments.length - 1];
+                  const preview =
+                    latest.body?.trim() || (latest.imageUrl ? '[Screenshot]' : 'New comment');
+                  dispatchNotification(
+                    `${latest.author} commented on a bug`,
+                    `${nextBug.title}: ${preview}`,
+                    'bug',
+                    'bugs',
+                    rowId
+                  );
+                }
               }
-            }
             const source = payload.eventType === 'DELETE' ? payload.old : payload.new;
             if (source.team_id && source.team_id !== teamId) return;
             const id = String(source.id ?? '');
@@ -1359,6 +1403,7 @@ export function App() {
     setFeedback([]);
     setChatMessages([]);
     setUnreadChatCount(0);
+    setUnreadBugCommentIds(new Set());
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
@@ -1391,6 +1436,7 @@ export function App() {
     setFeedback([]);
     setChatMessages([]);
     setUnreadChatCount(0);
+    setUnreadBugCommentIds(new Set());
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
@@ -1762,6 +1808,19 @@ export function App() {
 
   const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
 
+  const markBugRead = useCallback((bugId: string) => {
+    setUnreadBugCommentIds((prev) => {
+      if (!prev.has(bugId)) return prev;
+      const next = new Set(prev);
+      next.delete(bugId);
+      return next;
+    });
+  }, []);
+
+  const handleSelectedBugChange = useCallback((bugId: string | null) => {
+    activeBugIdRef.current = bugId;
+  }, []);
+
   // Keep the 1 Hz desktop timer outside expensive board and chat rendering.
   const collaborationView = useMemo(() => <>
     {section === 'tasks' && (
@@ -1787,6 +1846,9 @@ export function App() {
         roster={roster}
         currentUserName={currentUserName}
         teamId={settings.teamId}
+        unreadBugIds={unreadBugCommentIds}
+        onMarkBugRead={markBugRead}
+        onSelectedBugChange={handleSelectedBugChange}
         onSaveBug={saveBug}
         onDeleteBug={removeBug}
         onOpenContextMenu={setContextMenu}
@@ -1828,7 +1890,7 @@ export function App() {
       />
     )}
   </>, [section, focusItem, settings, projects, roster, currentUserName, boards, tasks, bugs, feedback,
-    chatMessages, hasOlder, loadingOlder, recentPresence, outbox, queueVersion, syncFromTeamCloud, cloudSyncState]);
+    chatMessages, hasOlder, loadingOlder, recentPresence, outbox, queueVersion, syncFromTeamCloud, cloudSyncState, unreadBugCommentIds, markBugRead, handleSelectedBugChange]);
 
   const ensurePrimaryProject = async () => {
     if (projects.length > 0) return projects[0].id;
@@ -1981,6 +2043,7 @@ export function App() {
             counts={{
               tasks: tasks.filter((t) => t.status !== 'done').length,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
+              bugsUnread: unreadBugCommentIds.size,
               feedback: feedback.filter((f) => !f.convertedTaskId).length,
               chat: unreadChatCount,
               github: (gitStatus?.changes.length ?? 0) + (gitStatus?.behind ?? 0),

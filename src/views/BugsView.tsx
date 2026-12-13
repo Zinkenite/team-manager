@@ -33,6 +33,9 @@ interface BugsViewProps {
   roster: TeamMemberProfile[];
   currentUserName: string;
   teamId: string | null;
+  unreadBugIds?: Set<string>;
+  onMarkBugRead?: (bugId: string) => void;
+  onSelectedBugChange?: (bugId: string | null) => void;
   onSaveBug: (bug: BugReport) => Promise<void>;
   onDeleteBug: (id: string) => Promise<void>;
   onOpenContextMenu: (menu: ContextMenuState) => void;
@@ -56,6 +59,9 @@ export function BugsView({
   roster,
   currentUserName,
   teamId,
+  unreadBugIds,
+  onMarkBugRead,
+  onSelectedBugChange,
   onSaveBug,
   onDeleteBug,
   onOpenContextMenu,
@@ -110,6 +116,17 @@ export function BugsView({
   }, [bugs, filter, search]);
 
   const selected = filteredBugs.find((b) => b.id === selectedId) ?? filteredBugs[0] ?? null;
+  const selectedBugId = selected?.id ?? null;
+
+  useEffect(() => {
+    onSelectedBugChange?.(selectedBugId);
+    if (selectedBugId && unreadBugIds?.has(selectedBugId)) {
+      onMarkBugRead?.(selectedBugId);
+    }
+    return () => {
+      onSelectedBugChange?.(null);
+    };
+  }, [selectedBugId, unreadBugIds, onMarkBugRead, onSelectedBugChange]);
   const selectedAttachments = selected
     ? selected.comments.filter((c) => c.isAttachment && c.imageUrl)
     : [];
@@ -346,6 +363,7 @@ export function BugsView({
             filteredBugs.map((b) => {
               const shotCount = b.comments.filter((c) => c.imageUrl).length;
               const discCount = b.comments.filter((c) => !c.isAttachment).length;
+              const hasUnreadComment = Boolean(unreadBugIds?.has(b.id));
               return (
                 <div
                   key={b.id}
@@ -436,8 +454,18 @@ export function BugsView({
                           <ImagePlus className="w-3 h-3" /> {shotCount}
                         </span>
                       )}
-                      <span className="inline-flex items-center gap-1">
-                        <MessageSquare className="w-3 h-3" /> {discCount}
+                      <span
+                        className={`inline-flex items-center gap-1 ${
+                          hasUnreadComment ? 'text-rose-400 font-semibold' : ''
+                        }`}
+                        title={hasUnreadComment ? 'Unread bug comment' : undefined}
+                      >
+                        <MessageSquare
+                          className={`w-3 h-3 ${
+                            hasUnreadComment ? 'text-rose-400 fill-rose-400/20' : ''
+                          }`}
+                        />{' '}
+                        {discCount}
                       </span>
                     </span>
                   </div>
@@ -464,7 +492,7 @@ export function BugsView({
             );
             if (file) void attachScreenshotToBug(file);
           }}
-          className={`lg:col-span-3 rounded-xl ht-panel p-4 flex flex-col justify-between h-full min-h-0 overflow-y-auto transition-colors ${
+          className={`lg:col-span-3 rounded-xl ht-panel p-4 flex flex-col h-full min-h-0 overflow-hidden transition-colors ${
             dragOverBug ? 'ring-2 ring-emerald-400/50 bg-[#12221A]' : ''
           }`}
         >
@@ -481,8 +509,8 @@ export function BugsView({
           />
 
           {selected ? (
-            <div className="space-y-4">
-              <div className="flex items-start justify-between gap-3 flex-wrap">
+            <div className="flex-1 min-h-0 flex flex-col gap-3.5">
+              <div className="flex items-start justify-between gap-3 flex-wrap shrink-0">
                 <div className="flex-1 min-w-0">
                   <div className="flex items-center gap-2 flex-wrap">
                     <button
@@ -568,13 +596,13 @@ export function BugsView({
               </div>
 
               {/* Description */}
-              <div>
+              <div className="shrink-0">
                 <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
                   Description
                 </label>
                 <textarea
                   key={selected.id + '-desc'}
-                  rows={4}
+                  rows={3}
                   defaultValue={selected.description}
                   onBlur={(e) => {
                     if (e.target.value !== selected.description) {
@@ -587,7 +615,7 @@ export function BugsView({
               </div>
 
               {/* Screenshots Gallery */}
-              <div className="space-y-2">
+              <div className="space-y-2 shrink-0">
                 <div className="flex items-center justify-between">
                   <span className="text-[11px] uppercase tracking-wider text-[#617D6E]">
                     Screenshots ({selectedAttachments.length})
@@ -608,7 +636,7 @@ export function BugsView({
                 </div>
 
                 {selectedAttachments.length > 0 ? (
-                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-40 overflow-y-auto pr-1">
                     {selectedAttachments.map((att) => (
                       <div
                         key={att.id}
@@ -646,11 +674,11 @@ export function BugsView({
               </div>
 
               {/* Thread */}
-              <div className="space-y-2.5 pt-2 border-t border-[rgba(110,231,183,0.09)]">
-                <div className="text-xs font-semibold text-[#BDD5C8]">
+              <div className="flex-1 min-h-0 flex flex-col gap-2.5 pt-2.5 border-t border-[rgba(110,231,183,0.09)]">
+                <div className="text-xs font-semibold text-[#BDD5C8] shrink-0">
                   Discussion ({selectedDiscussion.length})
                 </div>
-                <div className="space-y-2 max-h-44 overflow-y-auto">
+                <div className="flex-1 min-h-[140px] space-y-2 overflow-y-auto pr-1">
                   {selectedDiscussion.map((c) => (
                     <div
                       key={c.id}
@@ -682,7 +710,7 @@ export function BugsView({
                 </div>
 
                 {pendingCommentImg && (
-                  <div className="relative inline-block">
+                  <div className="relative inline-block shrink-0 self-start">
                     <StudioImage
                       src={pendingCommentImg}
                       alt="Pending attachment"
@@ -701,7 +729,7 @@ export function BugsView({
                 <form
                   data-comment-composer="true"
                   onSubmit={handleAddComment}
-                  className="flex gap-2"
+                  className="flex gap-2 shrink-0"
                 >
                   <input
                     type="text"
