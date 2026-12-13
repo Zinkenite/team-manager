@@ -33,6 +33,8 @@ interface SidebarProps {
   onStopManual: () => void;
   onTogglePause: () => void;
   settings: AppSettings;
+  pending: number;
+  failed: number;
   cloudSyncState?: CloudSyncState;
   onCloudSyncAction?: () => void;
   counts: {
@@ -58,7 +60,6 @@ const NAV_GROUPS: Array<{
     label: 'Studio',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'tracker', label: 'Live Tracker', icon: Timer },
       { id: 'chat', label: 'Chat', icon: MessageSquare, badgeKey: 'chat' },
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },
@@ -86,7 +87,7 @@ export function Sidebar({
   onStopManual,
   onTogglePause,
   settings,
-  cloudSyncState = 'offline',
+  pending, failed, cloudSyncState = 'offline',
   onCloudSyncAction,
   counts,
   onOpenContextMenu,
@@ -317,10 +318,16 @@ export function Sidebar({
               <CloudOff className="w-3 h-3" />
               Sign in
             </button>
-          ) : status.unsyncedCount > 0 ? (
-            <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#22382C] text-[#A9C4B6] shrink-0">
-              {status.unsyncedCount} queued
-            </span>
+          ) : failed > 0 ? (
+            <button type="button" onClick={onCloudSyncAction} title="Review failed changes"
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-rose-300 bg-rose-500/10">
+              Review ({failed})
+            </button>
+          ) : pending + status.unsyncedCount > 0 ? (
+            <button type="button" onClick={onCloudSyncAction} title="Changes waiting to sync · click to retry"
+              className="shrink-0 rounded px-1.5 py-0.5 text-[11px] text-amber-200/80 bg-amber-500/10">
+              {pending + status.unsyncedCount} queued
+            </button>
           ) : isSyncedCloud && cloudSyncState === 'live' ? (
             <button
               type="button"

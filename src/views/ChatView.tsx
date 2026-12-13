@@ -2,6 +2,7 @@ import { StudioImage } from '../components/StudioImage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  Clock3,
   AtSign,
   Check,
   Copy,
@@ -24,6 +25,7 @@ import { extractImageFromClipboard, uploadStudioImage } from '../lib/media';
 
 interface ChatViewProps {
   focusItem?: string | null;
+  retryMessage: (id: string) => void;
   delivery: (id: string) => string;
   projectName: string;
   teamId: string | null;
@@ -151,7 +153,7 @@ function renderRichMessage(
 }
 
 export function ChatView({
-  focusItem, delivery,
+  focusItem, delivery, retryMessage,
   projectName,
   teamId,
   messages,
@@ -461,14 +463,12 @@ export function ChatView({
                   5 * 60 * 1000 &&
                 msg.id !== firstUnreadId;
               const isMine = Boolean(currentUserId && msg.userId === currentUserId);
+              const deliveryState = isMine ? delivery(msg.id) : null;
               const isEditing = editingId === msg.id;
               const mentionsMe = !isMine && isMentionedInMessage(msg.body, currentUserName);
 
               return (
                 <div key={msg.id} id={'chat-' + msg.id} className={focusItem === msg.id ? 'bg-emerald-800/20' : ''}>
-                  {isMine && <span className="ml-12 text-[11px] text-emerald-200/80">
-                    {delivery(msg.id) === 'pending' ? 'Sending…' : delivery(msg.id) === 'failed' ? 'Failed · review above' : 'Sent'}
-                  </span>}
                   {firstUnreadId === msg.id && (
                     <div className="flex items-center gap-2 my-2">
                       <div className="flex-1 h-px bg-emerald-400/40" />
@@ -611,6 +611,16 @@ export function ChatView({
                                 void navigator.clipboard.writeText(code);
                                 onToast('Copied code block');
                               }
+                            )}
+                            {deliveryState === 'pending' && (
+                              <span className="delivery-clock inline-flex align-middle ml-1.5 text-[#8CA69A]" title="Waiting to send" role="status" aria-label="Waiting to send">
+                                <Clock3 size={12} />
+                              </span>
+                            )}
+                            {deliveryState === 'failed' && (
+                              <button type="button" className="ml-2 text-[11px] text-rose-300 hover:underline" onClick={() => retryMessage(msg.id)}>
+                                Failed · Retry
+                              </button>
                             )}
                             {msg.editedAt && (
                               <span className="text-[10px] text-[#5B7768] ml-1.5">(edited)</span>

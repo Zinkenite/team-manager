@@ -1,3 +1,4 @@
+import { Modal } from './components/Modal';
 import { lazy, Suspense, useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TeamOutbox, chatOrder, mergeRow } from './lib/teamSync';
 import { listen } from '@tauri-apps/api/event';
@@ -336,6 +337,16 @@ export function App() {
     sb.url, sb.anonKey, settings.userId ?? '', settings.teamId ?? '', showToast, touch
   ), [sb.url, sb.anonKey, settings.userId, settings.teamId, showToast, touch]);
   const queueVersion = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
+  const [reviewSync, setReviewSync] = useState(false);
+  const [slowQueue, setSlowQueue] = useState(false);
+  const waiting = outbox.pending > 0;
+  useEffect(() => {
+    setSlowQueue(false);
+    if (!waiting) return;
+    const timer = setTimeout(() => setSlowQueue(true), 800);
+    return () => clearTimeout(timer);
+  }, [waiting, outbox]);
+  useEffect(() => { if (!outbox.failures.length) setReviewSync(false); }, [outbox, queueVersion]);
   const [focusItem, setFocusItem] = useState<string | null>(null);
   useEffect(() => { setFocusItem(null); setNotifications([]); }, [outbox]);
   const [hasOlder, setHasOlder] = useState(false);
@@ -1602,7 +1613,7 @@ export function App() {
     )}
 
     {section === 'chat' && (
-      <ChatView focusItem={focusItem} delivery={id => outbox.state(id)}
+      <ChatView retryMessage={id => outbox.retryFailed(id)} focusItem={focusItem} delivery={id => outbox.state(id)}
         projectName={settings.teamName || 'Team'}
         teamId={settings.teamId}
         key={settings.teamId}
@@ -1759,10 +1770,14 @@ export function App() {
             onStopManual={() => void handleStopManualSession()}
             onTogglePause={handleTogglePause}
             settings={settings}
+            pending={slowQueue ? outbox.pending : 0}
+            failed={outbox.failures.length}
             cloudSyncState={cloudSyncState}
             onCloudSyncAction={() => {
               if (cloudSyncState === 'auth_expired') {
                 void handleResignIn();
+              } else if (outbox.failures.length) {
+                setReviewSync(true);
               } else {
                 void handleSyncNow();
               }
@@ -1778,17 +1793,16 @@ export function App() {
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-            {!!outbox.pending && <div role="status" className="px-4 py-1 text-xs bg-amber-900/30 text-amber-200">
-              {outbox.pending} pending · <button onClick={handleSyncNow}>Sync now</button>
-            </div>}
-            {outbox.failures.length > 0 && <div className="max-h-28 overflow-auto text-xs bg-rose-950 p-2 text-rose-100">
+            <Modal open={reviewSync && outbox.failures.length > 0} title="Changes that couldn’t sync" onClose={() => setReviewSync(false)}>
+              <div className="space-y-3 text-xs text-[#BDD5C8]">
               {outbox.failures.map((failure,i) => <div key={i} className="flex items-center gap-3">
                 <span className="flex-1">{failure.table} · {failure.error}</span>
                 <button onClick={() => void navigator.clipboard.writeText(failure.draft)}>Copy draft</button>
                 <button onClick={() => outbox.retryFailed(failure.id)}>Retry</button>
                 <button onClick={() => outbox.retryFailed(failure.id,true)}>Discard</button>
               </div>)}
-            </div>}
+              </div>
+            </Modal>
             {cloudSyncState === 'auth_expired' && (
               <div className="shrink-0 bg-rose-500/15 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between gap-3 text-xs">
                 <span className="text-rose-200">
