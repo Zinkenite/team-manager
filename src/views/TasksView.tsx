@@ -36,11 +36,18 @@ import { InlineEditableText } from '../components/InlineEditableText';
 import { SelectDropdown } from '../components/SelectDropdown';
 import { UserAvatar } from '../components/UserAvatar';
 import { ImageLightbox } from '../components/ImageLightbox';
-import { StudioAudio, StudioImage } from '../components/StudioImage';
+import { StudioAudio, StudioFile, StudioImage } from '../components/StudioImage';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
 import { formatDurationShort, formatShortDateTime } from '../lib/format';
-import { isAudioFile, isImageFile, uploadStudioAudio, uploadStudioImage } from '../lib/media';
+import {
+  isAudioFile,
+  isBlendFile,
+  isImageFile,
+  uploadStudioAudio,
+  uploadStudioFile,
+  uploadStudioImage,
+} from '../lib/media';
 
 interface TasksViewProps {
   focusItem?: string | null;
@@ -433,7 +440,7 @@ export function TasksView({
 
   const attachFilesToTask = async (files: File[]) => {
     if (!inspectedTask || files.length === 0 || uploadingTaskMedia) return;
-    const valid = files.filter((f) => isImageFile(f) || isAudioFile(f));
+    const valid = files.filter((f) => isImageFile(f) || isAudioFile(f) || isBlendFile(f));
     if (valid.length === 0) return;
     setUploadingTaskMedia(true);
     setAttachmentError(null);
@@ -446,6 +453,15 @@ export function TasksView({
             id: crypto.randomUUID(),
             kind: 'audio',
             name: file.name || 'Audio clip',
+            src,
+            createdAt: new Date().toISOString(),
+          });
+        } else if (isBlendFile(file)) {
+          const src = await uploadStudioFile(file, teamId, 'tasks');
+          uploaded.push({
+            id: crypto.randomUUID(),
+            kind: 'file',
+            name: file.name || 'scene.blend',
             src,
             createdAt: new Date().toISOString(),
           });
@@ -1162,7 +1178,7 @@ export function TasksView({
               <input
                 ref={taskFileInputRef}
                 type="file"
-                accept="image/*,audio/*"
+                accept="image/*,audio/*,.blend"
                 multiple
                 className="hidden"
                 onChange={(e) => {
@@ -1259,11 +1275,12 @@ export function TasksView({
                     />
                   </div>
 
-                  {/* Task Attachments (Images + Audio) */}
+                  {/* Task Attachments (Images, Audio & .blend) */}
                   {(() => {
                     const taskAtts = inspectedTask.attachments ?? [];
-                    const imgAtts = taskAtts.filter((a) => a.kind !== 'audio');
+                    const imgAtts = taskAtts.filter((a) => a.kind === 'image');
                     const audioAtts = taskAtts.filter((a) => a.kind === 'audio');
+                    const fileAtts = taskAtts.filter((a) => a.kind === 'file');
                     return (
                       <div className="space-y-2.5">
                         <div className="flex items-center justify-between gap-2">
@@ -1294,7 +1311,7 @@ export function TasksView({
 
                         {taskAtts.length === 0 ? (
                           <div className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] bg-[#0A110E]/60 px-3 py-2.5 text-[11px] text-[#5D796A] text-center select-none">
-                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag &amp; drop images / audio files here.
+                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag &amp; drop images, audio, or <span className="font-mono text-orange-300">.blend</span> files here.
                           </div>
                         ) : (
                           <div className="space-y-2.5">
@@ -1344,6 +1361,26 @@ export function TasksView({
                                       onClick={() => void removeTaskAttachment(att.id)}
                                       className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                                       title="Remove audio attachment"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {fileAtts.length > 0 && (
+                              <div className="space-y-2">
+                                {fileAtts.map((att) => (
+                                  <div key={att.id} className="flex items-start gap-2">
+                                    <div className="flex-1 min-w-0">
+                                      <StudioFile src={att.src} name={att.name} />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => void removeTaskAttachment(att.id)}
+                                      className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                      title="Remove file attachment"
                                     >
                                       <Trash2 className="w-3.5 h-3.5" />
                                     </button>

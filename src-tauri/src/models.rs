@@ -243,7 +243,7 @@ pub struct TaskSubtask {
 #[serde(rename_all = "camelCase")]
 pub struct TaskAttachment {
     pub id: String,
-    pub kind: String, // image | audio
+    pub kind: String, // image | audio | file
     pub name: String,
     pub src: String,
     pub created_at: String,

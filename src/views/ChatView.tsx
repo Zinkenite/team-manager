@@ -1,7 +1,8 @@
-import { StudioAudio, StudioImage } from '../components/StudioImage';
+import { StudioAudio, StudioFile, StudioImage } from '../components/StudioImage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
+  Box,
   Clock3,
   AtSign,
   Check,
@@ -10,12 +11,14 @@ import {
   Copy,
   Folder,
   FolderOpen,
+  GitCommitHorizontal,
   Hash,
   Loader2,
   MessageSquare,
   Paperclip,
   Pencil,
   Send,
+  ThumbsUp,
   Trash2,
   Volume2,
   X,
@@ -29,20 +32,22 @@ import { isMentionedInMessage } from '../lib/notifications';
 import {
   extractImagesFromClipboard,
   isAudioFile,
+  isBlendFile,
   isImageFile,
   uploadStudioAudio,
+  uploadStudioFile,
   uploadStudioImage,
 } from '../lib/media';
 
 interface PendingAttachment {
   id: string;
-  kind: 'image' | 'audio';
+  kind: 'image' | 'audio' | 'file';
   src: string;
   name: string;
 }
 
 interface ParsedFolderItem {
-  kind: 'image' | 'audio';
+  kind: 'image' | 'audio' | 'file';
   name: string;
   src: string;
 }
@@ -60,6 +65,11 @@ function parseFolderItems(inner: string): ParsedFolderItem[] {
     const audioMatch = trimmed.match(/^\[audio:([^\]]*)\]\(([^)]+)\)$/);
     if (audioMatch) {
       items.push({ kind: 'audio', name: audioMatch[1] || 'audio', src: audioMatch[2] });
+      continue;
+    }
+    const fileMatch = trimmed.match(/^\[file:([^\]]*)\]\(([^)]+)\)$/);
+    if (fileMatch) {
+      items.push({ kind: 'file', name: fileMatch[1] || 'file', src: fileMatch[2] });
     }
   }
   return items;
@@ -77,9 +87,11 @@ function ChatFolderCard({
   const [expanded, setExpanded] = useState(false);
   const imgCount = items.filter((i) => i.kind === 'image').length;
   const audioCount = items.filter((i) => i.kind === 'audio').length;
+  const fileCount = items.filter((i) => i.kind === 'file').length;
   const summaryParts = [
     imgCount > 0 ? `${imgCount} image${imgCount === 1 ? '' : 's'}` : '',
     audioCount > 0 ? `${audioCount} audio` : '',
+    fileCount > 0 ? `${fileCount} file${fileCount === 1 ? '' : 's'}` : '',
   ].filter(Boolean);
 
   return (
@@ -128,7 +140,7 @@ function ChatFolderCard({
                   className="w-full h-full object-cover"
                 />
               </div>
-            ) : (
+            ) : item.kind === 'audio' ? (
               <div
                 key={`thumb-${idx}`}
                 title={item.name}
@@ -137,12 +149,25 @@ function ChatFolderCard({
                 <Volume2 className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
                 <span className="text-[11px] text-[#CFE8DC] truncate">{item.name}</span>
               </div>
+            ) : (
+              <div
+                key={`thumb-${idx}`}
+                title={item.name}
+                className="h-12 max-w-[170px] px-2.5 rounded-md border border-[#2A4D3C] bg-[#0A130F] flex items-center gap-1.5 shrink-0"
+              >
+                <Box
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    item.name.toLowerCase().endsWith('.blend') ? 'text-orange-400' : 'text-[#34D399]'
+                  }`}
+                />
+                <span className="text-[11px] text-[#CFE8DC] truncate">{item.name}</span>
+              </div>
             )
           )}
         </div>
       </button>
 
-      {/* Expanded Full-Size Images & Playable Audio Clips */}
+      {/* Expanded Full-Size Images, Playable Audio Clips & Files */}
       {expanded && (
         <div className="p-3 border-t border-[#1C3227] space-y-2.5 bg-[#09120E]">
           {imgCount > 0 && (
@@ -173,6 +198,15 @@ function ChatFolderCard({
                 ))}
             </div>
           )}
+          {fileCount > 0 && (
+            <div className="space-y-2">
+              {items
+                .filter((i) => i.kind === 'file')
+                .map((f, idx) => (
+                  <StudioFile key={`exp-file-${idx}`} src={f.src} name={f.name} />
+                ))}
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -196,6 +230,7 @@ interface ChatViewProps {
   onSendMessage: (body: string) => Promise<void>;
   onEditMessage: (id: string, body: string) => Promise<void>;
   onDeleteMessage: (id: string) => Promise<void>;
+  onToggleReaction: (id: string, emoji?: string) => Promise<void>;
   onOpenContextMenu: (menu: ContextMenuState) => void;
   onToast: (msg: string) => void;
 }
@@ -255,9 +290,42 @@ function renderRichMessage(
   onOpenImage: (src: string, caption?: string) => void,
   onCopyCode: (code: string) => void
 ) {
-  // Split fenced ```code``` blocks and :::folder[...] ... ::: bundles first
-  const blocks = body.split(/(```[\s\S]*?```|:::folder\[[^\]]+\]\r?\n[\s\S]*?\r?\n:::)/g);
+  // Split fenced ```code``` blocks, :::folder[...] ... :::, and :::commit[...] ... ::: bundles first
+  const blocks = body.split(
+    /(```[\s\S]*?```|:::folder\[[^\]]+\]\r?\n[\s\S]*?\r?\n:::|:::commit\[[^\]]+\]\r?\n[\s\S]*?\r?\n:::)/g
+  );
   return blocks.map((block, bIdx) => {
+    const commitMatch = block.match(/^:::commit\[([^|\]]+)\|([^|\]]+)\|([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::$/);
+    if (commitMatch) {
+      const [, shortHash, branch, author, subject] = commitMatch;
+      return (
+        <div
+          key={`cmt-${bIdx}`}
+          className="my-1 rounded-xl bg-[#0B1712] border border-[#234433] px-3 py-2 max-w-xl flex items-start gap-2.5"
+        >
+          <div className="w-7 h-7 rounded-lg bg-[#12281E] border border-[#27513D] flex items-center justify-center shrink-0 mt-0.5">
+            <GitCommitHorizontal className="w-3.5 h-3.5 text-[#34D399]" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center flex-wrap gap-1.5 text-[10.5px]">
+              <span className="font-mono font-semibold px-1.5 py-0.2 rounded bg-[#142B20] border border-[#295540] text-[#6EE7B7]">
+                {shortHash}
+              </span>
+              <span className="font-mono px-1.5 py-0.2 rounded bg-[#0F2027] border border-sky-500/30 text-sky-300">
+                {branch}
+              </span>
+              <span className="text-[#789787]">
+                committed by <span className="text-[#D2E8DD] font-medium">{author}</span>
+              </span>
+            </div>
+            <div className="text-[12.5px] text-[#ECF7F1] font-medium mt-1 break-words">
+              {subject.trim()}
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     const folderMatch = block.match(/^:::folder\[([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::$/);
     if (folderMatch) {
       const folderTitle = folderMatch[1].trim() || 'Attachments';
@@ -301,8 +369,10 @@ function renderRichMessage(
       );
     }
 
-    // Split embedded markdown images ![alt](src) and audio [audio:name](src)
-    const mediaParts = block.split(/(!\[[^\]]*\]\([^)]+\)|\[audio:[^\]]*\]\([^)]+\))/g);
+    // Split embedded markdown images ![alt](src), audio [audio:name](src), and files [file:name](src)
+    const mediaParts = block.split(
+      /(!\[[^\]]*\]\([^)]+\)|\[audio:[^\]]*\]\([^)]+\)|\[file:[^\]]*\]\([^)]+\))/g
+    );
     return mediaParts.map((part, pIdx) => {
       const imgMatch = part.match(/^!\[([^\]]*)\]\(([^)]+)\)$/);
       if (imgMatch) {
@@ -327,6 +397,15 @@ function renderRichMessage(
           </div>
         );
       }
+      const fileMatch = part.match(/^\[file:([^\]]*)\]\(([^)]+)\)$/);
+      if (fileMatch) {
+        const [, name, src] = fileMatch;
+        return (
+          <div key={`file-${bIdx}-${pIdx}`} className="my-1.5">
+            <StudioFile src={src} name={name || undefined} />
+          </div>
+        );
+      }
       if (!part) return null;
       return <span key={`txt-${bIdx}-${pIdx}`}>{renderInlineText(part, myName, `${bIdx}-${pIdx}`)}</span>;
     });
@@ -346,6 +425,7 @@ export function ChatView({
   onSendMessage,
   onEditMessage,
   onDeleteMessage,
+  onToggleReaction,
   onOpenContextMenu,
   onToast,
 }: ChatViewProps) {
@@ -500,9 +580,13 @@ export function ChatView({
   };
 
   const handleAttachFiles = async (rawFiles: File[]) => {
-    const supported = rawFiles.filter((f) => isImageFile(f) || isAudioFile(f));
+    const supported = rawFiles.filter(
+      (f) => isImageFile(f) || isAudioFile(f) || isBlendFile(f)
+    );
     if (supported.length === 0) {
-      onToast('Supported attachments: images and audio files (.mp3, .wav, .ogg, .flac, .m4a).');
+      onToast(
+        'Supported attachments: images, audio (.mp3, .wav, .ogg, .flac, .m4a), and .blend files.'
+      );
       return;
     }
     setUploadingFiles(true);
@@ -510,14 +594,20 @@ export function ChatView({
       const uploaded: PendingAttachment[] = [];
       for (const file of supported) {
         const audio = isAudioFile(file);
+        const blend = !audio && isBlendFile(file);
+        const kind: PendingAttachment['kind'] = audio ? 'audio' : blend ? 'file' : 'image';
         const src = audio
           ? await uploadStudioAudio(file, teamId, 'chat')
-          : await uploadStudioImage(file, teamId, 'chat');
+          : blend
+            ? await uploadStudioFile(file, teamId, 'chat')
+            : await uploadStudioImage(file, teamId, 'chat');
         uploaded.push({
           id: crypto.randomUUID(),
-          kind: audio ? 'audio' : 'image',
+          kind,
           src,
-          name: (file.name || (audio ? 'audio' : 'image')).replace(/[\[\]()\r\n]+/g, ' ').trim(),
+          name: (file.name || (audio ? 'audio' : blend ? 'scene.blend' : 'image'))
+            .replace(/[\[\]()\r\n]+/g, ' ')
+            .trim(),
         });
       }
       setPendingAttachments((prev) => [...prev, ...uploaded]);
@@ -528,25 +618,25 @@ export function ChatView({
     }
   };
 
+  const formatAttachmentToken = (att: PendingAttachment) =>
+    att.kind === 'audio'
+      ? `[audio:${att.name}](${att.src})`
+      : att.kind === 'file'
+        ? `[file:${att.name}](${att.src})`
+        : `![${att.name}](${att.src})`;
+
   const handleSend = async () => {
     const clean = draft.trim();
     if ((!clean && pendingAttachments.length === 0) || sending) return;
 
     let finalBody = clean;
     if (pendingAttachments.length === 1) {
-      const att = pendingAttachments[0];
-      const token =
-        att.kind === 'audio' ? `[audio:${att.name}](${att.src})` : `![${att.name}](${att.src})`;
-      finalBody = [clean, token].filter(Boolean).join('\n');
+      finalBody = [clean, formatAttachmentToken(pendingAttachments[0])].filter(Boolean).join('\n');
     } else if (pendingAttachments.length > 1) {
       const folderTitle = (clean || `Attachments (${pendingAttachments.length} files)`)
         .replace(/[\r\n\]]+/g, ' ')
         .trim();
-      const lines = pendingAttachments
-        .map((att) =>
-          att.kind === 'audio' ? `[audio:${att.name}](${att.src})` : `![${att.name}](${att.src})`
-        )
-        .join('\n');
+      const lines = pendingAttachments.map(formatAttachmentToken).join('\n');
       finalBody = `:::folder[${folderTitle}]\n${lines}\n:::`;
     }
 
@@ -595,7 +685,7 @@ export function ChatView({
         ref={fileInputRef}
         type="file"
         multiple
-        accept="image/*,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus"
+        accept="image/*,audio/*,.mp3,.wav,.ogg,.flac,.m4a,.aac,.opus,.blend"
         className="hidden"
         onChange={(e) => {
           const files = e.target.files ? Array.from(e.target.files) : [];
@@ -844,44 +934,102 @@ export function ChatView({
                             )}
                           </div>
                         )}
+
+                        {!isEditing && (msg.reactions?.length ?? 0) > 0 && (() => {
+                          const byEmoji = new Map<string, { userId: string; userName: string }[]>();
+                          for (const r of msg.reactions ?? []) {
+                            const list = byEmoji.get(r.emoji) ?? [];
+                            list.push({ userId: r.userId, userName: r.userName });
+                            byEmoji.set(r.emoji, list);
+                          }
+                          return (
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              {Array.from(byEmoji.entries()).map(([emoji, reactors]) => {
+                                const mine = Boolean(
+                                  currentUserId && reactors.some((r) => r.userId === currentUserId)
+                                );
+                                return (
+                                  <button
+                                    key={emoji}
+                                    type="button"
+                                    onClick={() => void onToggleReaction(msg.id, emoji)}
+                                    title={reactors.map((r) => r.userName).join(', ')}
+                                    className={`inline-flex items-center gap-1 h-5 px-2 rounded-full text-[11px] font-mono border cursor-pointer transition-colors ${
+                                      mine
+                                        ? 'bg-[#122D21] border-[#2E7D57] text-[#8CE6BD]'
+                                        : 'bg-[#0F1A14] border-[#21362B] text-[#9EB9AA] hover:border-[#2E5440] hover:text-white'
+                                    }`}
+                                  >
+                                    <span>{emoji}</span>
+                                    <span>{reactors.length}</span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          );
+                        })()}
                       </div>
 
-                      {/* Hover Edit / Delete controls for own messages */}
-                      {isMine && !isEditing && (
-                        <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 shrink-0 bg-[#111C16] border border-[rgba(110,231,183,0.16)] rounded-md px-1 py-0.5 shadow-lg">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setEditingId(msg.id);
-                              setEditDraft(msg.body);
-                              setConfirmDeleteId(null);
-                            }}
-                            className="p-1 rounded text-[#7F9B8C] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
-                          >
-                            <Pencil className="w-3 h-3" />
-                          </button>
-                          {confirmDeleteId === msg.id ? (
+                      {/* Hover Reaction & Message Controls */}
+                      {!isEditing && (() => {
+                        const thumbsReacted = Boolean(
+                          currentUserId &&
+                            (msg.reactions ?? []).some(
+                              (r) => r.emoji === '👍' && r.userId === currentUserId
+                            )
+                        );
+                        return (
+                          <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 shrink-0 bg-[#111C16] border border-[rgba(110,231,183,0.16)] rounded-md px-1 py-0.5 shadow-lg">
                             <button
                               type="button"
-                              onClick={() => {
-                                setConfirmDeleteId(null);
-                                void onDeleteMessage(msg.id);
-                              }}
-                              className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-[10px] font-medium text-white cursor-pointer"
+                              title="React 👍"
+                              onClick={() => void onToggleReaction(msg.id, '👍')}
+                              className={`p-1 rounded transition-colors cursor-pointer ${
+                                thumbsReacted
+                                  ? 'text-[#34D399] bg-[#163426]'
+                                  : 'text-[#7F9B8C] hover:text-[#6EE7B7] hover:bg-[#1B2D24]'
+                              }`}
                             >
-                              Delete?
+                              <ThumbsUp className="w-3 h-3" />
                             </button>
-                          ) : (
-                            <button
-                              type="button"
-                              onClick={() => setConfirmDeleteId(msg.id)}
-                              className="p-1 rounded text-[#7F9B8C] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
-                            >
-                              <Trash2 className="w-3 h-3" />
-                            </button>
-                          )}
-                        </div>
-                      )}
+                            {isMine && (
+                              <>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    setEditingId(msg.id);
+                                    setEditDraft(msg.body);
+                                    setConfirmDeleteId(null);
+                                  }}
+                                  className="p-1 rounded text-[#7F9B8C] hover:text-white hover:bg-[#1B2D24] cursor-pointer"
+                                >
+                                  <Pencil className="w-3 h-3" />
+                                </button>
+                                {confirmDeleteId === msg.id ? (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setConfirmDeleteId(null);
+                                      void onDeleteMessage(msg.id);
+                                    }}
+                                    className="px-1.5 py-0.5 rounded bg-rose-600 hover:bg-rose-500 text-[10px] font-medium text-white cursor-pointer"
+                                  >
+                                    Delete?
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(msg.id)}
+                                    className="p-1 rounded text-[#7F9B8C] hover:text-rose-400 hover:bg-rose-500/15 cursor-pointer"
+                                  >
+                                    <Trash2 className="w-3 h-3" />
+                                  </button>
+                                )}
+                              </>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   </div>
                 </div>
@@ -971,7 +1119,7 @@ export function ChatView({
                           className="w-full h-full object-cover"
                         />
                       </div>
-                    ) : (
+                    ) : att.kind === 'audio' ? (
                       <div className="h-14 w-44 rounded-md border border-emerald-400/35 bg-[#070B09] px-2.5 flex items-center gap-2">
                         <Volume2 className="w-4 h-4 text-[#34D399] shrink-0" />
                         <div className="min-w-0">
@@ -979,6 +1127,18 @@ export function ChatView({
                             {att.name}
                           </div>
                           <div className="text-[9.5px] font-mono text-[#6EE7B7]">AUDIO</div>
+                        </div>
+                      </div>
+                    ) : (
+                      <div className="h-14 w-44 rounded-md border border-orange-400/35 bg-[#070B09] px-2.5 flex items-center gap-2">
+                        <Box className="w-4 h-4 text-orange-400 shrink-0" />
+                        <div className="min-w-0">
+                          <div className="text-[11px] text-[#E2F1E9] font-medium truncate">
+                            {att.name}
+                          </div>
+                          <div className="text-[9.5px] font-mono text-orange-300">
+                            {att.name.toLowerCase().endsWith('.blend') ? '.BLEND' : 'FILE'}
+                          </div>
                         </div>
                       </div>
                     )}
@@ -1001,8 +1161,8 @@ export function ChatView({
           <div className="rounded-xl ht-bar px-2.5 py-2 flex items-end gap-1.5">
             <button
               type="button"
-              aria-label={uploadingFiles ? 'Uploading attachments' : 'Attach images or audio'}
-              title="Attach images or audio files"
+              aria-label={uploadingFiles ? 'Uploading attachments' : 'Attach images, audio, or .blend files'}
+              title="Attach images, audio, or .blend files"
               disabled={uploadingFiles}
               onClick={() => fileInputRef.current?.click()}
               className="p-1.5 rounded-md text-[#6E8A7B] hover:text-[#34D399] hover:bg-[#17261E] transition-colors cursor-pointer shrink-0 disabled:opacity-40"
@@ -1073,7 +1233,7 @@ export function ChatView({
                   void handleSend();
                 }
               }}
-              placeholder={`Message #${projectName || 'team'} · Drop images/audio · Ctrl+V · \`\`\` code`}
+              placeholder={`Message #${projectName || 'team'} · Drop images, audio, or .blend · Ctrl+V · \`\`\` code`}
               className="flex-1 bg-transparent text-xs text-white placeholder-[#547061] resize-none max-h-28 py-1.5 leading-snug"
             />
             <button

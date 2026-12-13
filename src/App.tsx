@@ -44,6 +44,7 @@ import {
   fetchUserProjects,
   getSupabaseClient,
   resolveSupabaseConfig,
+  toggleCloudChatReaction,
   updateCloudProfile,
 } from './lib/supabase';
 import type {
@@ -67,6 +68,15 @@ import type {
   TrackerStatus,
   UserProjectMembership,
 } from './types';
+
+async function commitMessageId(teamId: string, hash: string): Promise<string> {
+  const bytes = new TextEncoder().encode(`commit:${teamId}:${hash}`);
+  const digest = new Uint8Array(await crypto.subtle.digest('SHA-256', bytes));
+  digest[6] = (digest[6] & 0x0f) | 0x40;
+  digest[8] = (digest[8] & 0x3f) | 0x80;
+  const hex = Array.from(digest.slice(0, 16), (b) => b.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20, 32)}`;
+}
 
 const DEFAULT_STATUS: TrackerStatus = {
   state: 'inactive',
@@ -135,6 +145,8 @@ export function App() {
   const [bugs, setBugs] = useState<BugReport[]>([]);
   const [feedback, setFeedback] = useState<FeedbackItem[]>([]);
   const [chatMessages, setChatMessages] = useState<ChatMessage[]>([]);
+  const chatMessagesRef = useRef<ChatMessage[]>([]);
+  chatMessagesRef.current = chatMessages;
   const [unreadChatCount, setUnreadChatCount] = useState(0);
   const [notifications, setNotifications] = useState<AppNotification[]>([]);
   const recentLocalMutationsRef = useRef<Map<string, number>>(new Map());
@@ -154,6 +166,7 @@ export function App() {
   const [gitLoading, setGitLoading] = useState(false);
   const [gitError, setGitError] = useState<string | null>(null);
   const lastKnownBehindRef = useRef<number | null>(null);
+  const seenCommitHashesRef = useRef<Set<string> | null>(null);
 
   // UX polish: Command Palette, Context Menu, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -928,18 +941,62 @@ export function App() {
                 if (sectionRef.current !== 'chat') {
                   setUnreadChatCount((c) => c + 1);
                 }
-                const previewBody =
-                  body
-                    .replace(/:::folder\[([^\]]+)\][\s\S]*?:::/g, '[Folder: $1]')
-                    .replace(/\[audio:([^\]]*)\]\([^)]+\)/g, '[Audio: $1]')
-                    .replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]')
-                    .trim() || '[Attachment]';
+                const previewBody = body
+                  .replace(
+                    /:::commit\[([^|\]]+)\|([^|\]]+)\|([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::/g,
+                    'Commit $1 ($2) by $3: $4'
+                  )
+                  .replace(/:::folder\[([^\]]+)\][\s\S]*?:::/g, '[Folder: $1]')
+                  .replace(/\[audio:([^\]]*)\]\([^)]+\)/g, '[Audio: $1]')
+                  .replace(/\[file:([^\]]*)\]\([^)]+\)/g, '[File: $1]')
+                  .replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]')
+                  .trim() || '[Attachment]';
                 dispatchNotification(
                   mentioned ? `@Mention from ${author}` : `${author} in Chat`,
                   previewBody,
                   'chat',
                   'chat', rowId
                 );
+              }
+            } else if (
+              payload.eventType === 'UPDATE' &&
+              row &&
+              Array.isArray(row.reactions) &&
+              row.reactions.length > 0 &&
+              typeof chatMessagesRef !== 'undefined'
+            ) {
+              const id = String(row.id ?? '');
+              if (id && String(row.user_id ?? '') === userId) {
+                const prevReactions = chatMessagesRef.current.find((m) => m.id === id)?.reactions ?? [];
+                const nextMsg = toChatMessage(row);
+                const nextReactions = nextMsg.reactions ?? [];
+                const added = nextReactions.filter(
+                  (r) =>
+                    r.userId &&
+                    r.userId !== userId &&
+                    !prevReactions.some((p) => p.userId === r.userId && p.emoji === r.emoji)
+                );
+                if (added.length > 0) {
+                  const previewBody = String(row.body ?? '')
+                    .replace(
+                      /:::commit\[([^|\]]+)\|([^|\]]+)\|([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::/g,
+                      'Commit $1 ($2) by $3: $4'
+                    )
+                    .replace(/:::folder\[([^\]]+)\][\s\S]*?:::/g, '[Folder: $1]')
+                    .replace(/\[audio:([^\]]*)\]\([^)]+\)/g, '[Audio: $1]')
+                    .replace(/\[file:([^\]]*)\]\([^)]+\)/g, '[File: $1]')
+                    .replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]')
+                    .trim() || '[Attachment]';
+                  for (const r of added) {
+                    dispatchNotification(
+                      `${r.userName} reacted ${r.emoji}`,
+                      previewBody,
+                      'chat',
+                      'chat',
+                      id
+                    );
+                  }
+                }
               }
             }
             const source = payload.eventType === 'DELETE' ? payload.old : payload.new;
@@ -1217,6 +1274,36 @@ export function App() {
     outbox.enqueue({ table: 'chat_messages', remove: id });
   };
 
+  const handleToggleChatReaction = async (messageId: string, emoji = '👍') => {
+    const uid = settings.userId;
+    if (!uid) return;
+    const uname = settings.userDisplayName || 'Studio Dev';
+    const existingMsg = chatMessagesRef.current.find((m) => m.id === messageId);
+    const prevReactions = existingMsg?.reactions ?? [];
+    const hasReacted = prevReactions.some((r) => r.userId === uid && r.emoji === emoji);
+    const optimisticReactions = hasReacted
+      ? prevReactions.filter((r) => !(r.userId === uid && r.emoji === emoji))
+      : [...prevReactions, { userId: uid, userName: uname, emoji }];
+
+    touch('chat_messages');
+    setChatMessages((prev) =>
+      prev.map((m) => (m.id === messageId ? { ...m, reactions: optimisticReactions } : m))
+    );
+
+    try {
+      const serverReactions = await toggleCloudChatReaction(sb.url, sb.anonKey, messageId, emoji);
+      touch('chat_messages');
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, reactions: serverReactions } : m))
+      );
+    } catch (e) {
+      setChatMessages((prev) =>
+        prev.map((m) => (m.id === messageId ? { ...m, reactions: prevReactions } : m))
+      );
+      showToast('Reaction failed · ' + (e instanceof Error ? e.message : String(e)));
+    }
+  };
+
   const handleAddRepo = async (projectId: string, rawUrl: string, label: string) => {
     const repo = await api.addApprovedRepo({ projectId, rawUrl, label });
     if (isTeamCloudActive) {
@@ -1258,6 +1345,7 @@ export function App() {
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
+    seenCommitHashesRef.current = null;
     await syncFromTeamCloud(fresh);
     setSection('dashboard');
     showToast(`Switched to "${proj.teamName}"`);
@@ -1289,6 +1377,7 @@ export function App() {
     setRoster([]);
     setLivePresence([]);
     setCloudTimeEntries([]);
+    seenCommitHashesRef.current = null;
     if (next) {
       await syncFromTeamCloud(fresh);
     }
@@ -1436,6 +1525,9 @@ export function App() {
     return allTrackedRepos[0]?.normalizedUrl ?? null;
   }, [selectedRepoUrl, allTrackedRepos]);
 
+  const outboxRef = useRef(outbox);
+  outboxRef.current = outbox;
+
   const gitRequest = useRef(0);
   const refreshGitData = useCallback(
     async (doFetch = false, overridePath?: string) => {
@@ -1468,6 +1560,41 @@ export function App() {
           );
         }
         lastKnownBehindRef.current = st.behind;
+
+        if (seenCommitHashesRef.current === null) {
+          seenCommitHashesRef.current = new Set(log.map((c) => c.hash));
+        } else {
+          const freshCommits = log.filter((c) => !seenCommitHashesRef.current!.has(c.hash));
+          for (const c of freshCommits) {
+            seenCommitHashesRef.current.add(c.hash);
+          }
+          const cfg = settingsRef.current;
+          const activeSb = resolveSupabaseConfig(cfg.supabaseUrl, cfg.supabaseAnonKey);
+          if (freshCommits.length > 0 && activeSb.url && activeSb.anonKey && cfg.userId && cfg.teamId) {
+            for (const c of freshCommits.slice(0, 5).reverse()) {
+              const id = await commitMessageId(cfg.teamId, c.hash);
+              if (chatMessagesRef.current.some((m) => m.id === id)) continue;
+              const body = `:::commit[${c.shortHash}|${st.branch}|${c.authorName}]\n${c.subject}\n:::`;
+              const msg: ChatMessage = {
+                id,
+                teamId: cfg.teamId,
+                userId: cfg.userId,
+                authorName: c.authorName || cfg.userDisplayName || 'Studio Dev',
+                body,
+                editedAt: null,
+                createdAt: c.dateIso || new Date().toISOString(),
+                reactions: [],
+              };
+              markLocalMutation(id);
+              setChatMessages((prev) => {
+                if (prev.some((m) => m.id === id)) return prev;
+                return [...prev, msg].sort(chatOrder);
+              });
+              outboxRef.current.enqueue({ table: 'chat_messages', value: msg });
+            }
+          }
+        }
+
         setGitStatus(st);
         setGitCommits(log);
       } catch (err) {
@@ -1476,7 +1603,7 @@ export function App() {
         if (request === gitRequest.current) setGitLoading(false);
       }
     },
-    [repoLocalPath, dispatchNotification]
+    [repoLocalPath, dispatchNotification, markLocalMutation]
   );
 
   // Quiet background git fetch every 60s so teammates get notified when new commits can be pulled
@@ -1501,11 +1628,12 @@ export function App() {
     setGitLoading(false);
     setGitStatus(null);
     setGitCommits([]);
+    lastKnownBehindRef.current = null;
+    seenCommitHashesRef.current = null;
     if (!isTauriRuntime() || !activeRepoUrl) {
       setRepoLocalPath(null);
       setGitStatus(null);
       setGitCommits([]);
-      lastKnownBehindRef.current = null;
       return;
     }
     let cancelled = false;
@@ -1677,6 +1805,7 @@ export function App() {
         onSendMessage={handleSendChatMessage}
         onEditMessage={handleEditChatMessage}
         onDeleteMessage={handleDeleteChatMessage}
+        onToggleReaction={handleToggleChatReaction}
         onOpenContextMenu={setContextMenu}
         onToast={showToast}
       />

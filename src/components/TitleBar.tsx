@@ -273,7 +273,15 @@ export function TitleBar({
           <div ref={notifRef} data-no-drag className="relative h-full flex items-center mr-1">
             <button
               type="button"
-              onClick={() => setNotifOpen((v) => !v)}
+              onClick={() => {
+                setNotifOpen((v) => {
+                  const next = !v;
+                  if (next && unreadCount > 0 && onMarkAllNotificationsRead) {
+                    onMarkAllNotificationsRead();
+                  }
+                  return next;
+                });
+              }}
               title="Notifications"
               className={`relative h-7 px-2 rounded-md flex items-center justify-center transition-colors cursor-pointer ${
                 notifOpen

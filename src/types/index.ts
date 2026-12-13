@@ -172,7 +172,7 @@ export interface TaskSubtask {
 
 export interface TaskAttachment {
   id: string;
-  kind: 'image' | 'audio';
+  kind: 'image' | 'audio' | 'file';
   name: string;
   src: string;
   createdAt: string;
@@ -331,6 +331,12 @@ export interface GitCommitEntry {
   files: string[];
 }
 
+export interface ChatReaction {
+  userId: string;
+  userName: string;
+  emoji: string;
+}
+
 export interface ChatMessage {
   id: string;
   teamId: string;
@@ -339,6 +345,7 @@ export interface ChatMessage {
   body: string;
   editedAt: string | null;
   createdAt: string;
+  reactions?: ChatReaction[];
 }
 
 export interface AppNotification {

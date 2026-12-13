@@ -285,7 +285,13 @@ export function Sidebar({
                       <span className="truncate">{item.label}</span>
                     </span>
                     {badgeVal > 0 && (
-                      <span className="text-[11px] font-mono tabular-nums px-1.5 py-0.2 rounded bg-[#20352A] text-[#90AC9D]">
+                      <span
+                        className={`text-[11px] font-mono tabular-nums px-1.5 py-0.2 rounded ${
+                          item.id === 'chat'
+                            ? 'bg-rose-500/15 border border-rose-500/35 text-rose-400 font-semibold'
+                            : 'bg-[#20352A] text-[#90AC9D]'
+                        }`}
+                      >
                         {badgeVal}
                       </span>
                     )}

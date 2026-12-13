@@ -81,6 +81,7 @@ export async function uploadStudioImage(
 const AUDIO_EXTENSIONS = ['mp3', 'wav', 'ogg', 'flac', 'm4a', 'aac', 'opus', 'webm'];
 const IMAGE_EXTENSIONS = ['png', 'jpg', 'jpeg', 'webp', 'gif', 'bmp', 'svg'];
 const MAX_AUDIO_BYTES = 25 * 1024 * 1024;
+const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 export function isAudioFile(file: File): boolean {
   if (file.type.startsWith('audio/')) return true;
@@ -92,6 +93,10 @@ export function isImageFile(file: File): boolean {
   if (file.type.startsWith('image/')) return true;
   const ext = file.name.split('.').pop()?.toLowerCase() ?? '';
   return IMAGE_EXTENSIONS.includes(ext);
+}
+
+export function isBlendFile(file: File): boolean {
+  return file.name.toLowerCase().endsWith('.blend');
 }
 
 /**
@@ -116,6 +121,34 @@ export async function uploadStudioAudio(
 
   const { error } = await client.storage.from('studio-media').upload(path, file, {
     contentType,
+    upsert: false,
+  });
+  if (error) {
+    throw new Error(`Failed uploading "${file.name}": ${error.message}`);
+  }
+  return 'studio-media/' + path;
+}
+
+/**
+ * Uploads a project asset file (such as .blend) to private Supabase Storage bucket `studio-media`.
+ */
+export async function uploadStudioFile(
+  file: File,
+  teamId: string | null,
+  folder: 'bugs' | 'chat' | 'tasks' = 'chat'
+): Promise<string> {
+  if (file.size > MAX_FILE_BYTES) {
+    throw new Error(`File "${file.name}" exceeds the 50 MB limit.`);
+  }
+  const client = getSupabaseClient(DEFAULT_SUPABASE_URL, DEFAULT_SUPABASE_ANON_KEY);
+  if (!client || !teamId) {
+    throw new Error('Sign in and select a project before uploading files.');
+  }
+  const rawName = (file.name || 'asset.blend').replace(/[^a-zA-Z0-9._-]+/g, '-').slice(-64);
+  const path = `${teamId}/${folder}/${Date.now()}-${crypto.randomUUID().slice(0, 8)}-${rawName}`;
+
+  const { error } = await client.storage.from('studio-media').upload(path, file, {
+    contentType: 'application/octet-stream',
     upsert: false,
   });
   if (error) {
@@ -157,7 +190,7 @@ export function extractImagesFromClipboard(e: React.ClipboardEvent): File[] {
   }
   if (files.length === 0 && e.clipboardData?.files?.length) {
     for (const f of Array.from(e.clipboardData.files)) {
-      if (isImageFile(f) || isAudioFile(f)) files.push(f);
+      if (isImageFile(f) || isAudioFile(f) || isBlendFile(f)) files.push(f);
     }
   }
   return files;

@@ -4,6 +4,7 @@ import type {
   AuthSessionPayload,
   BugReport,
   ChatMessage,
+  ChatReaction,
   FeedbackItem,
   LivePresenceMember,
   StudioTask,
@@ -1119,7 +1120,24 @@ export function toChatMessage(row: Record<string, unknown>): ChatMessage {
     body: String(row.body ?? ''),
     editedAt: row.edited_at ? String(row.edited_at) : null,
     createdAt: String(row.created_at),
+    reactions: Array.isArray(row.reactions) ? (row.reactions as ChatReaction[]) : [],
   };
+}
+
+export async function toggleCloudChatReaction(
+  url: string,
+  anonKey: string,
+  messageId: string,
+  emoji = '👍'
+): Promise<ChatReaction[]> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) throw new Error('Supabase not configured');
+  const { data, error } = await client.rpc('toggle_chat_reaction', {
+    p_message_id: messageId,
+    p_emoji: emoji,
+  });
+  if (error) throw new Error(error.message);
+  return Array.isArray(data) ? (data as ChatReaction[]) : [];
 }
 
 export async function sendCloudChatMessage(

@@ -132,6 +132,10 @@ function parseAttachmentsFromText(text) {
   for (const m of text.matchAll(audRe)) {
     attachments.push({ kind: 'audio', name: m[1] || 'audio', path: m[2] });
   }
+  const fileRe = /\[file:([^\]]*)\]\(([^)]+)\)/g;
+  for (const m of text.matchAll(fileRe)) {
+    attachments.push({ kind: 'file', name: m[1] || 'file', path: m[2] });
+  }
   return attachments;
 }
 
@@ -297,7 +301,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        kind: { type: 'string', enum: ['all', 'image', 'audio'], description: 'Filter by attachment kind' },
+        kind: { type: 'string', enum: ['all', 'image', 'audio', 'file'], description: 'Filter by attachment kind' },
         limit: { type: 'number', description: 'Max attachments to return (default 50)' },
       },
     },
@@ -578,7 +582,7 @@ async function handleToolCall(name, args = {}) {
       for (const t of tasksRes.data || []) {
         const taskAtts = Array.isArray(t.attachments) ? t.attachments : [];
         for (const att of taskAtts) {
-          const kind = att?.kind === 'audio' ? 'audio' : 'image';
+          const kind = att?.kind === 'audio' ? 'audio' : att?.kind === 'file' ? 'file' : 'image';
           if (kindFilter !== 'all' && kind !== kindFilter) continue;
           if (!att?.src) continue;
           found.push({
@@ -675,7 +679,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.13' },
+          serverInfo: { name: 'hacktrack', version: '0.10.14' },
         },
       });
     } else if (method === 'ping') {
