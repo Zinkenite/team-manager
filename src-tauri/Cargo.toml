@@ -1,6 +1,6 @@
 [package]
 name = "hacktrack"
-version = "0.10.7"
+version = "0.10.8"
 description = "HackTrack — Standalone game development team management and automatic activity tracker"
 authors = ["HackTrack"]
 edition = "2021"
@@ -29,6 +29,7 @@ uuid = { version = "1", features = ["v4", "serde"] }
 reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
 rand = "0.8"
 dirs = "5"
+notify = { version = "6.1", default-features = false }
 thiserror = "2"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }

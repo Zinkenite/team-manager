@@ -126,7 +126,9 @@ export function Sidebar({
     ? 'Active · 10m check-in'
     : status.activeApp
       ? status.activeApp
-      : 'Godot · Blender';
+      : (status.watchedReposCount ?? 0) > 0
+        ? 'Godot · Blender · Repo'
+        : 'Godot · Blender';
 
   const isSyncedCloud = Boolean(settings.userId && settings.teamId);
 

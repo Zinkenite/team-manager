@@ -21,6 +21,7 @@ export interface TrackerStatus {
   manualCheckIn?: number;
   statusReason: string;
   blenderConnectedInstances: number;
+  watchedReposCount?: number;
   unsyncedCount: number;
   lastSyncAt: string | null;
   syncError: string | null;

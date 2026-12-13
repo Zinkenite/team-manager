@@ -18,6 +18,7 @@ pub enum TrackerStateKind {
 pub enum SupportedApp {
     Godot,
     Blender,
+    Workspace,
     Manual,
 }
 
@@ -26,6 +27,7 @@ impl SupportedApp {
         match self {
             SupportedApp::Godot => "godot",
             SupportedApp::Blender => "blender",
+            SupportedApp::Workspace => "workspace",
             SupportedApp::Manual => "manual",
         }
     }
@@ -48,6 +50,8 @@ pub struct TrackerStatus {
     pub manual_check_in: i64,
     pub status_reason: String,
     pub blender_connected_instances: usize,
+    #[serde(default)]
+    pub watched_repos_count: usize,
     pub unsynced_count: i64,
     pub last_sync_at: Option<String>,
     pub sync_error: Option<String>,
@@ -68,8 +72,9 @@ impl Default for TrackerStatus {
             active_session_id: None,
             active_session_seconds: 0,
             manual_check_in: 0,
-            status_reason: "Waiting for supported application (Godot or Blender)".to_string(),
+            status_reason: "Standing by — work in Godot, Blender, or edit files in a linked repo to track".to_string(),
             blender_connected_instances: 0,
+            watched_repos_count: 0,
             unsynced_count: 0,
             last_sync_at: None,
             sync_error: None,

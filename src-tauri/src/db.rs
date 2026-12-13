@@ -1545,6 +1545,47 @@ impl Database {
         .optional()
         .map_err(|e| e.to_string())
     }
+
+    /// Lists all mapped local repo folders belonging to the currently active team workspace.
+    /// Returns `(ApprovedProject, normalized_url, local_path)` tuples.
+    pub fn list_active_team_local_repos(
+        &self,
+    ) -> Result<Vec<(ApprovedProject, String, String)>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let mut stmt = conn
+            .prepare(
+                "SELECT p.id, p.name, p.slug, p.color, p.weekly_target_hours, p.description, p.created_at,
+                        r.normalized_url, l.local_path
+                 FROM approved_projects p
+                 JOIN approved_repos r ON r.project_id = p.id
+                 JOIN local_repo_paths l ON l.normalized_url = r.normalized_url
+                 WHERE p.team_id = (SELECT value FROM app_settings WHERE key = 'team_id')
+                   AND l.local_path <> ''",
+            )
+            .map_err(|e| e.to_string())?;
+
+        let rows = stmt
+            .query_map([], |row| {
+                let project = ApprovedProject {
+                    id: row.get(0)?,
+                    name: row.get(1)?,
+                    slug: row.get(2)?,
+                    color: row.get(3)?,
+                    weekly_target_hours: row.get(4)?,
+                    description: row.get(5)?,
+                    created_at: row.get(6)?,
+                    repos: Vec::new(),
+                };
+                let normalized_url: String = row.get(7)?;
+                let local_path: String = row.get(8)?;
+                Ok((project, normalized_url, local_path))
+            })
+            .map_err(|e| e.to_string())?
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|e| e.to_string())?;
+
+        Ok(rows)
+    }
 }
 
 pub fn default_board_columns() -> Vec<BoardColumn> {

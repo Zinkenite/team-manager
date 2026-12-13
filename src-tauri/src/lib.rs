@@ -4,6 +4,7 @@ pub mod db;
 pub mod git_identity;
 pub mod git_ops;
 pub mod models;
+pub mod repo_watcher;
 pub mod sync;
 pub mod tracker;
 pub mod tray;

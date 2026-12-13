@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use tauri::{AppHandle, Emitter};
@@ -9,6 +9,7 @@ use crate::blender_ipc::BlenderBridge;
 use crate::db::Database;
 use crate::git_identity::inspect_git_repo;
 use crate::models::{ApprovedProject, TrackerStateKind, TrackerStatus, IDLE_THRESHOLD_SECONDS};
+use crate::repo_watcher::RepoWatcher;
 use crate::tray::update_tray_status;
 use crate::windows_monitor::{
     extract_godot_project_path, get_foreground_window, get_idle_seconds, get_process_details,
@@ -18,13 +19,14 @@ use crate::windows_monitor::{
 /// Brief alt-tabs (checking docs, HackTrack Chat/Bugs, references) up to 60s are
 /// bridged smoothly when the user returns to Godot/Blender.
 const ALT_TAB_BRIDGE_SECONDS: i64 = 60;
+const REPO_ACTIVITY_WINDOW_SECS: u64 = 240;
+const FG_SAVE_GRACE_SECS: u64 = 3;
 
 struct ActiveSessionRuntime {
     session_id: String,
     project_id: String,
     repo_identity: String,
     app_name: String,
-    started_at: DateTime<Utc>,
     accumulated_seconds: i64,
     seconds_since_db_flush: i64,
     unfocused_seconds: i64,
@@ -60,6 +62,9 @@ pub struct TrackerEngine {
     manual: Mutex<Option<ManualTimer>>,
     db: Arc<Database>,
     blender: Arc<BlenderBridge>,
+    repo_watcher: Arc<RepoWatcher>,
+    last_fg_tracking_at: Mutex<Option<Instant>>,
+    watch_sync_counter: Mutex<u64>,
     cached_repo: Mutex<Option<(std::path::PathBuf, std::time::SystemTime, crate::models::GitRepoInspection)>>,
     paused: Mutex<bool>,
     status: Mutex<TrackerStatus>,
@@ -77,8 +82,12 @@ impl TrackerEngine {
             .as_deref()
             == Some("true");
 
+        let repo_watcher = RepoWatcher::new();
+        let watched_count = repo_watcher.sync_watched_repos(&db);
+
         let mut initial_status = TrackerStatus::default();
         initial_status.is_paused = initial_paused;
+        initial_status.watched_repos_count = watched_count;
         if initial_paused {
             initial_status.state = TrackerStateKind::Paused;
             initial_status.status_reason = "Tracking paused by user".to_string();
@@ -88,6 +97,9 @@ impl TrackerEngine {
         Arc::new(Self {
             db,
             blender,
+            repo_watcher,
+            last_fg_tracking_at: Mutex::new(None),
+            watch_sync_counter: Mutex::new(0),
             manual: Mutex::new(None),
             cached_repo: Mutex::new(None),
             paused: Mutex::new(initial_paused),
@@ -98,6 +110,17 @@ impl TrackerEngine {
         })
     }
 
+    pub fn refresh_repo_watches(&self) {
+        let count = self.repo_watcher.sync_watched_repos(&self.db);
+        if let Ok(mut st) = self.status.lock() {
+            st.watched_repos_count = count;
+        }
+    }
+
+    pub fn suppress_repo_watch_for(&self, duration: Duration) {
+        self.repo_watcher.suppress_for(duration);
+    }
+
     pub fn get_status(&self) -> TrackerStatus {
         let mut st = self
             .status
@@ -106,6 +129,7 @@ impl TrackerEngine {
             .unwrap_or_default();
         st.unsynced_count = self.db.count_unsynced_sessions();
         st.blender_connected_instances = self.blender.connected_count();
+        st.watched_repos_count = self.repo_watcher.watched_count();
         st
     }
 
@@ -228,6 +252,7 @@ impl TrackerEngine {
         st.active_project_id = None;
         st.active_project_color = None;
         st.active_repo_identity = None;
+        st.watched_repos_count = self.repo_watcher.watched_count();
         st.status_reason = if timer.is_none() { "Manual session ended" }
             else if check >= 600 { "Waiting for check-in" } else { "Manual session · automatic credit suspended" }.into();
         st.clone()
@@ -384,6 +409,125 @@ impl TrackerEngine {
         }
     }
 
+    fn evaluate_repo_activity(&self) -> Option<(ApprovedProject, String, String)> {
+        let activity = self
+            .repo_watcher
+            .recent_activity(Duration::from_secs(REPO_ACTIVITY_WINDOW_SECS))?;
+
+        if let Ok(guard) = self.last_fg_tracking_at.lock() {
+            if let Some(fg_at) = *guard {
+                if activity.observed_at <= fg_at + Duration::from_secs(FG_SAVE_GRACE_SECS) {
+                    return None;
+                }
+            }
+        }
+
+        let (project, _) = self
+            .db
+            .find_project_by_normalized_repo(&activity.normalized_url)
+            .ok()??;
+        Some((project, activity.normalized_url, activity.file_label))
+    }
+
+    fn credit_tracking_tick(
+        &self,
+        app_name: String,
+        project: ApprovedProject,
+        repo_identity: String,
+        status_reason: String,
+        idle_seconds: u64,
+        blender_connected: usize,
+        unsynced_count: i64,
+        watched_repos: usize,
+    ) -> TrackerStatus {
+        let need_new = {
+            let guard = self.active_session.lock().unwrap();
+            match guard.as_ref() {
+                Some(curr) => {
+                    curr.project_id != project.id
+                        || curr.app_name != app_name
+                        || curr.repo_identity != repo_identity
+                }
+                None => true,
+            }
+        };
+
+        if need_new {
+            self.finalize_active_session(0);
+            if let Ok(session_id) =
+                self.db
+                    .start_auto_session(&project, &repo_identity, &app_name)
+            {
+                let mut guard = self.active_session.lock().unwrap();
+                *guard = Some(ActiveSessionRuntime {
+                    session_id,
+                    project_id: project.id.clone(),
+                    repo_identity: repo_identity.clone(),
+                    app_name: app_name.clone(),
+                    accumulated_seconds: 1,
+                    seconds_since_db_flush: 1,
+                    unfocused_seconds: 0,
+                    credited_idle_seconds: if idle_seconds > 0 { 1 } else { 0 },
+                });
+                self.log_transition(
+                    "tracking",
+                    Some(&app_name),
+                    Some(&project.name),
+                    &format!("Tracking {} ({})", project.name, capitalize(&app_name)),
+                );
+            }
+        } else if let Ok(mut guard) = self.active_session.lock() {
+            if let Some(ref mut curr) = *guard {
+                let bridge = if curr.unfocused_seconds > 0
+                    && curr.unfocused_seconds <= ALT_TAB_BRIDGE_SECONDS
+                {
+                    curr.unfocused_seconds
+                } else {
+                    0
+                };
+                curr.accumulated_seconds += 1 + bridge;
+                curr.seconds_since_db_flush += 1 + bridge;
+                curr.unfocused_seconds = 0;
+                if idle_seconds == 0 {
+                    curr.credited_idle_seconds = 0;
+                } else {
+                    curr.credited_idle_seconds += 1;
+                }
+                if curr.seconds_since_db_flush >= 15 {
+                    let _ = self
+                        .db
+                        .update_active_session(&curr.session_id, curr.accumulated_seconds);
+                    curr.seconds_since_db_flush = 0;
+                }
+            }
+        }
+
+        let (sess_id, sess_secs) = {
+            let guard = self.active_session.lock().unwrap();
+            guard
+                .as_ref()
+                .map(|s| (Some(s.session_id.clone()), s.accumulated_seconds))
+                .unwrap_or((None, 0))
+        };
+
+        let mut st = self.status.lock().unwrap();
+        st.state = TrackerStateKind::Tracking;
+        st.is_paused = false;
+        st.idle_seconds = idle_seconds;
+        st.active_app = Some(app_name);
+        st.active_project_id = Some(project.id);
+        st.active_project_name = Some(project.name);
+        st.active_project_color = Some(project.color);
+        st.active_repo_identity = Some(repo_identity);
+        st.active_session_id = sess_id;
+        st.active_session_seconds = sess_secs;
+        st.status_reason = status_reason;
+        st.blender_connected_instances = blender_connected;
+        st.watched_repos_count = watched_repos;
+        st.unsynced_count = unsynced_count;
+        st.clone()
+    }
+
     fn tick_once(&self) -> TrackerStatus {
         // Serialize the decision to start automatic credit with manual start/stop.
         let mut manual = self.manual.lock().unwrap();
@@ -432,8 +576,19 @@ impl TrackerEngine {
             );
         }
 
+        let should_sync_watches = {
+            let mut c = self.watch_sync_counter.lock().unwrap();
+            let trigger = *c % 5 == 0;
+            *c = c.wrapping_add(1);
+            trigger
+        };
+        if should_sync_watches {
+            self.repo_watcher.sync_watched_repos(&self.db);
+        }
+
         let idle_seconds = get_idle_seconds();
         let blender_connected = self.blender.connected_count();
+        let watched_repos = self.repo_watcher.watched_count();
         let unsynced_count = self.db.count_unsynced_sessions();
 
         // 1. Respect manual pause
@@ -452,6 +607,7 @@ impl TrackerEngine {
             st.active_session_seconds = 0;
             st.status_reason = "Tracking paused by user".to_string();
             st.blender_connected_instances = blender_connected;
+            st.watched_repos_count = watched_repos;
             st.unsynced_count = unsynced_count;
             return st.clone();
         }
@@ -482,106 +638,36 @@ impl TrackerEngine {
             st.active_session_seconds = 0;
             st.status_reason = format!("Idle for {}m — time is not being credited", idle_seconds / 60);
             st.blender_connected_instances = blender_connected;
+            st.watched_repos_count = watched_repos;
             st.unsynced_count = unsynced_count;
             return st.clone();
         }
 
-        // 3. Evaluate foreground app + Git identity
+        // 3. Evaluate foreground app + Git identity (with RepoWatcher fallback on Inactive)
         match self.evaluate_foreground() {
             EvaluatedActivity::Tracking {
                 app_name,
                 project,
                 repo_identity,
             } => {
-                // Check if we can continue existing session or need to switch
-                let need_new = {
-                    let guard = self.active_session.lock().unwrap();
-                    match guard.as_ref() {
-                        Some(curr) => {
-                            curr.project_id != project.id
-                                || curr.app_name != app_name
-                                || curr.repo_identity != repo_identity
-                        }
-                        None => true,
-                    }
-                };
-
-                if need_new {
-                    self.finalize_active_session(0);
-                    if let Ok(session_id) =
-                        self.db
-                            .start_auto_session(&project, &repo_identity, &app_name)
-                    {
-                        let mut guard = self.active_session.lock().unwrap();
-                        *guard = Some(ActiveSessionRuntime {
-                            session_id,
-                            project_id: project.id.clone(),
-                            repo_identity: repo_identity.clone(),
-                            app_name: app_name.clone(),
-                            started_at: Utc::now(),
-                            accumulated_seconds: 1,
-                            seconds_since_db_flush: 1,
-                            unfocused_seconds: 0,
-                            credited_idle_seconds: if idle_seconds > 0 { 1 } else { 0 },
-                        });
-                        self.log_transition(
-                            "tracking",
-                            Some(&app_name),
-                            Some(&project.name),
-                            &format!("Tracking {} in {}", project.name, capitalize(&app_name)),
-                        );
-                    }
-                } else if let Ok(mut guard) = self.active_session.lock() {
-                    if let Some(ref mut curr) = *guard {
-                        // Bridge brief alt-tabs (<= 60s) smoothly into the active session
-                        let bridge = if curr.unfocused_seconds > 0
-                            && curr.unfocused_seconds <= ALT_TAB_BRIDGE_SECONDS
-                        {
-                            curr.unfocused_seconds
-                        } else {
-                            0
-                        };
-                        curr.accumulated_seconds += 1 + bridge;
-                        curr.seconds_since_db_flush += 1 + bridge;
-                        curr.unfocused_seconds = 0;
-                        if idle_seconds == 0 {
-                            curr.credited_idle_seconds = 0;
-                        } else {
-                            curr.credited_idle_seconds += 1;
-                        }
-                        // Persist active session every 15s for crash recovery
-                        if curr.seconds_since_db_flush >= 15 {
-                            let _ = self
-                                .db
-                                .update_active_session(&curr.session_id, curr.accumulated_seconds);
-                            curr.seconds_since_db_flush = 0;
-                        }
-                    }
+                if let Ok(mut fg_guard) = self.last_fg_tracking_at.lock() {
+                    *fg_guard = Some(Instant::now());
                 }
-
-                let (sess_id, sess_secs, _started) = {
-                    let guard = self.active_session.lock().unwrap();
-                    guard
-                        .as_ref()
-                        .map(|s| (Some(s.session_id.clone()), s.accumulated_seconds, s.started_at))
-                        .unwrap_or((None, 0, Utc::now()))
-                };
-
-                let mut st = self.status.lock().unwrap();
-                st.state = TrackerStateKind::Tracking;
-                st.is_paused = false;
-                st.idle_seconds = idle_seconds;
-                st.active_app = Some(app_name.clone());
-                st.active_project_id = Some(project.id);
-                st.active_project_name = Some(project.name.clone());
-                st.active_project_color = Some(project.color);
-                st.active_repo_identity = Some(repo_identity);
-                st.active_session_id = sess_id;
-                st.active_session_seconds = sess_secs;
-                st.status_reason = format!("Crediting active time to {} ({})", project.name, capitalize(&app_name));
-                st.blender_connected_instances = blender_connected;
-                st.unsynced_count = unsynced_count;
-                st.clone()
+                let reason = format!(
+                    "Crediting active time to {} ({})",
+                    project.name,
+                    capitalize(&app_name)
+                );
+                self.credit_tracking_tick(
+                    app_name,
+                    project,
+                    repo_identity,
+                    reason,
+                    idle_seconds,
+                    blender_connected,
+                    unsynced_count,
+                    watched_repos,
+                )
             }
             EvaluatedActivity::ExcludedPersonal { app_name } => {
                 self.finalize_active_session(0);
@@ -606,6 +692,7 @@ impl TrackerEngine {
                 st.status_reason =
                     "Personal / unapproved repository detected — excluded and not logged".to_string();
                 st.blender_connected_instances = blender_connected;
+                st.watched_repos_count = watched_repos;
                 st.unsynced_count = unsynced_count;
                 st.clone()
             }
@@ -626,10 +713,29 @@ impl TrackerEngine {
                 st.active_session_seconds = 0;
                 st.status_reason = reason;
                 st.blender_connected_instances = blender_connected;
+                st.watched_repos_count = watched_repos;
                 st.unsynced_count = unsynced_count;
                 st.clone()
             }
             EvaluatedActivity::Inactive => {
+                // Live repo filesystem watcher fallback (credit external editors, scripts, tools)
+                if let Some((project, repo_identity, file_label)) = self.evaluate_repo_activity() {
+                    let reason = format!(
+                        "Crediting workspace edits to {} ({})",
+                        project.name, file_label
+                    );
+                    return self.credit_tracking_tick(
+                        "workspace".to_string(),
+                        project,
+                        repo_identity,
+                        reason,
+                        idle_seconds,
+                        blender_connected,
+                        unsynced_count,
+                        watched_repos,
+                    );
+                }
+
                 // Keep the active session alive across brief alt-tabs (checking docs, Discord,
                 // references, etc.) and only end it after 5 full minutes (300s) away or idle.
                 let mut should_finalize = false;
@@ -658,7 +764,7 @@ impl TrackerEngine {
                         "inactive",
                         None,
                         None,
-                        "Ended session after 5 minutes away from Godot/Blender",
+                        "Ended session after 5 minutes without active work",
                     );
                 }
 
@@ -672,7 +778,7 @@ impl TrackerEngine {
                     st.active_session_id = Some(sess_id);
                     st.active_session_seconds = sess_secs;
                     st.status_reason = format!(
-                        "Session held while unfocused — returns to Godot/Blender within {}m {}s to continue",
+                        "Session held while unfocused — resumes automatically within {}m {}s",
                         remaining / 60,
                         remaining % 60
                     );
@@ -688,10 +794,11 @@ impl TrackerEngine {
                     st.active_session_id = None;
                     st.active_session_seconds = 0;
                     st.status_reason =
-                        "Standing by — focus Godot or Blender on an approved project to track"
+                        "Standing by — work in Godot, Blender, or edit files in a linked repo to track"
                             .to_string();
                 }
                 st.blender_connected_instances = blender_connected;
+                st.watched_repos_count = watched_repos;
                 st.unsynced_count = unsynced_count;
                 st.clone()
             }

@@ -29,16 +29,18 @@ interface ReportsViewProps {
 
 type RangeKey = 'day' | 'week' | 'month' | 'all';
 
-function classifyTool(appName: string): 'godot' | 'blender' | 'manual' {
+function classifyTool(appName: string): 'godot' | 'blender' | 'workspace' | 'manual' {
   const lower = appName.toLowerCase();
   if (lower.includes('godot')) return 'godot';
   if (lower.includes('blender')) return 'blender';
+  if (lower.includes('workspace') || lower.includes('repo')) return 'workspace';
   return 'manual';
 }
 
 const TOOL_META = {
   godot: { label: 'Godot', bar: 'bg-sky-400', text: 'text-sky-300', dot: 'bg-sky-400' },
   blender: { label: 'Blender', bar: 'bg-amber-400', text: 'text-amber-300', dot: 'bg-amber-400' },
+  workspace: { label: 'Workspace', bar: 'bg-violet-400', text: 'text-violet-300', dot: 'bg-violet-400' },
   manual: { label: 'Manual', bar: 'bg-emerald-400', text: 'text-emerald-300', dot: 'bg-emerald-400' },
 } as const;
 
@@ -173,6 +175,7 @@ export function ReportsView({
         seconds: number;
         godot: number;
         blender: number;
+        workspace: number;
         manual: number;
         count: number;
         commits: number;
@@ -188,6 +191,7 @@ export function ReportsView({
         seconds: 0,
         godot: 0,
         blender: 0,
+        workspace: 0,
         manual: 0,
         count: 0,
         commits: 0,
@@ -203,6 +207,7 @@ export function ReportsView({
         seconds: 0,
         godot: 0,
         blender: 0,
+        workspace: 0,
         manual: 0,
         count: 0,
         commits: 0,
@@ -214,6 +219,7 @@ export function ReportsView({
       const tool = classifyTool(e.appName);
       if (tool === 'godot') existing.godot += e.durationSeconds;
       else if (tool === 'blender') existing.blender += e.durationSeconds;
+      else if (tool === 'workspace') existing.workspace += e.durationSeconds;
       else existing.manual += e.durationSeconds;
       map.set(e.userId, existing);
     }
@@ -231,11 +237,12 @@ export function ReportsView({
     return Array.from(map.values()).sort((a, b) => b.seconds - a.seconds);
   }, [rangeEntries, rangeCommits, roster, currentUserRef, memberOptions, defaultWeeklyTarget]);
 
-  // Breakdown by Tool (Godot / Blender / Manual)
+  // Breakdown by Tool (Godot / Blender / Workspace / Manual)
   const byTool = useMemo(() => {
-    const buckets: Record<'godot' | 'blender' | 'manual', { seconds: number; count: number }> = {
+    const buckets: Record<'godot' | 'blender' | 'workspace' | 'manual', { seconds: number; count: number }> = {
       godot: { seconds: 0, count: 0 },
       blender: { seconds: 0, count: 0 },
+      workspace: { seconds: 0, count: 0 },
       manual: { seconds: 0, count: 0 },
     };
     for (const e of filtered) {
@@ -243,7 +250,7 @@ export function ReportsView({
       buckets[t].seconds += e.durationSeconds;
       buckets[t].count += 1;
     }
-    return (['godot', 'blender', 'manual'] as const)
+    return (['godot', 'blender', 'workspace', 'manual'] as const)
       .map((key) => ({
         key,
         ...TOOL_META[key],
@@ -269,6 +276,7 @@ export function ReportsView({
           : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       let godot = 0;
       let blender = 0;
+      let workspace = 0;
       let manual = 0;
       for (const e of filtered) {
         const seconds = daySeconds(e,d);
@@ -276,10 +284,20 @@ export function ReportsView({
         const tool = classifyTool(e.appName);
         if (tool === 'godot') godot += seconds;
         else if (tool === 'blender') blender += seconds;
+        else if (tool === 'workspace') workspace += seconds;
         else manual += seconds;
       }
       const commits = filteredCommits.filter((c) => new Date(c.dateIso).toDateString() === key).length;
-      return { key, label, godot, blender, manual, total: godot + blender + manual, commits };
+      return {
+        key,
+        label,
+        godot,
+        blender,
+        workspace,
+        manual,
+        total: godot + blender + workspace + manual,
+        commits,
+      };
     });
   }, [filtered, filteredCommits, range]);
 
@@ -505,6 +523,12 @@ export function ReportsView({
                             }}
                           />
                           <div
+                            className="h-full bg-violet-400"
+                            style={{
+                              width: `${(m.workspace / Math.max(1, rangeTotalSeconds)) * 100}%`,
+                            }}
+                          />
+                          <div
                             className="h-full bg-emerald-400"
                             style={{
                               width: `${(m.manual / Math.max(1, rangeTotalSeconds)) * 100}%`,
@@ -518,7 +542,9 @@ export function ReportsView({
                       <div className="flex items-center justify-between text-[10px] text-[#668273]">
                         <span>
                           Godot {formatDurationShort(m.godot)} · Blender{' '}
-                          {formatDurationShort(m.blender)} · Manual {formatDurationShort(m.manual)}
+                          {formatDurationShort(m.blender)} · Workspace{' '}
+                          {formatDurationShort(m.workspace)} · Manual{' '}
+                          {formatDurationShort(m.manual)}
                         </span>
                         <span>
                           {targetPct}% of {m.weeklyTargetHours}h target
@@ -587,7 +613,7 @@ export function ReportsView({
                 Daily Trend ({range === 'week' ? 'Last 7 Days' : 'Last 30 Days'})
               </h2>
               <p className="text-xs text-[#708C7D]">
-                Hover any bar to inspect Godot, Blender, and Manual hours
+                Hover any bar to inspect Godot, Blender, Workspace, and Manual hours
               </p>
             </div>
             <div className="flex items-center gap-3 text-[11px] text-[#809C8D]">
@@ -596,6 +622,9 @@ export function ReportsView({
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2 h-2 rounded-[2px] bg-amber-400" /> Blender
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-[2px] bg-violet-400" /> Workspace
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2 h-2 rounded-[2px] bg-emerald-400" /> Manual
@@ -613,6 +642,7 @@ export function ReportsView({
                 day.total > 0 ? Math.max(6, Math.round((day.total / maxTrendSecs) * 100)) : 0;
               const godotShare = day.total > 0 ? (day.godot / day.total) * 100 : 0;
               const blenderShare = day.total > 0 ? (day.blender / day.total) * 100 : 0;
+              const workspaceShare = day.total > 0 ? (day.workspace / day.total) * 100 : 0;
               const manualShare = day.total > 0 ? (day.manual / day.total) * 100 : 0;
               const showLabel = range === 'week' || idx % 5 === 0 || idx === dailyTrend.length - 1;
 
@@ -640,6 +670,12 @@ export function ReportsView({
                           <span className="w-1.5 h-1.5 rounded-full bg-amber-400" /> Blender
                         </span>
                         <span className="font-mono text-amber-300">{formatDurationShort(day.blender)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-violet-400" /> Workspace
+                        </span>
+                        <span className="font-mono text-violet-300">{formatDurationShort(day.workspace)}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-1.5">
@@ -673,6 +709,12 @@ export function ReportsView({
                           <div
                             className="w-full bg-amber-400"
                             style={{ height: `${blenderShare}%` }}
+                          />
+                        )}
+                        {day.workspace > 0 && (
+                          <div
+                            className="w-full bg-violet-400"
+                            style={{ height: `${workspaceShare}%` }}
                           />
                         )}
                         {day.manual > 0 && (

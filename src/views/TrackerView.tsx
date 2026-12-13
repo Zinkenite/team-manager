@@ -107,7 +107,7 @@ export function TrackerView({
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Live Activity Tracker</h1>
           <p className="text-xs text-[#779384] mt-0.5">
-            Native Rust engine · Godot &amp; Blender · Sessions end after 5 minutes of inactivity
+            Native Rust engine · Godot, Blender &amp; Live Repo Watcher · Sessions end after 5 minutes of inactivity
           </p>
         </div>
         <div className="flex items-center gap-2">
@@ -161,6 +161,11 @@ export function TrackerView({
                   <span className="inline-flex items-center gap-1 text-[11px] font-mono text-[#7F9B8C] bg-[#14201A] px-2 py-0.5 rounded border border-[#23392D]">
                     <GitBranch className="w-3 h-3 text-[#10B981]" />
                     {status.activeRepoIdentity}
+                  </span>
+                )}
+                {(status.watchedReposCount ?? 0) > 0 && (
+                  <span className="inline-flex items-center gap-1 text-[11px] font-mono text-emerald-300/90 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/25">
+                    {status.watchedReposCount} repo{status.watchedReposCount === 1 ? '' : 's'} watched
                   </span>
                 )}
               </div>

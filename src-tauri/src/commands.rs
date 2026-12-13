@@ -88,8 +88,11 @@ pub fn sync_cloud_projects_to_local(
     projects: Vec<ApprovedProject>,
     team_id: Option<String>,
     db: State<'_, Arc<Database>>,
+    tracker: State<'_, Arc<TrackerEngine>>,
 ) -> Result<(), String> {
-    db.sync_cloud_projects_to_local(&projects, team_id)
+    db.sync_cloud_projects_to_local(&projects, team_id)?;
+    tracker.refresh_repo_watches();
+    Ok(())
 }
 
 #[tauri::command]
@@ -211,8 +214,11 @@ pub fn update_app_settings(
 pub fn save_auth_session(
     auth: AuthSessionPayload,
     db: State<'_, Arc<Database>>,
+    tracker: State<'_, Arc<TrackerEngine>>,
 ) -> Result<(), String> {
-    db.save_auth_session(&auth)
+    db.save_auth_session(&auth)?;
+    tracker.refresh_repo_watches();
+    Ok(())
 }
 
 #[tauri::command]
@@ -226,8 +232,13 @@ pub fn update_auth_tokens(
 }
 
 #[tauri::command]
-pub fn clear_auth_session(db: State<'_, Arc<Database>>) -> Result<(), String> {
-    db.clear_auth_session()
+pub fn clear_auth_session(
+    db: State<'_, Arc<Database>>,
+    tracker: State<'_, Arc<TrackerEngine>>,
+) -> Result<(), String> {
+    db.clear_auth_session()?;
+    tracker.refresh_repo_watches();
+    Ok(())
 }
 
 #[tauri::command]
@@ -365,8 +376,11 @@ pub fn set_local_repo_path(
     normalized_url: String,
     local_path: String,
     db: State<'_, Arc<Database>>,
+    tracker: State<'_, Arc<TrackerEngine>>,
 ) -> Result<(), String> {
-    db.set_local_repo_path(&normalized_url, &local_path)
+    db.set_local_repo_path(&normalized_url, &local_path)?;
+    tracker.refresh_repo_watches();
+    Ok(())
 }
 
 #[tauri::command]
@@ -395,10 +409,17 @@ pub async fn git_fetch(local_path: String) -> Result<String, String> {
 }
 
 #[tauri::command]
-pub async fn git_pull(local_path: String, stash_first: bool) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || git_ops::pull_repo(&local_path, stash_first))
+pub async fn git_pull(
+    local_path: String,
+    stash_first: bool,
+    tracker: State<'_, Arc<TrackerEngine>>,
+) -> Result<String, String> {
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    let res = tauri::async_runtime::spawn_blocking(move || git_ops::pull_repo(&local_path, stash_first))
         .await
-        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| format!("Task join error: {e}"))?;
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    res
 }
 
 #[tauri::command]
@@ -427,26 +448,43 @@ pub async fn git_discard_file(
     local_path: String,
     file_path: String,
     is_untracked: bool,
+    tracker: State<'_, Arc<TrackerEngine>>,
 ) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    let res = tauri::async_runtime::spawn_blocking(move || {
         git_ops::discard_file(&local_path, &file_path, is_untracked)
     })
     .await
-    .map_err(|e| format!("Task join error: {e}"))?
+    .map_err(|e| format!("Task join error: {e}"))?;
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    res
 }
 
 #[tauri::command]
-pub async fn git_switch_branch(local_path: String, branch: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || git_ops::switch_branch(&local_path, &branch))
+pub async fn git_switch_branch(
+    local_path: String,
+    branch: String,
+    tracker: State<'_, Arc<TrackerEngine>>,
+) -> Result<String, String> {
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    let res = tauri::async_runtime::spawn_blocking(move || git_ops::switch_branch(&local_path, &branch))
         .await
-        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| format!("Task join error: {e}"))?;
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    res
 }
 
 #[tauri::command]
-pub async fn git_abort_merge(local_path: String) -> Result<String, String> {
-    tauri::async_runtime::spawn_blocking(move || git_ops::abort_merge(&local_path))
+pub async fn git_abort_merge(
+    local_path: String,
+    tracker: State<'_, Arc<TrackerEngine>>,
+) -> Result<String, String> {
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    let res = tauri::async_runtime::spawn_blocking(move || git_ops::abort_merge(&local_path))
         .await
-        .map_err(|e| format!("Task join error: {e}"))?
+        .map_err(|e| format!("Task join error: {e}"))?;
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    res
 }
 
 #[tauri::command]
@@ -455,13 +493,17 @@ pub async fn git_clone_repo(
     target_parent_dir: String,
     normalized_url: String,
     db: State<'_, Arc<Database>>,
+    tracker: State<'_, Arc<TrackerEngine>>,
 ) -> Result<String, String> {
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
     let cloned = tauri::async_runtime::spawn_blocking(move || {
         git_ops::clone_repo(&remote_url, &target_parent_dir)
     })
     .await
     .map_err(|e| format!("Task join error: {e}"))??;
     let _ = db.set_local_repo_path(&normalized_url, &cloned);
+    tracker.suppress_repo_watch_for(std::time::Duration::from_secs(5));
+    tracker.refresh_repo_watches();
     Ok(cloned)
 }
 

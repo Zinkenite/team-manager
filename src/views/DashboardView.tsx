@@ -63,10 +63,11 @@ const PRIORITY_DOT: Record<StudioTask['priority'], string> = {
   low: 'bg-zinc-500',
 };
 
-function classifyTool(appName: string): 'godot' | 'blender' | 'manual' {
+function classifyTool(appName: string): 'godot' | 'blender' | 'workspace' | 'manual' {
   const lower = appName.toLowerCase();
   if (lower.includes('godot')) return 'godot';
   if (lower.includes('blender')) return 'blender';
+  if (lower.includes('workspace') || lower.includes('repo')) return 'workspace';
   return 'manual';
 }
 
@@ -110,15 +111,17 @@ export function DashboardView({
   const toolTotals = useMemo(() => {
     let godot = 0;
     let blender = 0;
+    let workspace = 0;
     let manual = 0;
     for (const e of weekEntries) {
       const tool = classifyTool(e.appName);
       if (tool === 'godot') godot += e.durationSeconds;
       else if (tool === 'blender') blender += e.durationSeconds;
+      else if (tool === 'workspace') workspace += e.durationSeconds;
       else manual += e.durationSeconds;
     }
-    const total = godot + blender + manual;
-    return { godot, blender, manual, total };
+    const total = godot + blender + workspace + manual;
+    return { godot, blender, workspace, manual, total };
   }, [weekEntries]);
 
   // 7-day stacked bar data (Team vs Me)
@@ -136,6 +139,7 @@ export function DashboardView({
 
       let godot = 0;
       let blender = 0;
+      let workspace = 0;
       let manual = 0;
       for (const e of sourceEntries) {
         const seconds = daySeconds(e,d);
@@ -143,11 +147,12 @@ export function DashboardView({
         const tool = classifyTool(e.appName);
         if (tool === 'godot') godot += seconds;
         else if (tool === 'blender') blender += seconds;
+        else if (tool === 'workspace') workspace += seconds;
         else manual += seconds;
       }
 
-      const total = godot + blender + manual;
-      return { key, label, godot, blender, manual, total };
+      const total = godot + blender + workspace + manual;
+      return { key, label, godot, blender, workspace, manual, total };
     });
   }, [weekEntries, chartScope, myUserId]);
 
@@ -404,6 +409,12 @@ export function DashboardView({
               <span className="text-[10px] text-[#6C8879]">Blender</span>
             </div>
             <div className="flex items-baseline gap-1">
+              <span className="text-base font-mono font-semibold text-violet-300">
+                {formatHoursDecimal(toolTotals.workspace)}h
+              </span>
+              <span className="text-[10px] text-[#6C8879]">Workspace</span>
+            </div>
+            <div className="flex items-baseline gap-1">
               <span className="text-base font-mono font-semibold text-emerald-300">
                 {formatHoursDecimal(toolTotals.manual)}h
               </span>
@@ -420,6 +431,10 @@ export function DashboardView({
                 <div
                   className="h-full bg-amber-400 transition-all"
                   style={{ width: `${(toolTotals.blender / toolTotals.total) * 100}%` }}
+                />
+                <div
+                  className="h-full bg-violet-400 transition-all"
+                  style={{ width: `${(toolTotals.workspace / toolTotals.total) * 100}%` }}
                 />
                 <div
                   className="h-full bg-emerald-400 transition-all"
@@ -519,6 +534,9 @@ export function DashboardView({
                   <span className="w-2 h-2 rounded-[2px] bg-amber-400" /> Blender
                 </span>
                 <span className="flex items-center gap-1">
+                  <span className="w-2 h-2 rounded-[2px] bg-violet-400" /> Workspace
+                </span>
+                <span className="flex items-center gap-1">
                   <span className="w-2 h-2 rounded-[2px] bg-emerald-400" /> Manual
                 </span>
               </div>
@@ -554,6 +572,7 @@ export function DashboardView({
               const totalPct = day.total > 0 ? Math.max(6, Math.round((day.total / maxDaySecs) * 100)) : 0;
               const godotShare = day.total > 0 ? (day.godot / day.total) * 100 : 0;
               const blenderShare = day.total > 0 ? (day.blender / day.total) * 100 : 0;
+              const workspaceShare = day.total > 0 ? (day.workspace / day.total) * 100 : 0;
               const manualShare = day.total > 0 ? (day.manual / day.total) * 100 : 0;
 
               return (
@@ -584,6 +603,12 @@ export function DashboardView({
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-violet-400" /> Workspace
+                        </span>
+                        <span className="font-mono text-violet-300">{formatDurationShort(day.workspace)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" /> Manual
                         </span>
                         <span className="font-mono text-emerald-300">{formatDurationShort(day.manual)}</span>
@@ -607,6 +632,12 @@ export function DashboardView({
                           <div
                             className="w-full bg-amber-400"
                             style={{ height: `${blenderShare}%` }}
+                          />
+                        )}
+                        {day.workspace > 0 && (
+                          <div
+                            className="w-full bg-violet-400"
+                            style={{ height: `${workspaceShare}%` }}
                           />
                         )}
                         {day.manual > 0 && (
