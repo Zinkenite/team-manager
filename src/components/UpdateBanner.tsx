@@ -1,5 +1,5 @@
-import { ArrowDownToLine, RefreshCw, Sparkles, X } from 'lucide-react';
-import type { UpdateInfo } from '../lib/updater';
+import { ArrowDownToLine, ExternalLink, RefreshCw, Sparkles, X } from 'lucide-react';
+import { getReleaseInstallerUrl, type UpdateInfo } from '../lib/updater';
 
 interface UpdateBannerProps {
   update: UpdateInfo | null;
@@ -32,12 +32,24 @@ export function UpdateBanner({
 
       <div className="flex items-center gap-2 shrink-0">
         {installing ? (
-          <div className="flex items-center gap-2 text-[#A7F3D0]">
-            <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-            <span className="font-mono tabular-nums">
-              {progress !== null ? `Downloading ${progress}%` : 'Installing...'}
-            </span>
-          </div>
+          <>
+            <div className="flex items-center gap-2 text-[#A7F3D0]">
+              <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              <span className="font-mono tabular-nums">
+                {progress !== null ? `Downloading ${progress}%` : 'Installing...'}
+              </span>
+            </div>
+            <a
+              href={getReleaseInstallerUrl(update.version)}
+              target="_blank"
+              rel="noreferrer"
+              title="Download installer directly in your browser"
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#162C22] hover:bg-[#1E3B2E] border border-[#274D3C] text-[#9EE8C8] transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              Direct .exe
+            </a>
+          </>
         ) : (
           <>
             <button
@@ -47,6 +59,16 @@ export function UpdateBanner({
               <ArrowDownToLine className="w-3.5 h-3.5" />
               Update &amp; Restart
             </button>
+            <a
+              href={getReleaseInstallerUrl(update.version)}
+              target="_blank"
+              rel="noreferrer"
+              title="Download installer directly in your browser"
+              className="flex items-center gap-1 px-2 py-1 rounded-md bg-[#162C22] hover:bg-[#1E3B2E] border border-[#274D3C] text-[#9EE8C8] transition-colors cursor-pointer"
+            >
+              <ExternalLink className="w-3 h-3" />
+              .exe
+            </a>
             <button
               onClick={onDismiss}
               className="p-1 rounded text-[#6B967E] hover:text-white cursor-pointer"

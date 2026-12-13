@@ -27,28 +27,49 @@ export async function checkForAppUpdate(): Promise<UpdateInfo | null> {
   }
 }
 
+export function getReleaseInstallerUrl(version: string): string {
+  const clean = version.replace(/^v/i, '');
+  return `https://github.com/Zinkenite/team-manager/releases/download/v${clean}/HackTrack_${clean}_x64-setup.exe`;
+}
+
 export async function installAppUpdate(
   update: Update,
   onProgress?: (percent: number | null) => void
 ): Promise<void> {
   let downloaded = 0;
   let total = 0;
+  const FALLBACK_TOTAL_BYTES = 3.3 * 1024 * 1024;
   onProgress?.(0);
 
-  // Download first with progress reporting
-  await update.download((event) => {
-    if (event.event === 'Started') {
-      total = event.data.contentLength ?? 0;
-      onProgress?.(0);
-    } else if (event.event === 'Progress') {
-      downloaded += event.data.chunkLength;
-      if (total > 0) {
-        onProgress?.(Math.min(99, Math.round((downloaded / total) * 100)));
+  // Download with explicit 45s HTTP timeout + 60s JS watchdog so it can never hang at 0% forever
+  const downloadPromise = update.download(
+    (event) => {
+      if (event.event === 'Started') {
+        total = event.data.contentLength ?? 0;
+        onProgress?.(1);
+      } else if (event.event === 'Progress') {
+        downloaded += event.data.chunkLength;
+        const denom = total > 0 ? total : FALLBACK_TOTAL_BYTES;
+        onProgress?.(Math.min(99, Math.max(1, Math.round((downloaded / denom) * 100))));
+      } else if (event.event === 'Finished') {
+        onProgress?.(100);
       }
-    } else if (event.event === 'Finished') {
-      onProgress?.(100);
-    }
+    },
+    { timeout: 45_000 }
+  );
+
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeoutPromise = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => {
+      reject(new Error('Download timed out after 60s — use the Direct Installer button to update.'));
+    }, 60_000);
   });
+
+  try {
+    await Promise.race([downloadPromise, timeoutPromise]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 
   // Switch UI to "Installing...", close overlay, and allow NSIS to close the main window cleanly
   onProgress?.(null);
