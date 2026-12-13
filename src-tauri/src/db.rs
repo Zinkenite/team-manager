@@ -63,16 +63,6 @@ impl Database {
                 created_at TEXT NOT NULL
             );
 
-            CREATE TABLE IF NOT EXISTS approved_repos (
-                id TEXT PRIMARY KEY,
-                project_id TEXT NOT NULL REFERENCES approved_projects(id) ON DELETE CASCADE,
-                normalized_url TEXT NOT NULL UNIQUE,
-                raw_url TEXT NOT NULL,
-                root_commit TEXT,
-                label TEXT NOT NULL DEFAULT 'Primary Repo',
-                created_at TEXT NOT NULL
-            );
-
             CREATE TABLE IF NOT EXISTS local_repo_paths (
                 normalized_url TEXT PRIMARY KEY,
                 local_path TEXT NOT NULL,
@@ -180,6 +170,41 @@ impl Database {
             "#,
         )
         .map_err(|e| format!("Migration failed: {e}"))?;
+
+        // Older caches reserved a URL globally, even for projects hidden by team filters.
+        let tx = conn.unchecked_transaction().map_err(|e| e.to_string())?;
+        let global_url: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM pragma_index_list('approved_repos') i
+             WHERE i.[unique] = 1 AND (SELECT count(*) FROM pragma_index_info(i.name)) = 1
+             AND EXISTS (SELECT 1 FROM pragma_index_info(i.name) WHERE name = 'normalized_url'))",
+            [], |row| row.get(0),
+        ).map_err(|e| e.to_string())?;
+        if global_url {
+            tx.execute("ALTER TABLE approved_repos RENAME TO legacy_approved_repos", [])
+                .map_err(|e| e.to_string())?;
+        }
+        tx.execute_batch("
+            CREATE TABLE IF NOT EXISTS approved_repos (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES approved_projects(id) ON DELETE CASCADE,
+                normalized_url TEXT NOT NULL,
+                raw_url TEXT NOT NULL,
+                root_commit TEXT,
+                label TEXT NOT NULL DEFAULT 'Primary Repo',
+                created_at TEXT NOT NULL,
+                UNIQUE (project_id, normalized_url)
+            );
+            CREATE INDEX IF NOT EXISTS idx_repo_url ON approved_repos(normalized_url);
+        ").map_err(|e| e.to_string())?;
+        if global_url {
+            tx.execute_batch("
+                INSERT INTO approved_repos (id, project_id, normalized_url, raw_url, root_commit, label, created_at)
+                SELECT id, project_id, normalized_url, raw_url, root_commit, label, created_at
+                FROM legacy_approved_repos;
+                DROP TABLE legacy_approved_repos;
+            ").map_err(|e| e.to_string())?;
+        }
+        tx.commit().map_err(|e| e.to_string())?;
 
         // Never guess the account for a legacy session on a shared device.
         for (table, column) in [
@@ -545,8 +570,8 @@ impl Database {
                 conn.execute(
                     "INSERT INTO approved_repos (id, project_id, normalized_url, raw_url, root_commit, label, created_at)
                      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)
-                     ON CONFLICT(normalized_url) DO UPDATE SET
-                       project_id = excluded.project_id,
+                     ON CONFLICT(project_id, normalized_url) DO UPDATE SET
+                       id = excluded.id,
                        raw_url = excluded.raw_url,
                        label = excluded.label",
                     params![r.id, p.id, norm, r.raw_url, r.root_commit, r.label, r.created_at],
@@ -578,20 +603,28 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO approved_repos (id, project_id, normalized_url, raw_url, root_commit, label, created_at)
-             VALUES (?1, ?2, ?3, ?4, NULL, ?5, ?6)",
+             SELECT ?1, ?2, ?3, ?4, NULL, ?5, ?6 FROM approved_projects
+             WHERE id=?2 AND team_id=(SELECT value FROM app_settings WHERE key='team_id')
+             ON CONFLICT(project_id, normalized_url) DO NOTHING",
             params![id, project_id, normalized, raw_url.trim(), label.trim(), now],
-        )
-        .map_err(|e| format!("Repository already approved or DB error: {e}"))?;
+        ).map_err(|e| format!("Could not save tracked repository: {e}"))?;
 
-        Ok(ApprovedRepo {
-            id,
-            project_id: project_id.to_string(),
-            normalized_url: normalized,
-            raw_url: raw_url.trim().to_string(),
-            root_commit: None,
-            label: label.trim().to_string(),
-            created_at: now,
-        })
+        conn.query_row(
+            "SELECT r.id, r.raw_url, r.root_commit, r.label, r.created_at
+             FROM approved_repos r JOIN approved_projects p ON p.id=r.project_id
+             WHERE r.project_id=?1 AND r.normalized_url=?2
+             AND p.team_id=(SELECT value FROM app_settings WHERE key='team_id')",
+            params![project_id, normalized],
+            |row| Ok(ApprovedRepo {
+                id: row.get(0)?,
+                project_id: project_id.to_string(),
+                normalized_url: normalized.clone(),
+                raw_url: row.get(1)?,
+                root_commit: row.get(2)?,
+                label: row.get(3)?,
+                created_at: row.get(4)?,
+            }),
+        ).map_err(|e| format!("Could not load repository for the active project: {e}"))
     }
 
     pub fn remove_approved_repo(&self, repo_id: &str) -> Result<(), String> {
@@ -1491,6 +1524,52 @@ pub fn default_board_columns() -> Vec<BoardColumn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn legacy_repo_does_not_block_another_project() -> Result<(), String> {
+        let db = Database {
+            conn: Mutex::new(Connection::open_in_memory().unwrap()),
+            sync_needed: tokio::sync::Notify::new(),
+        };
+        db.migrate()?;
+        db.conn.lock().unwrap().execute_batch("
+            INSERT INTO approved_projects (id,name,slug,created_at) VALUES ('legacy','Legacy','legacy','2026-01-01');
+            DROP TABLE approved_repos;
+            CREATE TABLE IF NOT EXISTS approved_repos (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL REFERENCES approved_projects(id) ON DELETE CASCADE,
+                normalized_url TEXT NOT NULL UNIQUE,
+                raw_url TEXT NOT NULL,
+                root_commit TEXT,
+                label TEXT NOT NULL DEFAULT 'Primary Repo',
+                created_at TEXT NOT NULL
+            );
+            INSERT INTO approved_repos VALUES ('old','legacy','github.com/org/game',
+                'https://github.com/org/game.git', NULL,'Game','2026-01-01');
+        ").unwrap();
+        db.migrate()?;
+        db.migrate()?;
+        let preserved: i64 = db.conn.lock().unwrap().query_row(
+            "SELECT count(*) FROM approved_repos WHERE id='old' AND project_id='legacy'",
+            [], |row| row.get(0),
+        ).unwrap();
+        assert_eq!(preserved, 1);
+        let url = "https://github.com/org/game.git";
+        db.set_setting("team_id", "one")?;
+        let first = db.create_project("First", "#000", 20.0, "")?;
+        let repo = db.add_approved_repo(&first.id, url, "Game")?;
+        assert_eq!(repo.normalized_url, "github.com/org/game");
+        assert_eq!(db.add_approved_repo(&first.id, url, "Game")?.id, repo.id);
+        db.set_setting("team_id", "two")?;
+        let second = db.create_project("Second", "#000", 20.0, "")?;
+        db.add_approved_repo(&second.id, url, "Game")?;
+        let projects = db.list_projects()?;
+        db.sync_cloud_projects_to_local(&projects, Some("two".into()))?;
+        assert_eq!(db.find_project_by_normalized_repo(&repo.normalized_url)?.unwrap().0.id, second.id);
+        db.set_setting("team_id", "one")?;
+        assert_eq!(db.list_projects()?[0].repos[0].id, repo.id);
+        Ok(())
+    }
 
     #[test]
     fn sessions_keep_their_owner_across_switches_and_upgrades() -> Result<(), String> {

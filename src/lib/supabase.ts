@@ -715,7 +715,7 @@ export async function pushCloudRepo(
     normalized_url: repo.normalizedUrl,
     raw_url: repo.rawUrl,
     label: repo.label,
-  });
+  }, { onConflict: 'project_id,normalized_url', ignoreDuplicates: true });
   if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }
 

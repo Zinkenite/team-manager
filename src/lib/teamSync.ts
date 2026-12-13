@@ -160,6 +160,9 @@ export class TeamOutbox {
         this.queue.shift();
         this.changed(write.table);
         this.persist();
+        if (write.table === 'project_repos' && !this.hasProjectWrites()) {
+          window.dispatchEvent(new Event('hacktrack:reconcile'));
+        }
         this.delay = 2000;
       }
     } catch (error) {
