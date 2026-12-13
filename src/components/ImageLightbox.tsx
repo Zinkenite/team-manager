@@ -1,6 +1,8 @@
 import { useImageSource } from './StudioImage';
-import { useEffect } from 'react';
-import { ExternalLink, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Check, Copy, ExternalLink, X } from 'lucide-react';
+import { copyImageToClipboard } from '../lib/media';
+import { api, isTauriRuntime } from '../lib/tauri';
 
 interface ImageLightboxProps {
   src: string | null;
@@ -10,6 +12,12 @@ interface ImageLightboxProps {
 
 export function ImageLightbox({ src: original, caption, onClose }: ImageLightboxProps) {
   const src = useImageSource(original);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    setCopied(false);
+  }, [src]);
+
   useEffect(() => {
     if (!src) return;
     const onKey = (e: KeyboardEvent) => {
@@ -21,6 +29,24 @@ export function ImageLightbox({ src: original, caption, onClose }: ImageLightbox
 
   if (!src) return null;
 
+  const handleOpenExternal = () => {
+    if (isTauriRuntime()) {
+      void api.openExternalUrl(src);
+    } else {
+      window.open(src, '_blank', 'noopener,noreferrer');
+    }
+  };
+
+  const handleCopyImage = async () => {
+    try {
+      await copyImageToClipboard(src);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 1800);
+    } catch {
+      // Ignore clipboard failure
+    }
+  };
+
   return (
     <div
       onClick={onClose}
@@ -31,16 +57,23 @@ export function ImageLightbox({ src: original, caption, onClose }: ImageLightbox
         className="relative max-w-[90vw] max-h-[88vh] flex flex-col items-center gap-2.5"
       >
         <div className="absolute -top-10 right-0 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => void handleCopyImage()}
+            className="h-7 px-2.5 rounded-lg bg-[#111C16] border border-[#244132] text-[11px] text-[#CFE2D8] hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
+          >
+            {copied ? <Check className="w-3 h-3 text-[#34D399]" /> : <Copy className="w-3 h-3" />}
+            {copied ? 'Copied' : 'Copy'}
+          </button>
           {src.startsWith('http') && (
-            <a
-              href={src}
-              target="_blank"
-              rel="noreferrer"
-              className="h-7 px-2.5 rounded-lg bg-[#111C16] border border-[#244132] text-[11px] text-[#CFE2D8] hover:text-white inline-flex items-center gap-1.5"
+            <button
+              type="button"
+              onClick={handleOpenExternal}
+              className="h-7 px-2.5 rounded-lg bg-[#111C16] border border-[#244132] text-[11px] text-[#CFE2D8] hover:text-white inline-flex items-center gap-1.5 cursor-pointer"
             >
               <ExternalLink className="w-3 h-3" />
               Open
-            </a>
+            </button>
           )}
           <button
             type="button"

@@ -513,6 +513,11 @@ pub fn open_folder_in_explorer(path: String) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn open_external_url(url: String) -> Result<(), String> {
+    git_ops::open_url(&url)
+}
+
+#[tauri::command]
 pub async fn get_local_git_identity() -> Result<LocalGitIdentity, String> {
     tauri::async_runtime::spawn_blocking(git_ops::get_local_git_identity)
         .await

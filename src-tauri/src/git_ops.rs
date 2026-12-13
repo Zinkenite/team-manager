@@ -427,6 +427,36 @@ pub fn open_folder(path: &str) -> Result<(), String> {
     Ok(())
 }
 
+pub fn open_url(url: &str) -> Result<(), String> {
+    let trimmed = url.trim();
+    if !(trimmed.starts_with("https://") || trimmed.starts_with("http://")) {
+        return Err("Only http:// and https:// URLs can be opened externally.".to_string());
+    }
+    #[cfg(windows)]
+    {
+        Command::new("rundll32")
+            .args(["url.dll,FileProtocolHandler", trimmed])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(trimmed)
+            .spawn()
+            .map_err(|e| format!("Failed opening URL: {e}"))?;
+    }
+    Ok(())
+}
+
 /// Reads the user's global Git author name & email so HackTrack can auto-attribute commits
 /// to their team profile accurately.
 pub fn get_local_git_identity() -> LocalGitIdentity {

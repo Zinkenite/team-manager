@@ -195,3 +195,40 @@ export function extractImagesFromClipboard(e: React.ClipboardEvent): File[] {
   }
   return files;
 }
+
+/**
+ * Fetches an image URL (e.g. WebP/PNG/data URL) and writes it as image/png to the clipboard.
+ */
+export async function copyImageToClipboard(url: string): Promise<void> {
+  if (!url || !navigator.clipboard?.write || typeof ClipboardItem === 'undefined') {
+    throw new Error('Clipboard image copy is unavailable in this environment.');
+  }
+  const res = await fetch(url);
+  if (!res.ok) {
+    throw new Error('Failed loading image for clipboard copy.');
+  }
+  const blob = await res.blob();
+  let pngBlob: Blob;
+  if (blob.type === 'image/png') {
+    pngBlob = blob;
+  } else {
+    const bitmap = await createImageBitmap(blob);
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) throw new Error('Canvas unavailable');
+      ctx.drawImage(bitmap, 0, 0);
+      pngBlob = await new Promise<Blob>((resolve, reject) => {
+        canvas.toBlob(
+          (b) => (b ? resolve(b) : reject(new Error('PNG conversion failed'))),
+          'image/png'
+        );
+      });
+    } finally {
+      bitmap.close();
+    }
+  }
+  await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+}

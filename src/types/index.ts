@@ -216,6 +216,7 @@ export interface StudioTask {
   subtasks: TaskSubtask[];
   attachments?: TaskAttachment[];
   filePaths?: TaskFilePath[];
+  comments?: BugComment[];
   githubPrUrl: string;
   createdAt: string;
 }

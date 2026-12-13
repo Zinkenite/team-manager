@@ -142,6 +142,7 @@ export const api = {
   gitCloneRepo: (remoteUrl: string, targetParentDir: string, normalizedUrl: string) =>
     invoke<string>('git_clone_repo', { remoteUrl, targetParentDir, normalizedUrl }),
   openFolderInExplorer: (path: string) => invoke<void>('open_folder_in_explorer', { path }),
+  openExternalUrl: (url: string) => invoke<void>('open_external_url', { url }),
   getLocalGitIdentity: () => invoke<LocalGitIdentity>('get_local_git_identity'),
 
   // Floating Always-On-Top Desktop Notification Overlay

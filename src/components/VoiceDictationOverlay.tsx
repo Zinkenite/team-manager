@@ -25,7 +25,7 @@ function isDictationEligible(el: Element | null): el is EditableElement {
     return false;
   }
   const rect = el.getBoundingClientRect();
-  return rect.width >= 80 && rect.height >= 20;
+  return rect.width >= 80 && rect.height >= 14;
 }
 
 function insertTranscriptIntoElement(
@@ -226,7 +226,7 @@ export function VoiceDictationOverlay({
         return;
       }
       const rect = el.getBoundingClientRect();
-      if (rect.width < 80 || rect.height < 20) {
+      if (rect.width < 80 || rect.height < 14) {
         setPos(null);
         return;
       }

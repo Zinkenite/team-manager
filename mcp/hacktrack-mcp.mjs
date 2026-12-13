@@ -417,6 +417,7 @@ async function handleToolCall(name, args = {}) {
         subtasks: [],
         attachments: [],
         file_paths: normalizeFilePaths(args.file_paths),
+        comments: [],
         github_pr_url: '',
         created_by: cfg.userId,
         updated_at: new Date().toISOString(),
@@ -714,7 +715,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.21' },
+          serverInfo: { name: 'hacktrack', version: '0.10.22' },
         },
       });
     } else if (method === 'ping') {

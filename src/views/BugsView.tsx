@@ -418,7 +418,7 @@ export function BugsView({
           value={quickTitle}
           onChange={(e) => setQuickTitle(e.target.value)}
           placeholder="Report a bug and press Enter (press N to focus)..."
-          className="flex-1 bg-transparent text-xs text-white placeholder-[#547061]"
+          className="flex-1 h-7 bg-transparent text-xs text-white placeholder-[#547061]"
         />
         <SelectDropdown
           size="sm"

@@ -1,6 +1,7 @@
 import { Modal } from './components/Modal';
 import { lazy, Suspense, useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { ClipboardPaste, Copy, Scissors } from 'lucide-react';
+import { ClipboardPaste, Copy, ExternalLink, Scissors } from 'lucide-react';
+import { copyImageToClipboard } from './lib/media';
 import { TeamOutbox, chatOrder, mergeRow } from './lib/teamSync';
 import { listen } from '@tauri-apps/api/event';
 import { Sidebar, type CloudSyncState } from './components/Sidebar';
@@ -197,6 +198,8 @@ export function App() {
   bugsRef.current = bugs;
   const [unreadBugCommentIds, setUnreadBugCommentIds] = useState<Set<string>>(() => new Set());
   const activeBugIdRef = useRef<string | null>(null);
+  const [unreadTaskCommentIds, setUnreadTaskCommentIds] = useState<Set<string>>(() => new Set());
+  const activeTaskIdRef = useRef<string | null>(null);
   const [hasUnreadTasks, setHasUnreadTasks] = useState(false);
   const [hasUnreadFeedback, setHasUnreadFeedback] = useState(false);
   const hydratedNotifScopeRef = useRef<string>('');
@@ -310,6 +313,7 @@ export function App() {
           notifications: notifications.slice(0, 50),
           unreadChatCount,
           unreadBugCommentIds: Array.from(unreadBugCommentIds),
+          unreadTaskCommentIds: Array.from(unreadTaskCommentIds),
           hasUnreadTasks,
           hasUnreadFeedback,
         })
@@ -321,6 +325,7 @@ export function App() {
     notifications,
     unreadChatCount,
     unreadBugCommentIds,
+    unreadTaskCommentIds,
     hasUnreadTasks,
     hasUnreadFeedback,
     settings.userId,
@@ -488,6 +493,7 @@ export function App() {
             notifications?: AppNotification[];
             unreadChatCount?: number;
             unreadBugCommentIds?: string[];
+            unreadTaskCommentIds?: string[];
             hasUnreadTasks?: boolean;
             hasUnreadFeedback?: boolean;
           };
@@ -496,12 +502,16 @@ export function App() {
           setUnreadBugCommentIds(
             new Set(Array.isArray(parsed.unreadBugCommentIds) ? parsed.unreadBugCommentIds : [])
           );
+          setUnreadTaskCommentIds(
+            new Set(Array.isArray(parsed.unreadTaskCommentIds) ? parsed.unreadTaskCommentIds : [])
+          );
           setHasUnreadTasks(Boolean(parsed.hasUnreadTasks));
           setHasUnreadFeedback(Boolean(parsed.hasUnreadFeedback));
         } else {
           setNotifications([]);
           setUnreadChatCount(0);
           setUnreadBugCommentIds(new Set());
+          setUnreadTaskCommentIds(new Set());
           setHasUnreadTasks(false);
           setHasUnreadFeedback(false);
         }
@@ -509,6 +519,7 @@ export function App() {
         setNotifications([]);
         setUnreadChatCount(0);
         setUnreadBugCommentIds(new Set());
+        setUnreadTaskCommentIds(new Set());
         setHasUnreadTasks(false);
         setHasUnreadFeedback(false);
       }
@@ -518,6 +529,7 @@ export function App() {
       setNotifications([]);
       setUnreadChatCount(0);
       setUnreadBugCommentIds(new Set());
+      setUnreadTaskCommentIds(new Set());
       setHasUnreadTasks(false);
       setHasUnreadFeedback(false);
     }
@@ -1006,6 +1018,40 @@ export function App() {
                     'task',
                     'tasks', rowId
                   );
+                }
+                if (
+                  typeof setUnreadTaskCommentIds !== 'undefined' &&
+                  typeof activeTaskIdRef !== 'undefined'
+                ) {
+                  const nextTask = toStudioTask(row);
+                  const prevIds = new Set((prev?.comments ?? []).map((c) => c.id));
+                  const myClean = myName.trim().toLowerCase();
+                  const newComments = (nextTask.comments ?? []).filter(
+                    (c) =>
+                      !c.isAttachment &&
+                      !prevIds.has(c.id) &&
+                      (!myClean || c.author.trim().toLowerCase() !== myClean)
+                  );
+                  if (newComments.length > 0) {
+                    if (!(sectionRef.current === 'tasks' && activeTaskIdRef.current === rowId)) {
+                      setUnreadTaskCommentIds((prevSet) => {
+                        if (prevSet.has(rowId)) return prevSet;
+                        const next = new Set(prevSet);
+                        next.add(rowId);
+                        return next;
+                      });
+                    }
+                    const latest = newComments[newComments.length - 1];
+                    const preview =
+                      latest.body?.trim() || (latest.imageUrl ? '[Screenshot]' : 'New comment');
+                    dispatchNotification(
+                      `${latest.author} commented on a task`,
+                      `${nextTask.title}: ${preview}`,
+                      'task',
+                      'tasks',
+                      rowId
+                    );
+                  }
                 }
               }
             }
@@ -1948,6 +1994,19 @@ export function App() {
     activeBugIdRef.current = bugId;
   }, []);
 
+  const markTaskRead = useCallback((taskId: string) => {
+    setUnreadTaskCommentIds((prev) => {
+      if (!prev.has(taskId)) return prev;
+      const next = new Set(prev);
+      next.delete(taskId);
+      return next;
+    });
+  }, []);
+
+  const handleSelectedTaskChange = useCallback((taskId: string | null) => {
+    activeTaskIdRef.current = taskId;
+  }, []);
+
   // Keep the 1 Hz desktop timer outside expensive board and chat rendering.
   const collaborationView = useMemo(() => <>
     {section === 'tasks' && (
@@ -1956,8 +2015,13 @@ export function App() {
         tasks={tasks}
         projects={projects}
         roster={roster}
+        currentUserId={settings.userId}
         currentUserName={currentUserName}
+        isOwner={myProfile?.role === 'owner'}
         teamId={settings.teamId}
+        unreadTaskIds={unreadTaskCommentIds}
+        onMarkTaskRead={markTaskRead}
+        onSelectedTaskChange={handleSelectedTaskChange}
         onSaveBoard={saveBoard}
         onDeleteBoard={removeBoard}
         onSaveTask={saveTask}
@@ -2019,8 +2083,9 @@ export function App() {
         onToast={showToast}
       />
     )}
-  </>, [section, focusItem, settings, projects, roster, currentUserName, boards, tasks, bugs, feedback,
-    chatMessages, hasOlder, loadingOlder, recentPresence, outbox, queueVersion, syncFromTeamCloud, cloudSyncState, unreadBugCommentIds, markBugRead, handleSelectedBugChange]);
+  </>, [section, focusItem, settings, projects, roster, myProfile?.role, currentUserName, boards, tasks, bugs, feedback,
+    chatMessages, hasOlder, loadingOlder, recentPresence, outbox, queueVersion, syncFromTeamCloud, cloudSyncState,
+    unreadBugCommentIds, markBugRead, handleSelectedBugChange, unreadTaskCommentIds, markTaskRead, handleSelectedTaskChange]);
 
   const ensurePrimaryProject = async () => {
     if (projects.length > 0) return projects[0].id;
@@ -2108,6 +2173,49 @@ export function App() {
                     editable.select();
                   },
                 },
+              ],
+            });
+            return;
+          }
+        }
+        const imgEl = target?.closest('img') as HTMLImageElement | null;
+        if (imgEl) {
+          const imgSrc = imgEl.currentSrc || imgEl.src;
+          const rect = imgEl.getBoundingClientRect();
+          if (imgSrc && rect.width >= 40) {
+            e.preventDefault();
+            setContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              items: [
+                {
+                  id: 'img-copy',
+                  label: 'Copy Image',
+                  icon: <Copy className="w-3.5 h-3.5" />,
+                  onSelect: () => {
+                    void copyImageToClipboard(imgSrc)
+                      .then(() => showToast('Image copied to clipboard'))
+                      .catch((err) =>
+                        showToast(err instanceof Error ? err.message : 'Failed to copy image')
+                      );
+                  },
+                },
+                ...(imgSrc.startsWith('http')
+                  ? [
+                      {
+                        id: 'img-open',
+                        label: 'Open in Browser',
+                        icon: <ExternalLink className="w-3.5 h-3.5" />,
+                        onSelect: () => {
+                          if (isTauriRuntime()) {
+                            void api.openExternalUrl(imgSrc);
+                          } else {
+                            window.open(imgSrc, '_blank', 'noopener,noreferrer');
+                          }
+                        },
+                      },
+                    ]
+                  : []),
               ],
             });
             return;
@@ -2243,7 +2351,7 @@ export function App() {
             }}
             counts={{
               tasks: tasks.filter((t) => t.status !== 'done').length,
-              tasksUnread: hasUnreadTasks ? 1 : 0,
+              tasksUnread: (hasUnreadTasks ? 1 : 0) + unreadTaskCommentIds.size,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
               bugsUnread: unreadBugCommentIds.size,
               feedback: feedback.filter((f) => !f.convertedTaskId).length,

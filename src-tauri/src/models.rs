@@ -298,6 +298,8 @@ pub struct StudioTask {
     pub attachments: Vec<TaskAttachment>,
     #[serde(default)]
     pub file_paths: Vec<TaskFilePath>,
+    #[serde(default)]
+    pub comments: Vec<BugComment>,
     pub github_pr_url: String,
     pub created_at: String,
 }

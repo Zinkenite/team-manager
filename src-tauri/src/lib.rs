@@ -208,6 +208,7 @@ pub fn run() {
             commands::git_abort_merge,
             commands::git_clone_repo,
             commands::open_folder_in_explorer,
+            commands::open_external_url,
             commands::get_local_git_identity,
             commands::show_desktop_overlay,
             commands::get_pending_overlay_notification,

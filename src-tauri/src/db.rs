@@ -141,6 +141,7 @@ impl Database {
                 subtasks_json TEXT NOT NULL DEFAULT '[]',
                 attachments_json TEXT NOT NULL DEFAULT '[]',
                 file_paths_json TEXT NOT NULL DEFAULT '[]',
+                comments_json TEXT NOT NULL DEFAULT '[]',
                 github_pr_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
@@ -267,6 +268,10 @@ impl Database {
         );
         let _ = conn.execute(
             "ALTER TABLE studio_tasks ADD COLUMN file_paths_json TEXT NOT NULL DEFAULT '[]'",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE studio_tasks ADD COLUMN comments_json TEXT NOT NULL DEFAULT '[]'",
             [],
         );
         let _ = conn.execute(
@@ -1239,7 +1244,7 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, board_id, project_id, milestone_id, title, description, status, priority, assignee,
-                        due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, github_pr_url, created_at
+                        due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, comments_json, github_pr_url, created_at
                  FROM studio_tasks ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -1254,6 +1259,9 @@ impl Database {
                 let file_paths_str: String = row.get(14)?;
                 let file_paths: Vec<TaskFilePath> =
                     serde_json::from_str(&file_paths_str).unwrap_or_default();
+                let comments_str: String = row.get(15)?;
+                let comments: Vec<BugComment> =
+                    serde_json::from_str(&comments_str).unwrap_or_default();
                 Ok(StudioTask {
                     id: row.get(0)?,
                     board_id: row.get(1)?,
@@ -1270,8 +1278,9 @@ impl Database {
                     subtasks,
                     attachments,
                     file_paths,
-                    github_pr_url: row.get(15)?,
-                    created_at: row.get(16)?,
+                    comments,
+                    github_pr_url: row.get(16)?,
+                    created_at: row.get(17)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -1291,11 +1300,12 @@ impl Database {
         let subtasks_json = serde_json::to_string(&t.subtasks).unwrap_or_else(|_| "[]".to_string());
         let attachments_json = serde_json::to_string(&t.attachments).unwrap_or_else(|_| "[]".to_string());
         let file_paths_json = serde_json::to_string(&t.file_paths).unwrap_or_else(|_| "[]".to_string());
+        let comments_json = serde_json::to_string(&t.comments).unwrap_or_else(|_| "[]".to_string());
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_tasks
-             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, github_pr_url, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17)
+             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, comments_json, github_pr_url, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
              ON CONFLICT(id) DO UPDATE SET
                board_id = excluded.board_id,
                project_id = excluded.project_id,
@@ -1311,6 +1321,7 @@ impl Database {
                subtasks_json = excluded.subtasks_json,
                attachments_json = excluded.attachments_json,
                file_paths_json = excluded.file_paths_json,
+               comments_json = excluded.comments_json,
                github_pr_url = excluded.github_pr_url",
             params![
                 t.id,
@@ -1328,6 +1339,7 @@ impl Database {
                 subtasks_json,
                 attachments_json,
                 file_paths_json,
+                comments_json,
                 t.github_pr_url,
                 t.created_at
             ],
