@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Loader2, Mic, Square, X } from 'lucide-react';
 import {
   createLocalRecorder,
+  MAX_DICTATION_MS,
   onSpeechProgress,
   type LocalRecorderSession,
 } from '../lib/localSpeech';
@@ -152,9 +153,10 @@ export function VoiceDictationOverlay({
       };
       const session = createLocalRecorder({
         deviceId: voiceSettingsRef.current.deviceId || undefined,
-        autoStopOnSilence: voiceSettingsRef.current.autoStopOnSilence,
+        maxDurationMs: MAX_DICTATION_MS,
         onLevel: setMicLevel,
         onAutoStop: () => {
+          onToast('Stopped listening after 90s limit.');
           void stopAndTranscribe();
         },
       });

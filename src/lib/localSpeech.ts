@@ -177,9 +177,11 @@ export function transcribePcm(audio: Float32Array): Promise<string> {
   });
 }
 
+export const MAX_DICTATION_MS = 90_000;
+
 export interface LocalRecorderOptions {
   deviceId?: string;
-  autoStopOnSilence?: boolean;
+  maxDurationMs?: number;
   onLevel?: (level: number) => void;
   onAutoStop?: () => void;
 }
@@ -222,8 +224,7 @@ export async function openMicrophoneStream(deviceId?: string): Promise<MediaStre
 
 export function attachLiveLevelMeter(
   stream: MediaStream,
-  onLevel: (level: number) => void,
-  vad?: { enabled?: boolean; onSilence?: () => void }
+  onLevel: (level: number) => void
 ): () => void {
   const AudioCtx =
     window.AudioContext ||
@@ -239,9 +240,6 @@ export function attachLiveLevelMeter(
   const data = new Uint8Array(analyser.frequencyBinCount);
   let rafId = 0;
   let disposed = false;
-  let speechDetected = false;
-  let silenceStartedAt = 0;
-  let silenceFired = false;
 
   const tick = () => {
     if (disposed) return;
@@ -254,21 +252,6 @@ export function attachLiveLevelMeter(
     const rms = Math.sqrt(sumSq / data.length);
     const normalized = Math.min(1, rms * 5.5);
     onLevel(normalized);
-
-    if (vad?.enabled && !silenceFired) {
-      const now = Date.now();
-      if (rms > 0.024) {
-        speechDetected = true;
-        silenceStartedAt = 0;
-      } else if (speechDetected && rms < 0.015) {
-        if (!silenceStartedAt) {
-          silenceStartedAt = now;
-        } else if (now - silenceStartedAt >= 2200) {
-          silenceFired = true;
-          vad.onSilence?.();
-        }
-      }
-    }
 
     rafId = requestAnimationFrame(tick);
   };
@@ -293,8 +276,13 @@ export function createLocalRecorder(options?: LocalRecorderOptions): LocalRecord
   let recorder: MediaRecorder | null = null;
   let chunks: BlobPart[] = [];
   let stopMeter: (() => void) | null = null;
+  let maxTimer: number | null = null;
 
   const cleanup = () => {
+    if (maxTimer !== null) {
+      window.clearTimeout(maxTimer);
+      maxTimer = null;
+    }
     if (stopMeter) {
       stopMeter();
       stopMeter = null;
@@ -320,15 +308,15 @@ export function createLocalRecorder(options?: LocalRecorderOptions): LocalRecord
         if (e.data && e.data.size > 0) chunks.push(e.data);
       });
 
-      if (options?.onLevel || options?.autoStopOnSilence) {
-        stopMeter = attachLiveLevelMeter(
-          stream,
-          (lvl) => options?.onLevel?.(lvl),
-          {
-            enabled: options?.autoStopOnSilence,
-            onSilence: () => options?.onAutoStop?.(),
-          }
-        );
+      if (options?.onLevel) {
+        stopMeter = attachLiveLevelMeter(stream, (lvl) => options?.onLevel?.(lvl));
+      }
+
+      const maxMs = options?.maxDurationMs ?? MAX_DICTATION_MS;
+      if (maxMs > 0) {
+        maxTimer = window.setTimeout(() => {
+          options?.onAutoStop?.();
+        }, maxMs);
       }
 
       recorder.start(250);

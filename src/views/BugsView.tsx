@@ -1,6 +1,5 @@
 import { StudioImage } from '../components/StudioImage';
-import { useEffect } from 'react';
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Bug,
   Check,
@@ -95,6 +94,9 @@ export function BugsView({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const discussionScrollRef = useRef<HTMLDivElement>(null);
+  const discussionContentRef = useRef<HTMLDivElement>(null);
+  const stickToBottomRef = useRef(true);
+  const programmaticScrollRef = useRef(false);
 
   const assigneeOptions = useMemo(() => {
     const names = new Set<string>(['All', currentUserName]);
@@ -143,6 +145,21 @@ export function BugsView({
     ? selected.comments.filter((c) => c.isAttachment && c.imageUrl)
     : [];
   const selectedDiscussion = selected ? selected.comments.filter((c) => !c.isAttachment) : [];
+  const lastDiscussionCommentId = selectedDiscussion[selectedDiscussion.length - 1]?.id ?? null;
+
+  const scrollDiscussionToBottom = useCallback(() => {
+    const el = discussionScrollRef.current;
+    if (!el) return;
+    programmaticScrollRef.current = true;
+    el.scrollTop = el.scrollHeight;
+    requestAnimationFrame(() => {
+      const curr = discussionScrollRef.current;
+      if (curr) {
+        curr.scrollTop = curr.scrollHeight;
+      }
+      programmaticScrollRef.current = false;
+    });
+  }, []);
 
   useEffect(() => {
     setEditingCommentId(null);
@@ -150,13 +167,44 @@ export function BugsView({
     setConfirmDeleteCommentId(null);
   }, [selectedBugId]);
 
+  useLayoutEffect(() => {
+    if (!selectedBugId) return;
+    stickToBottomRef.current = true;
+    scrollDiscussionToBottom();
+  }, [selectedBugId, selectedDiscussion.length, lastDiscussionCommentId, scrollDiscussionToBottom]);
+
   useEffect(() => {
     if (!selectedBugId) return;
-    requestAnimationFrame(() => {
-      const el = discussionScrollRef.current;
-      if (el) el.scrollTop = el.scrollHeight;
-    });
-  }, [selectedBugId, selectedDiscussion.length]);
+    const scrollEl = discussionScrollRef.current;
+    const contentEl = discussionContentRef.current;
+    if (!scrollEl) return;
+
+    const observer =
+      typeof ResizeObserver !== 'undefined'
+        ? new ResizeObserver(() => {
+            if (stickToBottomRef.current) {
+              scrollDiscussionToBottom();
+            }
+          })
+        : null;
+
+    if (observer) {
+      if (contentEl) observer.observe(contentEl);
+      observer.observe(scrollEl);
+    }
+
+    const onMediaLoad = () => {
+      if (stickToBottomRef.current) {
+        scrollDiscussionToBottom();
+      }
+    };
+    scrollEl.addEventListener('load', onMediaLoad, true);
+
+    return () => {
+      observer?.disconnect();
+      scrollEl.removeEventListener('load', onMediaLoad, true);
+    };
+  }, [selectedBugId, scrollDiscussionToBottom]);
 
   const handleQuickCreate = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -734,8 +782,15 @@ export function BugsView({
                 </div>
                 <div
                   ref={discussionScrollRef}
-                  className="flex-1 min-h-[140px] space-y-2 overflow-y-auto pr-1"
+                  onScroll={(e) => {
+                    if (programmaticScrollRef.current) return;
+                    const el = e.currentTarget;
+                    stickToBottomRef.current =
+                      el.scrollHeight - el.scrollTop - el.clientHeight <= 48;
+                  }}
+                  className="flex-1 min-h-[140px] overflow-y-auto pr-1"
                 >
+                  <div ref={discussionContentRef} className="space-y-2">
                   {selectedDiscussion.map((c) => {
                     const isOwnComment = Boolean(
                       (c.authorId && currentUserId && c.authorId === currentUserId) ||
@@ -851,6 +906,7 @@ export function BugsView({
                       </div>
                     );
                   })}
+                  </div>
                 </div>
 
                 {pendingCommentImg && (

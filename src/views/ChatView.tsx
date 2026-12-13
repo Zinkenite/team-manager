@@ -790,6 +790,7 @@ export function ChatView({
 
                   <div
                     onContextMenu={(e) => {
+                      if ((e.target as HTMLElement | null)?.closest('input, textarea')) return;
                       e.preventDefault();
                       e.stopPropagation();
                       onOpenContextMenu({

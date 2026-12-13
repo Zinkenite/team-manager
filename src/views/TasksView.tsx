@@ -11,12 +11,10 @@ import {
   ChevronRight,
   Clock,
   Copy,
-  ExternalLink,
   FileCode,
   Flag,
   Folder,
   FolderOpen,
-  GitPullRequest,
   GripVertical,
   ImagePlus,
   LayoutGrid,
@@ -147,14 +145,10 @@ export function TasksView({
   const [subtaskDraft, setSubtaskDraft] = useState('');
   const [titleDraft, setTitleDraft] = useState('');
   const [descDraft, setDescDraft] = useState('');
-  const [prDraft, setPrDraft] = useState('');
   const [confirmDeleteTask, setConfirmDeleteTask] = useState(false);
   const [uploadingTaskMedia, setUploadingTaskMedia] = useState(false);
   const [dragOverTaskModal, setDragOverTaskModal] = useState(false);
   const [attachmentError, setAttachmentError] = useState<string | null>(null);
-  const [newPathKind, setNewPathKind] = useState<'file' | 'folder'>('file');
-  const [newPathValue, setNewPathValue] = useState('');
-  const [newPathLabel, setNewPathLabel] = useState('');
   const [copiedPathId, setCopiedPathId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
   const taskFileInputRef = useRef<HTMLInputElement>(null);
@@ -166,12 +160,9 @@ export function TasksView({
   useEffect(() => {
     setTitleDraft(inspectedTask?.title ?? '');
     setDescDraft(inspectedTask?.description ?? '');
-    setPrDraft(inspectedTask?.githubPrUrl ?? '');
     setSubtaskDraft('');
     setConfirmDeleteTask(false);
     setAttachmentError(null);
-    setNewPathValue('');
-    setNewPathLabel('');
   }, [inspectedTask?.id]);
 
   // Keep draft inputs in sync if updated externally while user isn't actively editing them
@@ -179,9 +170,8 @@ export function TasksView({
     if (inspectedTask) {
       setTitleDraft((prev) => (document.activeElement?.getAttribute('data-task-field') === 'title' ? prev : inspectedTask.title));
       setDescDraft((prev) => (document.activeElement?.getAttribute('data-task-field') === 'desc' ? prev : inspectedTask.description));
-      setPrDraft((prev) => (document.activeElement?.getAttribute('data-task-field') === 'pr' ? prev : inspectedTask.githubPrUrl));
     }
-  }, [inspectedTask?.title, inspectedTask?.description, inspectedTask?.githubPrUrl]);
+  }, [inspectedTask?.title, inspectedTask?.description]);
 
   useEffect(() => {
     if (!inspectedId) return;
@@ -576,15 +566,6 @@ export function TasksView({
     if (!picked) return;
     const list = Array.isArray(picked) ? picked : [picked];
     await addFilePaths(list.map((p) => ({ path: p, kind })));
-  };
-
-  const handleAddManualPath = async () => {
-    if (!inspectedTask || !newPathValue.trim()) return;
-    const path = newPathValue.trim();
-    const label = newPathLabel.trim();
-    setNewPathValue('');
-    setNewPathLabel('');
-    await addFilePaths([{ path, kind: newPathKind, label }]);
   };
 
   const updateTaskFilePath = async (id: string, patch: Partial<TaskFilePath>) => {
@@ -1178,9 +1159,6 @@ export function TasksView({
                                       {task.filePaths!.length}
                                     </span>
                                   )}
-                                  {task.githubPrUrl && (
-                                    <GitPullRequest className="w-3 h-3 text-emerald-400" />
-                                  )}
                                   {task.subtasks.length > 0 && (
                                     <span className="font-mono">
                                       {doneSub}/{task.subtasks.length}
@@ -1402,7 +1380,7 @@ export function TasksView({
 
                         {taskAtts.length === 0 ? (
                           <div className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] bg-[#0A110E]/60 px-3 py-2.5 text-[11px] text-[#5D796A] text-center select-none">
-                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag &amp; drop images, audio, or <span className="font-mono text-orange-300">.blend</span> files here.
+                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag and drop files here.
                           </div>
                         ) : (
                           <div className="space-y-2.5">
@@ -1616,58 +1594,6 @@ export function TasksView({
                             })}
                           </div>
                         )}
-
-                        <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setNewPathKind((k) => (k === 'file' ? 'folder' : 'file'))
-                            }
-                            title="Click to toggle File / Folder"
-                            className="h-8 px-2.5 rounded-lg bg-[#101C16] border border-[#243B2F] text-[11px] font-mono text-[#A7F3D0] inline-flex items-center gap-1.5 cursor-pointer shrink-0 hover:border-[#34D399]/50"
-                          >
-                            {newPathKind === 'folder' ? (
-                              <Folder className="w-3 h-3 text-sky-300" />
-                            ) : (
-                              <FileCode className="w-3 h-3 text-[#34D399]" />
-                            )}
-                            <span>{newPathKind}</span>
-                          </button>
-                          <input
-                            type="text"
-                            value={newPathValue}
-                            onChange={(e) => setNewPathValue(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleAddManualPath();
-                              }
-                            }}
-                            placeholder="Paste file or folder path..."
-                            className="flex-1 min-w-[160px] h-8 rounded-lg ht-input px-2.5 text-xs font-mono text-white placeholder-[#486355]"
-                          />
-                          <input
-                            type="text"
-                            value={newPathLabel}
-                            onChange={(e) => setNewPathLabel(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                void handleAddManualPath();
-                              }
-                            }}
-                            placeholder="Name / what is it?"
-                            className="w-40 h-8 rounded-lg ht-input px-2.5 text-xs text-white placeholder-[#486355]"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => void handleAddManualPath()}
-                            disabled={!newPathValue.trim()}
-                            className="h-8 px-3 rounded-lg bg-[#1A2E24] hover:bg-[#234031] disabled:opacity-40 text-xs font-medium text-[#D8EDE2] cursor-pointer"
-                          >
-                            Add
-                          </button>
-                        </div>
                       </div>
                     );
                   })()}
@@ -1872,38 +1798,6 @@ export function TasksView({
                         }
                         className="w-full h-8 rounded-lg ht-input px-2.5 text-xs text-white"
                       />
-                    </div>
-
-                    <div>
-                      <label className="block text-[11px] uppercase tracking-wider text-[#617D6E] mb-1.5">
-                        GitHub PR Link
-                      </label>
-                      <div className="flex items-center gap-1.5">
-                        <input
-                          data-task-field="pr"
-                          type="url"
-                          value={prDraft}
-                          onChange={(e) => setPrDraft(e.target.value)}
-                          onBlur={() => {
-                            if (prDraft !== inspectedTask.githubPrUrl) {
-                              void onSaveTask({ ...inspectedTask, githubPrUrl: prDraft });
-                            }
-                          }}
-                          placeholder="https://github.com/..."
-                          className="flex-1 min-w-0 h-8 rounded-lg ht-input px-2.5 text-xs font-mono text-white placeholder-[#486355]"
-                        />
-                        {/^https?:\/\//i.test(prDraft.trim()) && (
-                          <a
-                            href={prDraft.trim()}
-                            target="_blank"
-                            rel="noreferrer"
-                            className="h-8 w-8 rounded-lg bg-[#14231B] hover:bg-[#1C3227] border border-[#244032] text-[#8CE6BD] flex items-center justify-center shrink-0"
-                            title="Open Pull Request"
-                          >
-                            <ExternalLink className="w-3.5 h-3.5" />
-                          </a>
-                        )}
-                      </div>
                     </div>
 
                     {inspectedTask.trackedSeconds > 0 && (

@@ -305,7 +305,7 @@ export function ReportsView({
   const visibleRows = showAllRows ? filtered : filtered.slice(0, 30);
 
   return (
-    <div className="h-full min-h-[560px] max-w-6xl mx-auto w-full flex flex-col gap-3.5">
+    <div className="min-h-full max-w-6xl mx-auto w-full flex flex-col gap-3.5">
       {/* Header & Filters */}
       <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
         <div>
@@ -737,7 +737,7 @@ export function ReportsView({
       )}
 
       {/* Session Log Table */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex-1 min-h-[145px] flex flex-col">
+      <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex-1 min-h-[340px] flex flex-col">
         <div className="flex items-center justify-between mb-2.5 shrink-0">
           <div>
             <h2 className="text-sm font-semibold text-white">Session Log</h2>

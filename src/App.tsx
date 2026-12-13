@@ -1,5 +1,6 @@
 import { Modal } from './components/Modal';
 import { lazy, Suspense, useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ClipboardPaste, Copy, Scissors } from 'lucide-react';
 import { TeamOutbox, chatOrder, mergeRow } from './lib/teamSync';
 import { listen } from '@tauri-apps/api/event';
 import { Sidebar, type CloudSyncState } from './components/Sidebar';
@@ -114,6 +115,54 @@ const DEFAULT_SETTINGS: AppSettings = {
   autostartEnabled: false,
   trackingPaused: false,
 };
+
+const NON_TEXT_INPUT_TYPES = new Set([
+  'checkbox',
+  'radio',
+  'file',
+  'color',
+  'range',
+  'date',
+  'datetime-local',
+  'month',
+  'time',
+  'week',
+  'button',
+  'submit',
+  'reset',
+  'hidden',
+  'image',
+]);
+
+function replaceEditableText(
+  el: HTMLInputElement | HTMLTextAreaElement,
+  start: number,
+  end: number,
+  text: string
+) {
+  const current = el.value ?? '';
+  const safeStart = Math.max(0, Math.min(start, current.length));
+  const safeEnd = Math.max(safeStart, Math.min(end, current.length));
+  const nextValue = current.slice(0, safeStart) + text + current.slice(safeEnd);
+  const proto =
+    el instanceof HTMLTextAreaElement
+      ? HTMLTextAreaElement.prototype
+      : HTMLInputElement.prototype;
+  const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+  if (setter) {
+    setter.call(el, nextValue);
+  } else {
+    el.value = nextValue;
+  }
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.focus();
+  const nextCursor = safeStart + text.length;
+  try {
+    el.setSelectionRange(nextCursor, nextCursor);
+  } catch {
+    // Ignore selection errors on unsupported input types
+  }
+}
 
 export function App() {
   const [section, setSection] = useState<NavSection>('dashboard');
@@ -1992,7 +2041,78 @@ export function App() {
     <div
       onContextMenu={(e) => {
         const target = e.target as HTMLElement | null;
-        if (target?.closest('input, textarea, [contenteditable="true"]')) return;
+        const editable = target?.closest('input, textarea') as
+          | HTMLInputElement
+          | HTMLTextAreaElement
+          | null;
+        if (editable) {
+          const isNonTextInput =
+            editable instanceof HTMLInputElement &&
+            NON_TEXT_INPUT_TYPES.has((editable.type || 'text').toLowerCase());
+          if (!isNonTextInput) {
+            e.preventDefault();
+            const start = editable.selectionStart ?? 0;
+            const end = editable.selectionEnd ?? 0;
+            const hasSelection = end > start;
+            const selectedText = hasSelection ? editable.value.slice(start, end) : '';
+            const isReadOnly = editable.readOnly || editable.disabled;
+            const hasValue = editable.value.length > 0;
+            setContextMenu({
+              x: e.clientX,
+              y: e.clientY,
+              items: [
+                {
+                  id: 'input-cut',
+                  label: 'Cut',
+                  icon: <Scissors className="w-3.5 h-3.5" />,
+                  shortcut: 'Ctrl+X',
+                  disabled: !hasSelection || isReadOnly,
+                  onSelect: () => {
+                    void navigator.clipboard.writeText(selectedText);
+                    replaceEditableText(editable, start, end, '');
+                  },
+                },
+                {
+                  id: 'input-copy',
+                  label: 'Copy',
+                  icon: <Copy className="w-3.5 h-3.5" />,
+                  shortcut: 'Ctrl+C',
+                  disabled: !hasSelection,
+                  onSelect: () => {
+                    void navigator.clipboard.writeText(selectedText);
+                  },
+                },
+                {
+                  id: 'input-paste',
+                  label: 'Paste',
+                  icon: <ClipboardPaste className="w-3.5 h-3.5" />,
+                  shortcut: 'Ctrl+V',
+                  disabled: isReadOnly,
+                  onSelect: () => {
+                    void navigator.clipboard
+                      .readText()
+                      .then((clip) => {
+                        if (clip) replaceEditableText(editable, start, end, clip);
+                      })
+                      .catch(() => {});
+                  },
+                },
+                {
+                  id: 'input-select-all',
+                  label: 'Select All',
+                  shortcut: 'Ctrl+A',
+                  dividerBefore: true,
+                  disabled: !hasValue,
+                  onSelect: () => {
+                    editable.focus();
+                    editable.select();
+                  },
+                },
+              ],
+            });
+            return;
+          }
+        }
         e.preventDefault();
       }}
       className="flex flex-col h-screen w-screen bg-[#080C0A] text-[#E7F2EC] overflow-hidden border border-[#1A2B22]"

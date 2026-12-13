@@ -350,7 +350,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.20</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.21</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -417,7 +417,7 @@ export function SettingsView({
             <div>
               <div className="text-sm font-medium text-white">Voice &amp; Microphone Dictation</div>
               <div className="text-[11px] text-[#708C7D]">
-                Local offline Whisper (<span className="font-mono text-[#96B8A6]">{VOICE_MODEL_ID}</span>) · <span className="font-mono text-[#A7F3D0]">Alt+M</span> to dictate · <span className="font-mono text-[#A7F3D0]">Esc</span> to cancel
+                Local offline Whisper (<span className="font-mono text-[#96B8A6]">{VOICE_MODEL_ID}</span>) · <span className="font-mono text-[#A7F3D0]">Alt+M</span> to dictate · <span className="font-mono text-[#A7F3D0]">Esc</span> to cancel · Listens until stopped (90s max)
               </div>
             </div>
           </div>
@@ -473,7 +473,7 @@ export function SettingsView({
 
           <div>
             <label className="block text-[11px] text-[#7F9B8C] mb-1">
-              Input Level &amp; Auto-Stop
+              Input Level Test
             </label>
             <div className="flex items-center gap-2">
               <button
@@ -500,23 +500,6 @@ export function SettingsView({
                   style={{ width: `${Math.round(testLevel * 100)}%` }}
                 />
               </div>
-
-              <button
-                type="button"
-                onClick={() =>
-                  setVoiceSettings(
-                    saveVoiceSettings({ autoStopOnSilence: !voiceSettings.autoStopOnSilence })
-                  )
-                }
-                title="Automatically finish recording after ~2s of silence"
-                className={`h-8 px-2.5 rounded-lg border text-[11px] cursor-pointer shrink-0 transition-colors ${
-                  voiceSettings.autoStopOnSilence
-                    ? 'bg-[#122D21] border-[#2E7D57] text-[#8CE6BD]'
-                    : 'bg-[#141E19] border-[#243B2F] text-[#799586]'
-                }`}
-              >
-                {voiceSettings.autoStopOnSilence ? 'Auto-stop On' : 'Manual Stop'}
-              </button>
             </div>
           </div>
         </div>

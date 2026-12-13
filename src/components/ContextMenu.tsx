@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
 
 export interface ContextMenuItem {
   id: string;
   label: string;
   icon?: ReactNode;
+  shortcut?: string;
   danger?: boolean;
   disabled?: boolean;
   dividerBefore?: boolean;
@@ -63,12 +65,12 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
 
   if (!menu) return null;
 
-  return (
+  const content = (
     <div
       ref={ref}
       style={{ left: pos.left, top: pos.top }}
       onContextMenu={(e) => e.preventDefault()}
-      className="fixed z-[100] min-w-[184px] rounded-lg py-1 ht-popover select-none"
+      className="fixed z-[210] min-w-[184px] rounded-lg py-1 ht-popover select-none"
     >
       {menu.title && (
         <div className="px-2.5 py-1 text-[10px] font-mono uppercase tracking-wider text-[#5C7A6B] border-b border-[#1A2C23] mb-1 truncate max-w-[220px]">
@@ -81,6 +83,7 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
           <button
             type="button"
             disabled={item.disabled}
+            onMouseDown={(e) => e.preventDefault()}
             onClick={() => {
               if (item.disabled) return;
               onClose();
@@ -94,9 +97,16 @@ export function ContextMenu({ menu, onClose }: ContextMenuProps) {
           >
             {item.icon && <span className="w-3.5 h-3.5 flex items-center justify-center shrink-0">{item.icon}</span>}
             <span className="truncate">{item.label}</span>
+            {item.shortcut && (
+              <span className="ml-auto pl-4 text-[10px] font-mono text-[#5B7869] shrink-0">
+                {item.shortcut}
+              </span>
+            )}
           </button>
         </div>
       ))}
     </div>
   );
+
+  return typeof document !== 'undefined' ? createPortal(content, document.body) : content;
 }

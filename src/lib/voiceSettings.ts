@@ -1,7 +1,6 @@
 export interface VoiceSettings {
   enabled: boolean;
   deviceId: string;
-  autoStopOnSilence: boolean;
 }
 
 const STORAGE_KEY = 'hacktrack:voice-settings';
@@ -10,7 +9,6 @@ const CHANGE_EVENT = 'hacktrack:voice-settings-changed';
 const DEFAULT_VOICE_SETTINGS: VoiceSettings = {
   enabled: true,
   deviceId: '',
-  autoStopOnSilence: true,
 };
 
 export function loadVoiceSettings(): VoiceSettings {
@@ -22,8 +20,6 @@ export function loadVoiceSettings(): VoiceSettings {
     return {
       enabled: typeof parsed.enabled === 'boolean' ? parsed.enabled : true,
       deviceId: typeof parsed.deviceId === 'string' ? parsed.deviceId : '',
-      autoStopOnSilence:
-        typeof parsed.autoStopOnSilence === 'boolean' ? parsed.autoStopOnSilence : true,
     };
   } catch {
     return { ...DEFAULT_VOICE_SETTINGS };
