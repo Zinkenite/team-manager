@@ -1,11 +1,12 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Loader2, Mic, Square } from 'lucide-react';
+import { Loader2, Mic, Square, X } from 'lucide-react';
 import {
   createLocalRecorder,
   onSpeechProgress,
   type LocalRecorderSession,
 } from '../lib/localSpeech';
+import { loadVoiceSettings, subscribeVoiceSettings } from '../lib/voiceSettings';
 
 type EditableElement = HTMLInputElement | HTMLTextAreaElement;
 
@@ -76,21 +77,115 @@ export function VoiceDictationOverlay({
 }: {
   onToast: (message: string) => void;
 }) {
+  const [voiceSettings, setVoiceSettings] = useState(loadVoiceSettings);
+  const voiceSettingsRef = useRef(voiceSettings);
+  voiceSettingsRef.current = voiceSettings;
+
   const [targetEl, setTargetEl] = useState<EditableElement | null>(null);
   const [pos, setPos] = useState<{ top: number; left: number; isTextarea: boolean } | null>(null);
   const [phase, setPhase] = useState<'idle' | 'recording' | 'transcribing'>('idle');
+  const [micLevel, setMicLevel] = useState(0);
   const [modelProgress, setModelProgress] = useState<number | null>(null);
 
   const phaseRef = useRef(phase);
   phaseRef.current = phase;
   const targetRef = useRef<EditableElement | null>(null);
   targetRef.current = targetEl;
+  const paddedElRef = useRef<EditableElement | null>(null);
   const recorderRef = useRef<LocalRecorderSession | null>(null);
   const recordingAnchorRef = useRef<{
     el: EditableElement;
     start: number | null;
     end: number | null;
   } | null>(null);
+
+  const clearPaddingAttr = useCallback(() => {
+    if (paddedElRef.current) {
+      paddedElRef.current.removeAttribute('data-ht-dictation-active');
+      paddedElRef.current = null;
+    }
+  }, []);
+
+  const cancelDictation = useCallback(() => {
+    recorderRef.current?.cancel();
+    recorderRef.current = null;
+    recordingAnchorRef.current = null;
+    setMicLevel(0);
+    setPhase('idle');
+  }, []);
+
+  const stopAndTranscribe = useCallback(async () => {
+    if (phaseRef.current !== 'recording') return;
+    const session = recorderRef.current;
+    const anchor = recordingAnchorRef.current;
+    recorderRef.current = null;
+    phaseRef.current = 'transcribing';
+    setMicLevel(0);
+    setPhase('transcribing');
+    try {
+      const transcript = session ? await session.stop() : '';
+      if (transcript && anchor?.el && document.contains(anchor.el)) {
+        insertTranscriptIntoElement(anchor.el, transcript, anchor.start, anchor.end);
+      } else if (!transcript) {
+        onToast('No speech detected.');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : String(err));
+    } finally {
+      recordingAnchorRef.current = null;
+      setModelProgress(null);
+      phaseRef.current = 'idle';
+      setPhase('idle');
+    }
+  }, [onToast]);
+
+  const startDictation = useCallback(
+    async (explicitEl?: EditableElement) => {
+      if (phaseRef.current !== 'idle' || !voiceSettingsRef.current.enabled) return;
+      const el = explicitEl ?? targetRef.current;
+      if (!el || !document.contains(el)) return;
+
+      recordingAnchorRef.current = {
+        el,
+        start: el.selectionStart,
+        end: el.selectionEnd,
+      };
+      const session = createLocalRecorder({
+        deviceId: voiceSettingsRef.current.deviceId || undefined,
+        autoStopOnSilence: voiceSettingsRef.current.autoStopOnSilence,
+        onLevel: setMicLevel,
+        onAutoStop: () => {
+          void stopAndTranscribe();
+        },
+      });
+      recorderRef.current = session;
+      try {
+        await session.start();
+        phaseRef.current = 'recording';
+        setPhase('recording');
+      } catch (err) {
+        recorderRef.current = null;
+        recordingAnchorRef.current = null;
+        phaseRef.current = 'idle';
+        setMicLevel(0);
+        setPhase('idle');
+        onToast(err instanceof Error ? err.message : String(err));
+      }
+    },
+    [onToast, stopAndTranscribe]
+  );
+
+  useEffect(() => {
+    return subscribeVoiceSettings((next) => {
+      setVoiceSettings(next);
+      if (!next.enabled) {
+        cancelDictation();
+        clearPaddingAttr();
+        setTargetEl(null);
+        setPos(null);
+      }
+    });
+  }, [cancelDictation, clearPaddingAttr]);
 
   useEffect(() => {
     return onSpeechProgress(({ percent, status }) => {
@@ -103,7 +198,23 @@ export function VoiceDictationOverlay({
   }, []);
 
   useEffect(() => {
+    const active = phase !== 'idle' ? recordingAnchorRef.current?.el ?? targetEl : targetEl;
+    if (paddedElRef.current && paddedElRef.current !== active) {
+      paddedElRef.current.removeAttribute('data-ht-dictation-active');
+      paddedElRef.current = null;
+    }
+    if (voiceSettings.enabled && active && document.contains(active)) {
+      active.setAttribute('data-ht-dictation-active', 'true');
+      paddedElRef.current = active;
+    }
+  }, [targetEl, phase, voiceSettings.enabled]);
+
+  useEffect(() => {
     const syncPosition = () => {
+      if (!voiceSettingsRef.current.enabled) {
+        setPos(null);
+        return;
+      }
       const el =
         phaseRef.current !== 'idle' && recordingAnchorRef.current?.el
           ? recordingAnchorRef.current.el
@@ -124,7 +235,7 @@ export function VoiceDictationOverlay({
     };
 
     const onFocusIn = (e: FocusEvent) => {
-      if (phaseRef.current !== 'idle') return;
+      if (phaseRef.current !== 'idle' || !voiceSettingsRef.current.enabled) return;
       const candidate = e.target as Element | null;
       if (isDictationEligible(candidate)) {
         setTargetEl(candidate);
@@ -142,7 +253,7 @@ export function VoiceDictationOverlay({
       requestAnimationFrame(() => {
         if (phaseRef.current !== 'idle') return;
         const active = document.activeElement;
-        if (isDictationEligible(active)) {
+        if (voiceSettingsRef.current.enabled && isDictationEligible(active)) {
           setTargetEl(active);
           targetRef.current = active;
           syncPosition();
@@ -158,74 +269,57 @@ export function VoiceDictationOverlay({
       requestAnimationFrame(syncPosition);
     };
 
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!voiceSettingsRef.current.enabled) return;
+      if (phaseRef.current === 'recording' && e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        cancelDictation();
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'm') {
+        if (phaseRef.current === 'recording') {
+          e.preventDefault();
+          void stopAndTranscribe();
+        } else if (phaseRef.current === 'idle') {
+          const active = document.activeElement;
+          if (isDictationEligible(active)) {
+            e.preventDefault();
+            setTargetEl(active);
+            targetRef.current = active;
+            requestAnimationFrame(syncPosition);
+            void startDictation(active);
+          }
+        }
+      }
+    };
+
     window.addEventListener('focusin', onFocusIn, true);
     window.addEventListener('focusout', onFocusOut, true);
     window.addEventListener('input', onInput, true);
+    window.addEventListener('keydown', onKeyDown, true);
     window.addEventListener('scroll', syncPosition, true);
     window.addEventListener('resize', syncPosition);
     return () => {
       window.removeEventListener('focusin', onFocusIn, true);
       window.removeEventListener('focusout', onFocusOut, true);
       window.removeEventListener('input', onInput, true);
+      window.removeEventListener('keydown', onKeyDown, true);
       window.removeEventListener('scroll', syncPosition, true);
       window.removeEventListener('resize', syncPosition);
     };
-  }, []);
+  }, [cancelDictation, startDictation, stopAndTranscribe]);
 
   useEffect(() => {
     return () => {
-      recorderRef.current?.cancel();
-      recorderRef.current = null;
+      cancelDictation();
+      clearPaddingAttr();
     };
-  }, []);
+  }, [cancelDictation, clearPaddingAttr]);
 
-  const handleToggleDictation = async () => {
-    if (phase === 'transcribing') return;
+  if (!voiceSettings.enabled || !pos || typeof document === 'undefined') return null;
 
-    if (phase === 'idle') {
-      const el = targetRef.current;
-      if (!el || !document.contains(el)) return;
-      recordingAnchorRef.current = {
-        el,
-        start: el.selectionStart,
-        end: el.selectionEnd,
-      };
-      const session = createLocalRecorder();
-      recorderRef.current = session;
-      try {
-        await session.start();
-        setPhase('recording');
-      } catch (err) {
-        recorderRef.current = null;
-        recordingAnchorRef.current = null;
-        setPhase('idle');
-        onToast(err instanceof Error ? err.message : String(err));
-      }
-      return;
-    }
-
-    // Stop recording and run local Whisper transcription
-    const session = recorderRef.current;
-    const anchor = recordingAnchorRef.current;
-    recorderRef.current = null;
-    setPhase('transcribing');
-    try {
-      const transcript = session ? await session.stop() : '';
-      if (transcript && anchor?.el && document.contains(anchor.el)) {
-        insertTranscriptIntoElement(anchor.el, transcript, anchor.start, anchor.end);
-      } else if (!transcript) {
-        onToast('No speech detected.');
-      }
-    } catch (err) {
-      onToast(err instanceof Error ? err.message : String(err));
-    } finally {
-      recordingAnchorRef.current = null;
-      setModelProgress(null);
-      setPhase('idle');
-    }
-  };
-
-  if (!pos || typeof document === 'undefined') return null;
+  const levelBars = [0.22, 0.42, 0.65, 0.85];
 
   return createPortal(
     <div
@@ -235,7 +329,7 @@ export function VoiceDictationOverlay({
     >
       {phase !== 'idle' && (
         <div
-          className={`pointer-events-none mr-1.5 h-6 px-2 rounded-md border text-[10.5px] font-mono whitespace-nowrap flex items-center gap-1.5 shadow-lg ${
+          className={`mr-1.5 h-6 px-2 rounded-md border text-[10.5px] font-mono whitespace-nowrap flex items-center gap-1.5 shadow-lg ${
             phase === 'recording'
               ? 'bg-[#251014]/95 border-rose-500/45 text-rose-200'
               : 'bg-[#0C1913]/95 border-[#295540] text-[#A7F3D0]'
@@ -244,11 +338,37 @@ export function VoiceDictationOverlay({
         >
           {phase === 'recording' ? (
             <>
-              <span className="w-1.5 h-1.5 rounded-full bg-rose-400 animate-pulse" />
-              <span>Listening · Click to insert</span>
+              <div className="flex items-end gap-[2px] h-3" aria-hidden="true">
+                {levelBars.map((threshold, i) => {
+                  const active = micLevel >= threshold * 0.45;
+                  return (
+                    <span
+                      key={i}
+                      className={`w-[2.5px] rounded-full transition-all duration-75 ${
+                        active ? 'bg-rose-400' : 'bg-rose-400/25'
+                      }`}
+                      style={{
+                        height: `${Math.max(
+                          3,
+                          Math.round(4 + Math.min(1, micLevel) * (6 + i * 1.5))
+                        )}px`,
+                      }}
+                    />
+                  );
+                })}
+              </div>
+              <span>Listening</span>
+              <button
+                type="button"
+                onClick={cancelDictation}
+                title="Cancel recording (Esc)"
+                className="p-0.5 rounded hover:bg-rose-500/25 text-rose-300 hover:text-white cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+              </button>
             </>
           ) : (
-            <span>
+            <span className="pointer-events-none">
               {modelProgress !== null
                 ? `Loading local model ${modelProgress}%…`
                 : 'Transcribing locally…'}
@@ -260,13 +380,19 @@ export function VoiceDictationOverlay({
       <button
         type="button"
         disabled={phase === 'transcribing'}
-        onClick={() => void handleToggleDictation()}
+        onClick={() => {
+          if (phase === 'idle') {
+            void startDictation();
+          } else if (phase === 'recording') {
+            void stopAndTranscribe();
+          }
+        }}
         title={
           phase === 'recording'
-            ? 'Stop recording & transcribe locally'
+            ? 'Stop & transcribe (Alt+M · Esc cancels)'
             : phase === 'transcribing'
               ? 'Transcribing locally...'
-              : 'Dictate with local Whisper'
+              : 'Dictate locally (Alt+M)'
         }
         aria-label={
           phase === 'recording'
@@ -277,7 +403,7 @@ export function VoiceDictationOverlay({
         }
         className={`w-6 h-6 rounded-md border flex items-center justify-center transition-all cursor-pointer shadow-sm ${
           phase === 'recording'
-            ? 'bg-rose-600 hover:bg-rose-500 border-rose-400 text-white animate-pulse'
+            ? 'bg-rose-600 hover:bg-rose-500 border-rose-400 text-white'
             : phase === 'transcribing'
               ? 'bg-[#12261C] border-[#2C5A43] text-[#6EE7B7] cursor-wait'
               : 'bg-[#0E1A14]/90 hover:bg-[#173023] border-[#233E30] hover:border-[#34D399]/60 text-[#729282] hover:text-[#6EE7B7]'

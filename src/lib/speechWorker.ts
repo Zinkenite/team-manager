@@ -3,11 +3,9 @@ import { env, pipeline } from '@huggingface/transformers';
 env.allowLocalModels = false;
 env.useBrowserCache = true;
 
-interface TranscribeRequest {
-  type: 'transcribe';
-  id: number;
-  audio: Float32Array;
-}
+type WorkerRequest =
+  | { type: 'preload'; id: number }
+  | { type: 'transcribe'; id: number; audio: Float32Array };
 
 type TranscriberFn = (
   audio: Float32Array,
@@ -22,12 +20,13 @@ const workerScope = self as unknown as {
   postMessage: (msg: unknown) => void;
   addEventListener: (
     type: 'message',
-    listener: (ev: MessageEvent<TranscribeRequest>) => void
+    listener: (ev: MessageEvent<WorkerRequest>) => void
   ) => void;
 };
 
 const MODEL_ID = 'onnx-community/whisper-tiny.en';
 let transcriberPromise: Promise<TranscriberFn> | null = null;
+let activeBackend: 'webgpu' | 'wasm' | null = null;
 
 async function hasWebGpu(): Promise<boolean> {
   try {
@@ -69,6 +68,8 @@ async function getTranscriber(): Promise<TranscriberFn> {
             dtype: { encoder_model: 'fp32', decoder_model_merged: 'q4' },
             progress_callback: onProgress,
           } as Parameters<typeof pipeline>[2]);
+          activeBackend = 'webgpu';
+          workerScope.postMessage({ type: 'ready', backend: activeBackend });
           return fn as unknown as TranscriberFn;
         } catch {
           // Fall back seamlessly to local CPU WASM backend
@@ -80,9 +81,12 @@ async function getTranscriber(): Promise<TranscriberFn> {
         dtype: 'q8',
         progress_callback: onProgress,
       } as Parameters<typeof pipeline>[2]);
+      activeBackend = 'wasm';
+      workerScope.postMessage({ type: 'ready', backend: activeBackend });
       return fn as unknown as TranscriberFn;
     })().catch((err) => {
       transcriberPromise = null;
+      activeBackend = null;
       throw err;
     });
   }
@@ -91,19 +95,33 @@ async function getTranscriber(): Promise<TranscriberFn> {
 
 workerScope.addEventListener('message', async (ev) => {
   const msg = ev.data;
-  if (!msg || msg.type !== 'transcribe') return;
+  if (!msg || (msg.type !== 'transcribe' && msg.type !== 'preload')) return;
+
   try {
     const transcriber = await getTranscriber();
+    if (msg.type === 'preload') {
+      workerScope.postMessage({
+        type: 'result',
+        id: msg.id,
+        text: '',
+        backend: activeBackend,
+      });
+      return;
+    }
+
     const output = await transcriber(msg.audio, {
       chunk_length_s: 30,
       stride_length_s: 5,
       return_timestamps: false,
     });
-    const text = Array.isArray(output) ? output.map((o) => o.text || '').join(' ') : output?.text || '';
+    const text = Array.isArray(output)
+      ? output.map((o) => o.text || '').join(' ')
+      : output?.text || '';
     workerScope.postMessage({
       type: 'result',
       id: msg.id,
       text: text.trim(),
+      backend: activeBackend,
     });
   } catch (err) {
     workerScope.postMessage({
