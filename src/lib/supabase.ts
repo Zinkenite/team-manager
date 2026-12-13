@@ -452,11 +452,27 @@ export async function fetchTeamRoster(
   const client = getSupabaseClient(url, anonKey);
   if (!client || !teamId) return [];
 
-  // Try with git_email / git_name (migration 006); gracefully fall back if 006 not yet applied
+  // 1. Primary: SECURITY DEFINER RPC (migration 009) — immune to PostgREST embedded-join quirks
+  const rpcRes = await client.rpc('get_team_roster', { p_team_id: teamId });
+  if (!rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data.length > 0) {
+    return (rpcRes.data as Array<Record<string, unknown>>).map((row) => ({
+      userId: String(row.user_id ?? ''),
+      displayName: String(row.display_name ?? 'Member'),
+      email: String(row.email ?? ''),
+      gitEmail: String(row.git_email ?? ''),
+      gitName: String(row.git_name ?? ''),
+      role: (row.role as 'owner' | 'admin' | 'member') ?? 'member',
+      availability:
+        (row.availability as 'available' | 'busy' | 'away' | 'offline') ?? 'available',
+      weeklyTargetHours: Number(row.weekly_target_hours ?? 20),
+    }));
+  }
+
+  // 2. Fallback: Direct team_members + profiles embedded select
   let data: Array<Record<string, unknown>> | null = null;
   const first = await client
     .from('team_members')
-    .select('role, weekly_target_hours, profiles(id, display_name, email, availability, git_email, git_name)')
+    .select('user_id, role, weekly_target_hours, profiles(id, display_name, email, availability, git_email, git_name)')
     .eq('team_id', teamId);
 
   if (!first.error && first.data) {
@@ -464,38 +480,77 @@ export async function fetchTeamRoster(
   } else {
     const fallback = await client
       .from('team_members')
-      .select('role, weekly_target_hours, profiles(id, display_name, email, availability)')
+      .select('user_id, role, weekly_target_hours, profiles(id, display_name, email, availability)')
       .eq('team_id', teamId);
-    if (fallback.error || !fallback.data) return [];
-    data = fallback.data as Array<Record<string, unknown>>;
+    if (!fallback.error && fallback.data) {
+      data = fallback.data as Array<Record<string, unknown>>;
+    }
   }
 
-  return data.map((row) => {
-    const profileRaw = row.profiles as
-      | {
-          id: string;
-          display_name: string;
-          email: string;
-          availability: string;
-          git_email?: string;
-          git_name?: string;
-        }
-      | Array<{
-          id: string;
-          display_name: string;
-          email: string;
-          availability: string;
-          git_email?: string;
-          git_name?: string;
-        }>
-      | null;
-    const p = Array.isArray(profileRaw) ? profileRaw[0] : profileRaw;
+  if (data && data.length > 0) {
+    return data.map((row) => {
+      const profileRaw = row.profiles as
+        | {
+            id: string;
+            display_name: string;
+            email: string;
+            availability: string;
+            git_email?: string;
+            git_name?: string;
+          }
+        | Array<{
+            id: string;
+            display_name: string;
+            email: string;
+            availability: string;
+            git_email?: string;
+            git_name?: string;
+          }>
+        | null;
+      const p = Array.isArray(profileRaw) ? profileRaw[0] : profileRaw;
+      return {
+        userId: p?.id ?? String(row.user_id ?? ''),
+        displayName: p?.display_name ?? 'Member',
+        email: p?.email ?? '',
+        gitEmail: p?.git_email ?? '',
+        gitName: p?.git_name ?? '',
+        role: (row.role as 'owner' | 'admin' | 'member') ?? 'member',
+        availability:
+          (p?.availability as 'available' | 'busy' | 'away' | 'offline') ?? 'available',
+        weeklyTargetHours: Number(row.weekly_target_hours ?? 20),
+      };
+    });
+  }
+
+  // 3. Final 2-step fallback without PostgREST FK join
+  const plainMembers = await client
+    .from('team_members')
+    .select('user_id, role, weekly_target_hours')
+    .eq('team_id', teamId);
+  if (plainMembers.error || !plainMembers.data || plainMembers.data.length === 0) {
+    if (plainMembers.error) console.warn('fetchTeamRoster failed:', plainMembers.error.message);
+    return [];
+  }
+
+  const userIds = plainMembers.data.map((m) => String(m.user_id)).filter(Boolean);
+  const { data: profRows } = await client
+    .from('profiles')
+    .select('id, display_name, email, availability')
+    .in('id', userIds);
+
+  const profMap = new Map(
+    (profRows ?? []).map((p) => [String(p.id), p as Record<string, unknown>])
+  );
+
+  return plainMembers.data.map((row) => {
+    const uid = String(row.user_id ?? '');
+    const p = profMap.get(uid);
     return {
-      userId: p?.id ?? '',
-      displayName: p?.display_name ?? 'Member',
-      email: p?.email ?? '',
-      gitEmail: p?.git_email ?? '',
-      gitName: p?.git_name ?? '',
+      userId: uid,
+      displayName: String(p?.display_name ?? 'Member'),
+      email: String(p?.email ?? ''),
+      gitEmail: '',
+      gitName: '',
       role: (row.role as 'owner' | 'admin' | 'member') ?? 'member',
       availability:
         (p?.availability as 'available' | 'busy' | 'away' | 'offline') ?? 'available',

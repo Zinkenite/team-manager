@@ -765,7 +765,16 @@ export function App() {
       )
       .subscribe();
 
+    // Periodic 30s roster & presence refresh so newly joined teammates always appear even if Realtime drops
+    const rosterPoll = setInterval(() => {
+      void fetchTeamRoster(sb.url, sb.anonKey, teamId).then((next) => {
+        if (next.length > 0) setRoster(next);
+      });
+      void fetchTeamPresence(sb.url, sb.anonKey, teamId).then(setLivePresence);
+    }, 30_000);
+
     return () => {
+      clearInterval(rosterPoll);
       client.removeChannel(channel);
     };
   }, [
