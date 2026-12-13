@@ -505,10 +505,10 @@ pub async fn show_desktop_overlay(
         *guard = Some(payload.clone());
     }
 
-    let overlay_w = 368.0_f64;
-    let overlay_h = 104.0_f64;
+    let overlay_w = 388.0_f64;
+    let overlay_h = 116.0_f64;
 
-    // Position cleanly at bottom-right of the primary monitor above the Windows taskbar
+    // Position cleanly at top-right of the primary monitor
     let (pos_x, pos_y) = app
         .primary_monitor()
         .ok()
@@ -516,19 +516,37 @@ pub async fn show_desktop_overlay(
         .map(|m| {
             let scale = m.scale_factor();
             let sw = m.size().width as f64 / scale;
-            let sh = m.size().height as f64 / scale;
             let ox = m.position().x as f64 / scale;
             let oy = m.position().y as f64 / scale;
-            (ox + sw - overlay_w - 18.0, oy + sh - overlay_h - 62.0)
+            (ox + sw - overlay_w - 14.0, oy + 14.0)
         })
-        .unwrap_or((1100.0, 680.0));
+        .unwrap_or((1100.0, 20.0));
 
     if let Some(existing) = app.get_webview_window("notification-overlay") {
+        let _ = existing.set_size(tauri::Size::Logical(tauri::LogicalSize::new(
+            overlay_w, overlay_h,
+        )));
         let _ = existing.set_position(tauri::Position::Logical(tauri::LogicalPosition::new(
             pos_x, pos_y,
         )));
         let _ = existing.set_always_on_top(true);
-        let _ = existing.show();
+        #[cfg(windows)]
+        {
+            if let Ok(hwnd) = existing.hwnd() {
+                unsafe {
+                    windows_sys::Win32::UI::WindowsAndMessaging::ShowWindow(
+                        hwnd.0 as _,
+                        windows_sys::Win32::UI::WindowsAndMessaging::SW_SHOWNOACTIVATE,
+                    );
+                }
+            } else {
+                let _ = existing.show();
+            }
+        }
+        #[cfg(not(windows))]
+        {
+            let _ = existing.show();
+        }
         let _ = existing.emit("overlay:notify", &payload);
         return Ok(());
     }
@@ -563,7 +581,13 @@ pub fn get_pending_overlay_notification(
 }
 
 #[tauri::command]
-pub fn hide_desktop_overlay(app: AppHandle) -> Result<(), String> {
+pub fn hide_desktop_overlay(
+    app: AppHandle,
+    state: State<'_, OverlayNotificationState>,
+) -> Result<(), String> {
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = None;
+    }
     if let Some(win) = app.get_webview_window("notification-overlay") {
         let _ = win.hide();
     }
@@ -571,7 +595,14 @@ pub fn hide_desktop_overlay(app: AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn focus_main_on_section(app: AppHandle, section: String) -> Result<(), String> {
+pub fn focus_main_on_section(
+    app: AppHandle,
+    state: State<'_, OverlayNotificationState>,
+    section: String,
+) -> Result<(), String> {
+    if let Ok(mut guard) = state.0.lock() {
+        *guard = None;
+    }
     if let Some(overlay) = app.get_webview_window("notification-overlay") {
         let _ = overlay.hide();
     }

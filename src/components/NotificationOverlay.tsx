@@ -1,29 +1,131 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Bug, CheckSquare, Download, GitBranch, MessageSquare, MessageSquarePlus, X } from 'lucide-react';
+import {
+  Bug,
+  CheckSquare,
+  Download,
+  GitBranch,
+  MessageSquare,
+  MessageSquarePlus,
+  X,
+  type LucideIcon,
+} from 'lucide-react';
 import { api } from '../lib/tauri';
 import type { OverlayNotificationPayload } from '../types';
 import { HackTrackIcon } from './HackTrackIcon';
 
 const AUTO_DISMISS_MS = 6500;
 
+interface KindVisual {
+  label: string;
+  icon: LucideIcon;
+  stripeBg: string;
+  badgeClass: string;
+  pillClass: string;
+  barBg: string;
+}
+
+const KIND_STYLE: Record<OverlayNotificationPayload['kind'], KindVisual> = {
+  bug: {
+    label: 'BUG',
+    icon: Bug,
+    stripeBg: 'bg-rose-400',
+    badgeClass: 'bg-rose-500/12 border-rose-500/35 text-rose-300',
+    pillClass: 'bg-rose-500/15 border-rose-500/30 text-rose-300',
+    barBg: 'bg-rose-400',
+  },
+  task: {
+    label: 'TASK',
+    icon: CheckSquare,
+    stripeBg: 'bg-emerald-400',
+    badgeClass: 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300',
+    pillClass: 'bg-emerald-500/15 border-emerald-500/30 text-emerald-300',
+    barBg: 'bg-emerald-400',
+  },
+  feedback: {
+    label: 'FEEDBACK',
+    icon: MessageSquarePlus,
+    stripeBg: 'bg-amber-400',
+    badgeClass: 'bg-amber-500/12 border-amber-500/35 text-amber-300',
+    pillClass: 'bg-amber-500/15 border-amber-500/30 text-amber-300',
+    barBg: 'bg-amber-400',
+  },
+  github: {
+    label: 'GITHUB',
+    icon: GitBranch,
+    stripeBg: 'bg-sky-400',
+    badgeClass: 'bg-sky-500/12 border-sky-500/35 text-sky-300',
+    pillClass: 'bg-sky-500/15 border-sky-500/30 text-sky-300',
+    barBg: 'bg-sky-400',
+  },
+  update: {
+    label: 'UPDATE',
+    icon: Download,
+    stripeBg: 'bg-[#6EE7B7]',
+    badgeClass: 'bg-[#10B981]/15 border-[#34D399]/40 text-[#6EE7B7]',
+    pillClass: 'bg-[#10B981]/15 border-[#34D399]/35 text-[#A7F3D0]',
+    barBg: 'bg-[#6EE7B7]',
+  },
+  chat: {
+    label: 'CHAT',
+    icon: MessageSquare,
+    stripeBg: 'bg-[#34D399]',
+    badgeClass: 'bg-[#10B981]/12 border-[#2E6B4F] text-[#34D399]',
+    pillClass: 'bg-[#10B981]/15 border-[#2E6B4F] text-[#6EE7B7]',
+    barBg: 'bg-[#34D399]',
+  },
+};
+
 export function NotificationOverlay() {
   const [payload, setPayload] = useState<OverlayNotificationPayload | null>(null);
-  const [remainingMs, setRemainingMs] = useState(AUTO_DISMISS_MS);
   const [paused, setPaused] = useState(false);
-  const pausedRef = useRef(false);
-  pausedRef.current = paused;
 
-  const dismiss = useCallback(async () => {
-    setPayload(null);
-    await api.hideDesktopOverlay().catch(() => {});
+  const activeIdRef = useRef<string | null>(null);
+  const remainingMsRef = useRef<number>(AUTO_DISMISS_MS);
+  const startedAtRef = useRef<number>(0);
+  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearTimer = useCallback(() => {
+    if (timerRef.current !== null) {
+      clearTimeout(timerRef.current);
+      timerRef.current = null;
+    }
   }, []);
 
-  const showPayload = useCallback((next: OverlayNotificationPayload) => {
-    setPayload(next);
-    setRemainingMs(AUTO_DISMISS_MS);
-    setPaused(false);
-  }, []);
+  const dismiss = useCallback(
+    async (expectedId?: string) => {
+      if (expectedId && activeIdRef.current !== expectedId) {
+        return;
+      }
+      clearTimer();
+      activeIdRef.current = null;
+      setPayload(null);
+      await api.hideDesktopOverlay().catch(() => {});
+    },
+    [clearTimer]
+  );
+
+  const startTimer = useCallback(
+    (id: string, ms: number) => {
+      clearTimer();
+      startedAtRef.current = Date.now();
+      timerRef.current = setTimeout(() => {
+        void dismiss(id);
+      }, Math.max(250, ms));
+    },
+    [clearTimer, dismiss]
+  );
+
+  const showPayload = useCallback(
+    (next: OverlayNotificationPayload) => {
+      activeIdRef.current = next.id;
+      remainingMsRef.current = AUTO_DISMISS_MS;
+      setPaused(false);
+      setPayload(next);
+      startTimer(next.id, AUTO_DISMISS_MS);
+    },
+    [startTimer]
+  );
 
   useEffect(() => {
     // Ensure completely transparent backdrop for the floating desktop overlay window
@@ -45,97 +147,102 @@ export function NotificationOverlay() {
     });
 
     return () => {
+      clearTimer();
       if (unlisten) unlisten();
     };
-  }, [showPayload]);
+  }, [showPayload, clearTimer]);
 
-  useEffect(() => {
+  const handleMouseEnter = () => {
     if (!payload) return;
-    const interval = setInterval(() => {
-      if (pausedRef.current) return;
-      setRemainingMs((prev) => {
-        if (prev <= 100) {
-          clearInterval(interval);
-          void dismiss();
-          return 0;
-        }
-        return prev - 100;
-      });
-    }, 100);
-    return () => clearInterval(interval);
-  }, [payload, dismiss]);
+    clearTimer();
+    const elapsed = Date.now() - startedAtRef.current;
+    remainingMsRef.current = Math.max(250, remainingMsRef.current - elapsed);
+    setPaused(true);
+  };
+
+  const handleMouseLeave = () => {
+    if (!payload) return;
+    setPaused(false);
+    startTimer(payload.id, remainingMsRef.current);
+  };
 
   if (!payload) return null;
 
-  const pct = Math.max(0, Math.min(100, (remainingMs / AUTO_DISMISS_MS) * 100));
-  const Icon =
-    payload.kind === 'bug'
-      ? Bug
-      : payload.kind === 'task'
-        ? CheckSquare
-        : payload.kind === 'feedback'
-          ? MessageSquarePlus
-          : payload.kind === 'github'
-            ? GitBranch
-            : payload.kind === 'update'
-              ? Download
-              : MessageSquare;
-
-  const accentText =
-    payload.kind === 'bug'
-      ? 'text-rose-400'
-      : payload.kind === 'task'
-        ? 'text-emerald-300'
-        : payload.kind === 'feedback'
-          ? 'text-amber-300'
-          : payload.kind === 'github'
-            ? 'text-sky-300'
-            : payload.kind === 'update'
-              ? 'text-[#6EE7B7]'
-              : 'text-[#34D399]';
+  const style = KIND_STYLE[payload.kind] ?? KIND_STYLE.chat;
+  const Icon = style.icon;
+  const label =
+    payload.kind === 'chat' && payload.title.startsWith('@Mention')
+      ? 'MENTION'
+      : style.label;
 
   return (
-    <div className="w-screen h-screen p-1.5 flex items-center justify-center bg-transparent select-none">
+    <div className="w-screen h-screen p-2.5 flex items-center justify-center bg-transparent select-none">
       <div
-        onMouseEnter={() => setPaused(true)}
-        onMouseLeave={() => setPaused(false)}
-        onClick={() => void api.focusMainOnSection(payload.section)}
-        className="w-full h-full rounded-xl bg-[#0B1410]/96 border border-[#2C5541] shadow-[0_12px_32px_rgba(0,0,0,0.8)] overflow-hidden flex flex-col cursor-pointer hover:border-[#34D399] transition-colors ht-animate-overlay"
+        key={payload.id}
+        onMouseEnter={handleMouseEnter}
+        onMouseLeave={handleMouseLeave}
+        onClick={() => {
+          clearTimer();
+          activeIdRef.current = null;
+          setPayload(null);
+          void api.focusMainOnSection(payload.section);
+        }}
+        className="relative w-full h-full rounded-xl bg-[#0B1410]/96 border border-[#244234] hover:border-[#34D399]/75 shadow-[0_10px_24px_rgba(0,0,0,0.65),inset_0_1px_0_rgba(167,243,208,0.08)] overflow-hidden flex flex-col cursor-pointer transition-colors ht-animate-overlay"
       >
-        <div className="h-[3px] w-full pixel-gradient-bar shrink-0" />
+        <div className={`absolute left-0 top-0 bottom-0 w-[3px] ${style.stripeBg}`} />
 
-        <div className="flex-1 px-3.5 py-2.5 flex items-start gap-3 min-h-0">
-          <div className="relative w-8 h-8 rounded-lg bg-[#13261D] border border-[#264938] flex items-center justify-center shrink-0 mt-0.5">
-            <Icon className={`w-4 h-4 ${accentText}`} />
-            <HackTrackIcon size={11} className="absolute -bottom-1 -right-1 rounded-[2px]" />
+        {/* Compact Studio Header */}
+        <div className="pl-3.5 pr-2.5 pt-2 pb-1 flex items-center justify-between gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 min-w-0">
+            <HackTrackIcon size={13} />
+            <span className="text-[10px] font-mono text-[#7F9E8E] tracking-tight">
+              HackTrack
+            </span>
+            <span
+              className={`text-[9.5px] font-mono font-semibold uppercase tracking-wider px-1.5 py-0.2 rounded border ${style.pillClass}`}
+            >
+              {label}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              void dismiss();
+            }}
+            title="Dismiss"
+            className="p-0.5 rounded text-[#6E8A7B] hover:text-white hover:bg-[#1A2D23] transition-colors cursor-pointer shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        {/* Main Content */}
+        <div className="flex-1 pl-3.5 pr-3 pb-2.5 flex items-start gap-2.5 min-h-0">
+          <div
+            className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${style.badgeClass}`}
+          >
+            <Icon className="w-4 h-4" />
           </div>
 
           <div className="flex-1 min-w-0">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-semibold text-white truncate">{payload.title}</span>
-              <button
-                type="button"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  void dismiss();
-                }}
-                title="Dismiss"
-                className="p-0.5 rounded text-[#6E8A7B] hover:text-white hover:bg-[#1A2D23] cursor-pointer shrink-0"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <div className="text-[12.5px] font-semibold text-[#F1FAF5] truncate leading-tight">
+              {payload.title}
             </div>
-            <p className="text-[11px] text-[#A8C4B6] mt-0.5 line-clamp-2 leading-snug">
+            <p className="text-[11.5px] text-[#9EB9AA] mt-0.5 line-clamp-2 leading-snug">
               {payload.body}
             </p>
           </div>
         </div>
 
-        {/* Auto-dismiss progress bar */}
-        <div className="h-[2px] w-full bg-[#122019] shrink-0">
+        {/* Smooth GPU Auto-Dismiss Progress Track */}
+        <div className="h-[2px] w-full bg-[#112018] shrink-0 overflow-hidden">
           <div
-            className="h-full bg-[#34D399] transition-[width] duration-100 ease-linear"
-            style={{ width: `${pct}%` }}
+            className={`h-full w-full origin-left ${style.barBg}`}
+            style={{
+              animation: `ht-overlay-progress ${AUTO_DISMISS_MS}ms linear forwards`,
+              animationPlayState: paused ? 'paused' : 'running',
+            }}
           />
         </div>
       </div>

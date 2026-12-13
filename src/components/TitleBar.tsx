@@ -31,6 +31,7 @@ interface TitleBarProps {
   notifications?: AppNotification[];
   onClickNotification?: (notif: AppNotification) => void;
   onMarkAllNotificationsRead?: () => void;
+  onClearNotifications?: () => void;
   onSwitchProject?: (proj: UserProjectMembership) => void;
   onStartCreateProject?: () => void;
   onStartJoinProject?: () => void;
@@ -46,6 +47,7 @@ export function TitleBar({
   notifications = [],
   onClickNotification,
   onMarkAllNotificationsRead,
+  onClearNotifications,
   onSwitchProject,
   onStartCreateProject,
   onStartJoinProject,
@@ -288,38 +290,80 @@ export function TitleBar({
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 top-full mt-1.5 w-80 rounded-lg overflow-hidden z-[120] ht-popover">
-                <div className="px-3 py-2 border-b border-[#1A2C23] flex items-center justify-between">
-                  <span className="text-xs font-semibold text-white">Notifications</span>
-                  {unreadCount > 0 && onMarkAllNotificationsRead && (
-                    <button
-                      type="button"
-                      onClick={onMarkAllNotificationsRead}
-                      className="text-[11px] text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
-                    >
-                      Mark all read
-                    </button>
-                  )}
+              <div className="absolute right-0 top-full mt-1.5 w-[360px] rounded-xl overflow-hidden z-[120] ht-popover">
+                <div className="px-3.5 py-2.5 border-b border-[#1A2C23] flex items-center justify-between gap-2 bg-[#0B1410]">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-white">Notifications</span>
+                    {unreadCount > 0 && (
+                      <span className="px-1.5 py-0.2 rounded-full bg-[#10B981]/15 border border-[#34D399]/35 text-[10px] font-mono font-semibold text-[#6EE7B7]">
+                        {unreadCount}
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    {unreadCount > 0 && onMarkAllNotificationsRead && (
+                      <button
+                        type="button"
+                        onClick={onMarkAllNotificationsRead}
+                        className="text-[11px] text-[#34D399] hover:text-[#6EE7B7] cursor-pointer"
+                      >
+                        Mark all read
+                      </button>
+                    )}
+                    {notifications.length > 0 && onClearNotifications && (
+                      <button
+                        type="button"
+                        onClick={onClearNotifications}
+                        className="text-[11px] text-[#6E8A7B] hover:text-white cursor-pointer"
+                      >
+                        Clear
+                      </button>
+                    )}
+                  </div>
                 </div>
-                <div className="max-h-80 overflow-y-auto divide-y divide-[#16251C]">
+                <div className="max-h-84 overflow-y-auto divide-y divide-[#16251C]">
                   {notifications.length === 0 ? (
-                    <div className="p-6 text-center text-xs text-[#607C6D]">
-                      You&apos;re all caught up — no notifications yet.
+                    <div className="py-8 px-4 text-center">
+                      <Bell className="w-5 h-5 text-[#375546] mx-auto mb-2" />
+                      <div className="text-xs font-medium text-[#8CA89A]">All caught up</div>
+                      <div className="text-[11px] text-[#5D796A] mt-0.5">
+                        New chat mentions, tasks, bugs, and updates appear here.
+                      </div>
                     </div>
                   ) : (
                     notifications.slice(0, 30).map((n) => {
-                      const KindIcon =
+                      const kindConfig =
                         n.kind === 'bug'
-                          ? Bug
+                          ? {
+                              Icon: Bug,
+                              badge: 'bg-rose-500/12 border-rose-500/35 text-rose-300',
+                            }
                           : n.kind === 'task'
-                            ? CheckSquare
+                            ? {
+                                Icon: CheckSquare,
+                                badge: 'bg-emerald-500/12 border-emerald-500/35 text-emerald-300',
+                              }
                             : n.kind === 'feedback'
-                              ? MessageSquarePlus
+                              ? {
+                                  Icon: MessageSquarePlus,
+                                  badge: 'bg-amber-500/12 border-amber-500/35 text-amber-300',
+                                }
                               : n.kind === 'github'
-                                ? GitBranch
+                                ? {
+                                    Icon: GitBranch,
+                                    badge: 'bg-sky-500/12 border-sky-500/35 text-sky-300',
+                                  }
                                 : n.kind === 'update'
-                                  ? Download
-                                  : MessageSquare;
+                                  ? {
+                                      Icon: Download,
+                                      badge:
+                                        'bg-[#10B981]/15 border-[#34D399]/40 text-[#6EE7B7]',
+                                    }
+                                  : {
+                                      Icon: MessageSquare,
+                                      badge: 'bg-[#10B981]/12 border-[#2E6B4F] text-[#34D399]',
+                                    };
+                      const KindIcon = kindConfig.Icon;
                       return (
                         <button
                           key={n.id}
@@ -328,21 +372,30 @@ export function TitleBar({
                             setNotifOpen(false);
                             onClickNotification?.(n);
                           }}
-                          className={`w-full text-left px-3 py-2.5 hover:bg-[#15231C] transition-colors cursor-pointer flex items-start gap-2.5 ${
-                            n.read ? 'opacity-65' : 'bg-[#101D16]'
+                          className={`w-full text-left px-3.5 py-2.5 hover:bg-[#15231C] transition-colors cursor-pointer flex items-start gap-2.5 ${
+                            n.read ? 'opacity-65' : 'bg-[#0F1C15]'
                           }`}
                         >
-                          <KindIcon className="w-3.5 h-3.5 text-[#34D399] shrink-0 mt-0.5" />
+                          <div
+                            className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${kindConfig.badge}`}
+                          >
+                            <KindIcon className="w-3.5 h-3.5" />
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="text-xs font-medium text-white truncate">
-                                {n.title}
-                              </span>
-                              <span className="text-[10px] text-[#5D796A] shrink-0">
+                              <div className="flex items-center gap-1.5 min-w-0">
+                                {!n.read && (
+                                  <span className="w-1.5 h-1.5 rounded-full bg-[#34D399] shrink-0" />
+                                )}
+                                <span className="text-xs font-medium text-white truncate">
+                                  {n.title}
+                                </span>
+                              </div>
+                              <span className="text-[10px] font-mono text-[#5D796A] shrink-0">
                                 {formatRelativeTime(n.createdAt)}
                               </span>
                             </div>
-                            <div className="text-[11px] text-[#8CA89A] mt-0.5 line-clamp-2">
+                            <div className="text-[11px] text-[#92AE9F] mt-0.5 line-clamp-2 leading-snug">
                               {n.body}
                             </div>
                           </div>

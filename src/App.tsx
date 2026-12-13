@@ -229,10 +229,17 @@ export function App() {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
     listen<string>('app:navigate', (ev) => {
-      const [route,item] = ev.payload.split('#');
+      const [route, item] = ev.payload.split('#');
       setFocusItem(item ?? null);
       const target = route as NavSection;
       if (target) {
+        setNotifications((prev) =>
+          prev.map((n) =>
+            !n.read && n.section === target && (!item || n.itemId === item)
+              ? { ...n, read: true }
+              : n
+          )
+        );
         setForcedProjectMode(null);
         setSection(target);
       }
@@ -1675,6 +1682,7 @@ export function App() {
         onMarkAllNotificationsRead={() =>
           setNotifications((prev) => prev.map((n) => ({ ...n, read: true })))
         }
+        onClearNotifications={() => setNotifications([])}
         onSwitchProject={isReadyWorkspace ? (p) => void handleSwitchProject(p) : undefined}
         onStartCreateProject={
           isReadyWorkspace
@@ -1964,7 +1972,7 @@ export function App() {
       />
 
       {toast && (
-        <div className="fixed bottom-5 right-5 z-50 rounded-lg bg-[#182820] border border-[#315442] px-4 py-2.5 text-xs text-white shadow-2xl">
+        <div className="fixed top-12 right-4 z-50 rounded-lg bg-[#0D1A14]/95 border border-[#2A4D3C] px-3.5 py-2 text-xs text-[#E5F4EC] shadow-[0_10px_24px_rgba(0,0,0,0.55)] pixel-surface ht-animate-overlay">
           {toast}
         </div>
       )}
