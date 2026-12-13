@@ -625,10 +625,30 @@ export function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, []);
 
-  // Automatic background update check on launch and every 10 minutes
+  // Automatic update install on launch + periodic background check every 10 minutes
   const notifiedUpdateVersionRef = useRef<string | null>(null);
+  const startupAutoUpdateAttemptedRef = useRef(false);
+
+  const installFoundUpdate = useCallback(
+    async (update: UpdateInfo) => {
+      if (installInFlight.current) return;
+      installInFlight.current = true;
+      setUpdateDismissed(false);
+      setInstallingUpdate(true);
+      try {
+        await installAppUpdate(update.raw, setUpdateProgress);
+      } catch (err) {
+        installInFlight.current = false;
+        setInstallingUpdate(false);
+        setUpdateProgress(null);
+        showToast(`Update failed: ${String(err)}`);
+      }
+    },
+    [showToast]
+  );
+
   const runUpdateCheck = useCallback(
-    async (manual = false) => {
+    async (manual = false, autoInstall = false) => {
       if (installInFlight.current) return;
       setCheckingUpdate(true);
       try {
@@ -636,18 +656,24 @@ export function App() {
         if (found) {
           setAvailableUpdate(found);
           setUpdateDismissed(false);
-          if (notifiedUpdateVersionRef.current !== found.version) {
-            notifiedUpdateVersionRef.current = found.version;
-            dispatchNotification(
-              `HackTrack v${found.version} Available`,
-              found.body?.trim()
-                ? found.body.trim()
-                : 'A new update is ready — click to open Settings and install.',
-              'update',
-              'settings'
-            );
+          if (autoInstall && !startupAutoUpdateAttemptedRef.current) {
+            startupAutoUpdateAttemptedRef.current = true;
+            showToast(`Installing HackTrack v${found.version}...`);
+            void installFoundUpdate(found);
+          } else {
+            if (notifiedUpdateVersionRef.current !== found.version) {
+              notifiedUpdateVersionRef.current = found.version;
+              dispatchNotification(
+                `HackTrack v${found.version} Available`,
+                found.body?.trim()
+                  ? found.body.trim()
+                  : 'A new update is ready — click to open Settings and install.',
+                'update',
+                'settings'
+              );
+            }
+            if (manual) showToast(`Update v${found.version} available!`);
           }
-          if (manual) showToast(`Update v${found.version} available!`);
         } else if (manual) {
           showToast('You are on the latest version of HackTrack.');
         }
@@ -657,12 +683,12 @@ export function App() {
         setCheckingUpdate(false);
       }
     },
-    [showToast, dispatchNotification]
+    [showToast, dispatchNotification, installFoundUpdate]
   );
 
   useEffect(() => {
-    const t = setTimeout(() => void runUpdateCheck(false), 4000);
-    const interval = setInterval(() => void runUpdateCheck(false), 10 * 60 * 1000);
+    const t = setTimeout(() => void runUpdateCheck(false, true), 2500);
+    const interval = setInterval(() => void runUpdateCheck(false, false), 10 * 60 * 1000);
     return () => {
       clearTimeout(t);
       clearInterval(interval);
@@ -670,17 +696,8 @@ export function App() {
   }, [runUpdateCheck]);
 
   const handleInstallUpdate = async () => {
-    if (!availableUpdate || installInFlight.current) return;
-    installInFlight.current = true;
-    setUpdateDismissed(false);
-    setInstallingUpdate(true);
-    try {
-      await installAppUpdate(availableUpdate.raw, setUpdateProgress);
-    } catch (err) {
-      installInFlight.current = false;
-      setInstallingUpdate(false);
-      setUpdateProgress(null);
-      showToast(`Update failed: ${String(err)}`);
+    if (availableUpdate) {
+      await installFoundUpdate(availableUpdate);
     }
   };
 

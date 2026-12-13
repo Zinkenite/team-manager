@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { open } from '@tauri-apps/plugin-dialog';
 import {
   AlertTriangle,
@@ -66,7 +66,13 @@ export function GitHubView({
   onToast,
   onOpenContextMenu,
 }: GitHubViewProps) {
-  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
+  const [selectedFiles, setSelectedFiles] = useState<Set<string>>(
+    () => new Set(gitStatus?.changes.map((c) => c.path) ?? [])
+  );
+  const knownChangePathsRef = useRef<Set<string>>(
+    new Set(gitStatus?.changes.map((c) => c.path) ?? [])
+  );
+  const prevScopeRef = useRef<string>(`${localPath ?? ''}::${gitStatus?.branch ?? ''}`);
   const [commitSummary, setCommitSummary] = useState('');
   const [commitBody, setCommitBody] = useState('');
   const [busyAction, setBusyAction] = useState<string | null>(null);
@@ -80,11 +86,27 @@ export function GitHubView({
     [repos, selectedRepoUrl]
   );
 
-  useEffect(() => { setSelectedFiles(new Set()); }, [localPath, gitStatus?.branch]);
   useEffect(() => {
-    const current = new Set(gitStatus?.changes.map(c => c.path));
-    setSelectedFiles(previous => new Set([...previous].filter(path => current.has(path))));
-  }, [gitStatus]);
+    const scopeKey = `${localPath ?? ''}::${gitStatus?.branch ?? ''}`;
+    const current = new Set(gitStatus?.changes.map((c) => c.path) ?? []);
+    if (prevScopeRef.current !== scopeKey) {
+      prevScopeRef.current = scopeKey;
+      knownChangePathsRef.current = current;
+      setSelectedFiles(current);
+      return;
+    }
+    const known = knownChangePathsRef.current;
+    setSelectedFiles((previous) => {
+      const next = new Set<string>();
+      for (const path of current) {
+        if (previous.has(path) || !known.has(path)) {
+          next.add(path);
+        }
+      }
+      return next;
+    });
+    knownChangePathsRef.current = current;
+  }, [gitStatus, localPath]);
 
   const toggleFile = (path: string) => {
     setSelectedFiles((prev) => {
