@@ -728,7 +728,7 @@ export function DashboardView({
                       </span>
                     )}
                     <span className="text-[11px] text-[#6E8A7B] truncate max-w-[80px]">
-                      {task.assignee || 'Unassigned'}
+                      {task.assignee || 'All'}
                     </span>
                   </div>
                 </button>

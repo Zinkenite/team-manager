@@ -1084,7 +1084,7 @@ export function App() {
       description: `Converted from Gameplay Feedback (${item.category}):\n\n${item.body}`,
       status: targetCol,
       priority: 'medium',
-      assignee: 'Unassigned',
+      assignee: 'All',
       dueDate: null,
       estimatedHours: 2,
       trackedSeconds: 0,
@@ -1100,23 +1100,6 @@ export function App() {
 
     await Promise.all([saveTask(created), saveFeedback(updatedFeedback)]);
     showToast(`Converted "${item.title}" to a task`);
-  };
-
-  const handleCompleteLinkedItem = async (kind: 'task' | 'bug', id: string) => {
-    if (kind === 'task') {
-      const task = tasks.find((t) => t.id === id);
-      if (!task) return;
-      const board = boards.find((b) => b.id === task.boardId) ?? boards[0];
-      const doneCol =
-        board?.columns.find((c) => c.id === 'done' || /done|complete/i.test(c.title))?.id ?? 'done';
-      await saveTask({ ...task, status: doneCol });
-      showToast(`Marked task "${task.title}" as Done!`);
-    } else {
-      const bug = bugs.find((b) => b.id === id);
-      if (!bug) return;
-      await saveBug({ ...bug, status: 'fixed' });
-      showToast(`Marked bug "${bug.title}" as Fixed!`);
-    }
   };
 
   const currentUserName = settings.userDisplayName || 'Studio Dev';
@@ -1520,8 +1503,6 @@ export function App() {
               {section === 'github' && (
                 <GitHubView
                   repos={allTrackedRepos}
-                  tasks={tasks}
-                  bugs={bugs}
                   selectedRepoUrl={activeRepoUrl}
                   onSelectRepoUrl={setSelectedRepoUrl}
                   localPath={repoLocalPath}
@@ -1531,7 +1512,6 @@ export function App() {
                   error={gitError}
                   onLocalPathSet={handleSetLocalRepoPath}
                   onRefresh={(doFetch) => refreshGitData(Boolean(doFetch))}
-                  onCompleteLinkedItem={handleCompleteLinkedItem}
                   onToast={showToast}
                   onOpenContextMenu={setContextMenu}
                 />

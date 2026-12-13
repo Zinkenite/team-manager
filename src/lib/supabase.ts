@@ -652,7 +652,10 @@ export async function fetchCloudTasks(
     description: String(row.description ?? ''),
     status: String(row.status ?? 'todo'),
     priority: (row.priority as StudioTask['priority']) ?? 'medium',
-    assignee: String(row.assignee_name ?? 'Unassigned'),
+    assignee:
+      !row.assignee_name || String(row.assignee_name).toLowerCase() === 'unassigned'
+        ? 'All'
+        : String(row.assignee_name),
     dueDate: row.due_date ? String(row.due_date) : null,
     estimatedHours: Number(row.estimated_hours ?? 0),
     trackedSeconds: Number(row.tracked_seconds ?? 0),
@@ -730,7 +733,10 @@ export async function fetchCloudBugs(
     severity: (row.severity as BugReport['severity']) ?? 'medium',
     status: (row.status as BugReport['status']) ?? 'open',
     description: String(row.description || row.repro_steps || ''),
-    assignee: String(row.assignee_name ?? 'Unassigned'),
+    assignee:
+      !row.assignee_name || String(row.assignee_name).toLowerCase() === 'unassigned'
+        ? 'All'
+        : String(row.assignee_name),
     reporter: String(row.reporter_name ?? 'Team Member'),
     comments: Array.isArray(row.comments_json) ? row.comments_json : [],
     createdAt: String(row.created_at),

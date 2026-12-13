@@ -41,17 +41,17 @@ export function BugsView({
   const [search, setSearch] = useState('');
   const [quickTitle, setQuickTitle] = useState('');
   const [quickSeverity, setQuickSeverity] = useState<BugReport['severity']>('high');
-  const [quickAssignee, setQuickAssignee] = useState('Unassigned');
+  const [quickAssignee, setQuickAssignee] = useState('All');
   const [commentText, setCommentText] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const assigneeOptions = useMemo(() => {
-    const names = new Set<string>(['Unassigned', 'All', currentUserName]);
+    const names = new Set<string>(['All', currentUserName]);
     for (const m of roster) {
       if (m.displayName) names.add(m.displayName);
     }
     for (const b of bugs) {
-      if (b.assignee) names.add(b.assignee);
+      if (b.assignee && b.assignee.toLowerCase() !== 'unassigned') names.add(b.assignee);
     }
     return Array.from(names);
   }, [roster, bugs, currentUserName]);
@@ -80,9 +80,9 @@ export function BugsView({
     e.preventDefault();
     const title = quickTitle.trim();
     if (!title) return;
-    const assignedTo = quickAssignee || 'Unassigned';
+    const assignedTo = quickAssignee || 'All';
     setQuickTitle('');
-    setQuickAssignee('Unassigned');
+    setQuickAssignee('All');
     const newId = crypto.randomUUID();
     await onSaveBug({
       id: newId,
@@ -262,14 +262,14 @@ export function BugsView({
                         id: 'assign-me',
                         label:
                           b.assignee === currentUserName
-                            ? 'Unassign'
+                            ? 'Assign to All'
                             : `Assign to ${currentUserName}`,
                         icon: <User className="w-3.5 h-3.5" />,
                         onSelect: () =>
                           void onSaveBug({
                             ...b,
                             assignee:
-                              b.assignee === currentUserName ? 'Unassigned' : currentUserName,
+                              b.assignee === currentUserName ? 'All' : currentUserName,
                           }),
                       },
                       {

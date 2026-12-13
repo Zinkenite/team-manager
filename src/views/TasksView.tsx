@@ -85,7 +85,7 @@ export function TasksView({
   // Inline task creation inside a specific (boardId, colId)
   const [creatingIn, setCreatingIn] = useState<{ boardId: string; colId: string } | null>(null);
   const [inlineDraftTitle, setInlineDraftTitle] = useState('');
-  const [inlineDraftAssignee, setInlineDraftAssignee] = useState('Unassigned');
+  const [inlineDraftAssignee, setInlineDraftAssignee] = useState('All');
   const inlineInputRef = useRef<HTMLInputElement>(null);
 
   // Inline add column per board
@@ -137,12 +137,12 @@ export function TasksView({
   }, [tasks, search, onlyMine, currentUserName]);
 
   const assigneeOptions = useMemo(() => {
-    const names = new Set<string>(['Unassigned', 'All', currentUserName]);
+    const names = new Set<string>(['All', currentUserName]);
     for (const m of roster) {
       if (m.displayName) names.add(m.displayName);
     }
     for (const t of tasks) {
-      if (t.assignee) names.add(t.assignee);
+      if (t.assignee && t.assignee.toLowerCase() !== 'unassigned') names.add(t.assignee);
     }
     return Array.from(names);
   }, [roster, tasks, currentUserName]);
@@ -307,7 +307,7 @@ export function TasksView({
   const openInlineCreate = (boardId: string, colId: string) => {
     setCreatingIn({ boardId, colId });
     setInlineDraftTitle('');
-    setInlineDraftAssignee('Unassigned');
+    setInlineDraftAssignee('All');
     setTimeout(() => inlineInputRef.current?.focus(), 0);
   };
 
@@ -318,9 +318,9 @@ export function TasksView({
       if (!keepOpen) setCreatingIn(null);
       return;
     }
-    const chosenAssignee = inlineDraftAssignee || 'Unassigned';
+    const chosenAssignee = inlineDraftAssignee || 'All';
     setInlineDraftTitle('');
-    setInlineDraftAssignee('Unassigned');
+    setInlineDraftAssignee('All');
     await onSaveTask({
       id: '',
       boardId: creatingIn.boardId,
@@ -821,7 +821,7 @@ export function TasksView({
                                   id: 'assign-me',
                                   label:
                                     task.assignee === currentUserName
-                                      ? 'Unassign'
+                                      ? 'Assign to All'
                                       : `Assign to ${currentUserName}`,
                                   icon: <User className="w-3.5 h-3.5" />,
                                   onSelect: () =>
@@ -829,7 +829,7 @@ export function TasksView({
                                       ...task,
                                       assignee:
                                         task.assignee === currentUserName
-                                          ? 'Unassigned'
+                                          ? 'All'
                                           : currentUserName,
                                     }),
                                 },

@@ -13,12 +13,11 @@ import {
   FolderSearch,
   GitBranch,
   GitCommit,
-  Link2,
   RefreshCw,
   RotateCcw,
   UploadCloud,
 } from 'lucide-react';
-import type { ApprovedRepo, BugReport, GitCommitEntry, GitRepoStatus, StudioTask } from '../types';
+import type { ApprovedRepo, GitCommitEntry, GitRepoStatus } from '../types';
 import { api } from '../lib/tauri';
 import { formatBytes, formatRelativeTime } from '../lib/gitMatch';
 import { Modal } from '../components/Modal';
@@ -27,8 +26,6 @@ import type { ContextMenuState } from '../components/ContextMenu';
 
 interface GitHubViewProps {
   repos: ApprovedRepo[];
-  tasks: StudioTask[];
-  bugs: BugReport[];
   selectedRepoUrl: string | null;
   onSelectRepoUrl: (normalizedUrl: string) => void;
   localPath: string | null;
@@ -38,7 +35,6 @@ interface GitHubViewProps {
   error: string | null;
   onLocalPathSet: (normalizedUrl: string, path: string) => Promise<void>;
   onRefresh: (doFetch?: boolean) => Promise<void>;
-  onCompleteLinkedItem: (kind: 'task' | 'bug', id: string) => Promise<void>;
   onToast: (msg: string) => void;
   onOpenContextMenu: (menu: ContextMenuState) => void;
 }
@@ -56,8 +52,6 @@ const LARGE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB warning threshold
 
 export function GitHubView({
   repos,
-  tasks,
-  bugs,
   selectedRepoUrl,
   onSelectRepoUrl,
   localPath,
@@ -67,15 +61,12 @@ export function GitHubView({
   error,
   onLocalPathSet,
   onRefresh,
-  onCompleteLinkedItem,
   onToast,
   onOpenContextMenu,
 }: GitHubViewProps) {
   const [selectedFiles, setSelectedFiles] = useState<Set<string>>(new Set());
   const [commitSummary, setCommitSummary] = useState('');
   const [commitBody, setCommitBody] = useState('');
-  const [linkedRef, setLinkedRef] = useState<string>('none');
-  const [autoCompleteLinked, setAutoCompleteLinked] = useState(true);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [expandedCommit, setExpandedCommit] = useState<string | null>(null);
@@ -86,19 +77,6 @@ export function GitHubView({
     () => repos.find((r) => r.normalizedUrl === selectedRepoUrl) ?? repos[0] ?? null,
     [repos, selectedRepoUrl]
   );
-
-  const linkableOptions = useMemo(() => {
-    const opts: Array<{ value: string; label: string; dotColor?: string }> = [
-      { value: 'none', label: 'No linked task or bug' },
-    ];
-    for (const t of tasks.filter((x) => x.status !== 'done').slice(0, 20)) {
-      opts.push({ value: `task:${t.id}`, label: `Task: ${t.title}`, dotColor: '#34D399' });
-    }
-    for (const b of bugs.filter((x) => x.status !== 'fixed' && x.status !== 'closed').slice(0, 20)) {
-      opts.push({ value: `bug:${b.id}`, label: `Bug: ${b.title}`, dotColor: '#FB7185' });
-    }
-    return opts;
-  }, [tasks, bugs]);
 
   // Sync selectedFiles whenever the changed file list updates (auto-check all new/modified files)
   useEffect(() => {
@@ -233,15 +211,8 @@ export function GitHubView({
     setBusyAction(push ? 'Committing & pushing...' : 'Committing...');
     try {
       const msg = await api.gitCommitAndPush(localPath, files, fullMessage, push);
-      if (push && linkedRef !== 'none' && autoCompleteLinked) {
-        const [kind, id] = linkedRef.split(':') as ['task' | 'bug', string];
-        if (id && (kind === 'task' || kind === 'bug')) {
-          await onCompleteLinkedItem(kind, id).catch(() => {});
-        }
-      }
       setCommitSummary('');
       setCommitBody('');
-      setLinkedRef('none');
       await onRefresh(false);
       onToast(msg);
     } catch (err) {
@@ -715,51 +686,6 @@ export function GitHubView({
               placeholder="Optional description..."
               className="w-full rounded-lg ht-input px-3 py-2 text-xs text-white placeholder-[#567062] resize-none"
             />
-            {linkableOptions.length > 1 && (
-              <div className="space-y-1.5">
-                <SelectDropdown
-                  size="sm"
-                  value={linkedRef}
-                  options={linkableOptions}
-                  onChange={(val) => {
-                    setLinkedRef(val);
-                    if (val !== 'none' && !commitSummary.trim()) {
-                      const opt = linkableOptions.find((o) => o.value === val);
-                      if (opt) {
-                        const clean = opt.label.replace(/^(Task|Bug):\s*/i, '');
-                        setCommitSummary(
-                          val.startsWith('bug:') ? `Fix: ${clean}` : clean
-                        );
-                      }
-                    }
-                  }}
-                  icon={<Link2 className="w-3 h-3" />}
-                  className="w-full"
-                  menuMinWidth={240}
-                />
-                {linkedRef !== 'none' && (
-                  <button
-                    type="button"
-                    onClick={() => setAutoCompleteLinked((v) => !v)}
-                    className="flex items-center gap-1.5 text-[11px] text-[#9BB5A7] hover:text-white cursor-pointer"
-                  >
-                    <span
-                      className={`w-3.5 h-3.5 rounded-[3px] border flex items-center justify-center shrink-0 transition-colors ${
-                        autoCompleteLinked
-                          ? 'bg-[#10B981] border-[#34D399] text-[#05140C]'
-                          : 'bg-[#080D0A] border-[#294235] text-transparent'
-                      }`}
-                    >
-                      <Check className="w-2.5 h-2.5 stroke-[3]" />
-                    </span>
-                    <span>
-                      Mark {linkedRef.startsWith('bug:') ? 'Bug as Fixed' : 'Task as Done'} when
-                      pushed
-                    </span>
-                  </button>
-                )}
-              </div>
-            )}
             <div className="flex items-center gap-2">
               <button
                 type="button"
