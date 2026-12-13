@@ -183,7 +183,7 @@ begin
   from public.team_members
   where team_id = p_team_id and user_id = v_uid;
 
-  if v_role not in ('owner', 'admin') then
+  if v_role is null or v_role not in ('owner', 'admin') then
     raise exception 'Only team owners or admins can regenerate the invite code';
   end if;
 

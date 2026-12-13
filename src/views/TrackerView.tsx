@@ -77,8 +77,7 @@ export function TrackerView({
     sessions
       .filter((s) => isToday(s.startedAt) && s.status !== 'active')
       .reduce((acc, s) => acc + s.durationSeconds, 0) +
-    (status.state === 'tracking' ? status.activeSessionSeconds : 0) +
-    (manualActive ? manualElapsedSeconds : 0);
+    (status.activeSessionId ? status.activeSessionSeconds : 0);
 
   const handleSync = async () => {
     setSyncBusy(true);
@@ -121,7 +120,7 @@ export function TrackerView({
             Sync Now
           </button>
           <button
-            onClick={onTogglePause}
+            disabled={manualActive} onClick={onTogglePause}
             className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
               status.isPaused
                 ? 'bg-[#10B981] hover:bg-[#059669] text-[#05140C] font-semibold pixel-btn'
@@ -129,7 +128,7 @@ export function TrackerView({
             }`}
           >
             {status.isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-            {status.isPaused ? 'Resume Tracking' : 'Pause Tracking'}
+            {manualActive ? 'Auto suspended' : status.isPaused ? 'Resume Tracking' : 'Pause Tracking'}
           </button>
         </div>
       </div>
@@ -216,8 +215,7 @@ export function TrackerView({
               <div className="flex items-center gap-2.5 text-xs text-[#A7F3D0]">
                 <AlertTriangle className="w-4 h-4 text-[#34D399] shrink-0" />
                 <span>
-                  No tracked Git repositories yet. Create or join a Project so Godot and Blender
-                  hours are credited automatically.
+                  No repository connected. Add a Git repository in Project, or ask the owner to connect one.
                 </span>
               </div>
               <button

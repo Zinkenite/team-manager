@@ -261,13 +261,13 @@ pub async fn reconcile_session_owners(
 }
 
 #[tauri::command]
-pub fn set_manual_presence(
-    sync: State<'_, Arc<SyncService>>,
-    user_id: String,
-    team_id: String,
-    seconds: Option<i64>,
-) {
-    sync.set_manual_presence(user_id, team_id, seconds);
+pub fn workspace_writes(db: State<'_, Arc<Database>>, scope: String, key: Option<String>, payload: Option<String>) -> Result<Vec<String>, String> {
+    db.workspace_writes(&scope,key,payload)
+}
+
+#[tauri::command]
+pub fn manual_action(tracker: State<'_, Arc<TrackerEngine>>, action: String, user: String, team: String) -> Result<TrackerStatus, String> {
+    tracker.manual_action(&action, &user, &team)
 }
 
 #[tauri::command]

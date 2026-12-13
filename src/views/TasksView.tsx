@@ -27,13 +27,15 @@ import { DEFAULT_BOARD_COLUMNS } from '../lib/supabase';
 import { formatDurationShort } from '../lib/format';
 
 interface TasksViewProps {
+  focusItem?: string | null;
+
   boards: TaskBoard[];
   tasks: StudioTask[];
   projects: ApprovedProject[];
   roster: TeamMemberProfile[];
   currentUserName: string;
   onSaveBoard: (board: TaskBoard) => Promise<void>;
-  onDeleteBoard: (boardId: string) => Promise<void>;
+  onDeleteBoard: (boardId: string, destination: string, column: string) => Promise<void>;
   onSaveTask: (task: StudioTask) => Promise<void>;
   onDeleteTask: (id: string) => Promise<void>;
   onOpenContextMenu: (menu: ContextMenuState) => void;
@@ -70,6 +72,7 @@ interface ActivePointerDrag {
 }
 
 export function TasksView({
+  focusItem,
   boards,
   tasks,
   projects,
@@ -110,6 +113,8 @@ export function TasksView({
   const [inspectedId, setInspectedId] = useState<string | null>(null);
   const [subtaskDraft, setSubtaskDraft] = useState('');
 
+  useEffect(() => { if (focusItem) setInspectedId(focusItem); }, [focusItem]);
+  const [moveTarget, setMoveTarget] = useState('');
   const inspectedTask = tasks.find((t) => t.id === inspectedId) ?? null;
 
   useEffect(() => {
@@ -626,15 +631,22 @@ export function TasksView({
                   {effectiveBoards.length > 1 &&
                     (confirmDeleteBoardId === board.id ? (
                       <div className="flex items-center gap-1">
+                        <select aria-label="Move tasks before removing board" className="text-xs bg-[#183126]" value={moveTarget} onChange={e => setMoveTarget(e.target.value)}>
+                          <option value="">Move tasks to…</option>
+                          {boards.filter(b => b.id !== board.id).flatMap(b => b.columns.map(c =>
+                            <option key={b.id+c.id} value={JSON.stringify([b.id,c.id])}>{b.name} · {c.title}</option>))}
+                        </select>
                         <button
-                          type="button"
+                          type="button" disabled={!moveTarget}
                           onClick={() => {
                             setConfirmDeleteBoardId(null);
-                            void onDeleteBoard(board.id);
+                            const [dest, col] = JSON.parse(moveTarget);
+                            setMoveTarget('');
+                            void onDeleteBoard(board.id, dest, col);
                           }}
                           className="px-2 py-1 rounded-md bg-rose-600 hover:bg-rose-500 text-[11px] font-medium text-white cursor-pointer"
                         >
-                          Delete?
+                          Move &amp; delete
                         </button>
                         <button
                           type="button"
@@ -904,6 +916,16 @@ export function TasksView({
                                   </div>
                                 </div>
 
+                                <select aria-label={'Move ' + task.title} title="Move task" value=""
+                                  className="w-5 text-xs text-emerald-200 bg-[#12231B]"
+                                  onChange={e => {
+                                    if (!e.target.value) return;
+                                    const [boardId, status] = JSON.parse(e.target.value);
+                                    void onSaveTask({ ...task, boardId, status });
+                                  }}>
+                                  <option value="">Move to…</option>
+                                  {effectiveBoards.flatMap(b => b.columns.map(c => <option key={b.id+c.id} value={JSON.stringify([b.id,c.id])}>{b.name} · {c.title}</option>))}
+                                </select>
                                 <button
                                   onClick={() =>
                                     setInspectedId(isSelected ? null : task.id)

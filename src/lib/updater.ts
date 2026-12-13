@@ -22,8 +22,7 @@ export async function checkForAppUpdate(): Promise<UpdateInfo | null> {
       raw: update,
     };
   } catch (err) {
-    console.debug('Updater check skipped/failed:', err);
-    return null;
+    throw err;
   }
 }
 

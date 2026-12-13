@@ -27,7 +27,7 @@ begin
   from public.team_members
   where team_id = p_team_id and user_id = v_caller;
 
-  if v_caller_role not in ('owner', 'admin') then
+  if v_caller_role is null or v_caller_role not in ('owner', 'admin') then
     raise exception 'Only the project owner or an admin can remove members';
   end if;
 

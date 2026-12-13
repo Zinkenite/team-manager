@@ -112,7 +112,7 @@ pub fn find_git_dir(start_path: &Path) -> Option<(PathBuf, PathBuf)> {
 }
 
 /// Resolves the common git dir when inside a worktree (`commondir` file).
-fn resolve_common_git_dir(git_dir: &Path) -> PathBuf {
+pub(crate) fn resolve_common_git_dir(git_dir: &Path) -> PathBuf {
     let commondir_file = git_dir.join("commondir");
     if let Ok(content) = fs::read_to_string(&commondir_file) {
         let rel = content.trim();

@@ -236,3 +236,10 @@
 .tabular-nums {
   font-variant-numeric: tabular-nums;
 }
+
+:where(button, input, textarea, select, a, [tabindex]):focus-visible {
+  outline: 2px solid #6ee7b7;
+  outline-offset: 2px;
+}
+input::placeholder, textarea::placeholder { color: #92aa9d; }
+[class*="text-[#6C8879]"], [class*="text-[#779384]"] { color: #a0b7ab; }

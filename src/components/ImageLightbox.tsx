@@ -1,3 +1,4 @@
+import { useImageSource } from './StudioImage';
 import { useEffect } from 'react';
 import { ExternalLink, X } from 'lucide-react';
 
@@ -7,7 +8,8 @@ interface ImageLightboxProps {
   onClose: () => void;
 }
 
-export function ImageLightbox({ src, caption, onClose }: ImageLightboxProps) {
+export function ImageLightbox({ src: original, caption, onClose }: ImageLightboxProps) {
+  const src = useImageSource(original);
   useEffect(() => {
     if (!src) return;
     const onKey = (e: KeyboardEvent) => {

@@ -1,4 +1,6 @@
-import { useMemo, useState } from 'react';
+import { creditedEntries, daySeconds, rangeStart } from '../lib/format';
+import { fetchReport } from '../lib/supabase';
+import { useEffect, useMemo, useState } from 'react';
 import { BarChart3, Clock, Download, FileJson, Filter, GitCommit, Users } from 'lucide-react';
 import type { GitCommitEntry, TeamMemberProfile, TeamTimeEntry } from '../types';
 import {
@@ -16,6 +18,7 @@ import { UserAvatar } from '../components/UserAvatar';
 
 interface ReportsViewProps {
   teamEntries: TeamTimeEntry[];
+  url: string; anonKey: string; teamId: string; repo: string | null;
   roster: TeamMemberProfile[];
   currentUserId: string | null;
   currentUserEmail: string | null;
@@ -40,7 +43,7 @@ const TOOL_META = {
 } as const;
 
 export function ReportsView({
-  teamEntries,
+  teamEntries: changes, url, anonKey, teamId, repo,
   roster,
   currentUserId,
   currentUserEmail,
@@ -52,6 +55,28 @@ export function ReportsView({
   const [memberFilter, setMemberFilter] = useState<string>('all');
   const [showAllRows, setShowAllRows] = useState(false);
 
+  const [teamEntries,setEntries] = useState<TeamTimeEntry[]>([]);
+  const [validation,setValidation] = useState('Loading complete sessions…');
+  const [attempt,setAttempt] = useState(0);
+  useEffect(() => {
+    let current = true;
+    setValidation('Checking totals…');
+    const from = range === 'all' ? new Date(0) : rangeStart(range === 'day' ? 1 : range === 'week' ? 7 : 30);
+    const to = new Date();
+    const timer = setTimeout(() => {
+      void fetchReport(url,anonKey,teamId,from,to).then(({entries,seconds}) => {
+        if (!current) return;
+        const credited = creditedEntries(entries,+from,+to);
+        setEntries(credited);
+        setValidation(credited.reduce((sum,row) => sum + row.durationSeconds,0) === seconds
+          ? '' : 'Totals changed during refresh. Check again before export.');
+      }).catch(e => {
+        if (current) { setEntries([]); setValidation('Report unavailable · ' + String(e)); }
+      });
+    },200);
+    return () => { current = false; clearTimeout(timer); };
+  },[url,anonKey,teamId,range,changes,attempt]);
+  useEffect(() => { setEntries([]); },[range,teamId]);
   // Available members list (union of roster and entries)
   const memberOptions = useMemo(() => {
     const map = new Map<string, { userId: string; displayName: string; weeklyTargetHours: number }>();
@@ -237,7 +262,7 @@ export function ReportsView({
     return Array.from({ length: days }, (_, idx) => {
       const d = new Date();
       d.setDate(d.getDate() - (days - 1 - idx));
-      const key = d.toISOString().slice(0, 10);
+      const key = d.toDateString();
       const label =
         days === 7
           ? d.toLocaleDateString(undefined, { weekday: 'short' })
@@ -246,13 +271,14 @@ export function ReportsView({
       let blender = 0;
       let manual = 0;
       for (const e of filtered) {
-        if (e.startedAt.slice(0, 10) !== key) continue;
+        const seconds = daySeconds(e,d);
+        if (!seconds) continue;
         const tool = classifyTool(e.appName);
-        if (tool === 'godot') godot += e.durationSeconds;
-        else if (tool === 'blender') blender += e.durationSeconds;
-        else manual += e.durationSeconds;
+        if (tool === 'godot') godot += seconds;
+        else if (tool === 'blender') blender += seconds;
+        else manual += seconds;
       }
-      const commits = filteredCommits.filter((c) => c.dateIso.slice(0, 10) === key).length;
+      const commits = filteredCommits.filter((c) => new Date(c.dateIso).toDateString() === key).length;
       return { key, label, godot, blender, manual, total: godot + blender + manual, commits };
     });
   }, [filtered, filteredCommits, range]);
@@ -267,7 +293,10 @@ export function ReportsView({
         <div>
           <h1 className="text-xl font-semibold tracking-tight text-white">Team Reports</h1>
           <p className="text-xs text-[#779384] mt-0.5">
-            Breakdowns by teammate, tool, and timeframe with CSV &amp; JSON export
+            Completed cloud sessions · {Intl.DateTimeFormat().resolvedOptions().timeZone} · Overlaps counted once
+            <br />Git · {repo ? repo + ' (latest 100)' : 'No repository selected'}
+            <br /><span role="status">{validation || 'Totals verified'}</span>
+            <button className="ml-2 text-emerald-300" onClick={() => setAttempt(n => n+1)}>Refresh</button>
           </p>
         </div>
 
@@ -315,7 +344,7 @@ export function ReportsView({
           <button
             type="button"
             onClick={() => exportTeamEntriesToCsv(filtered)}
-            disabled={filtered.length === 0}
+            disabled={!!validation || filtered.length === 0}
             className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" /> CSV
@@ -323,7 +352,7 @@ export function ReportsView({
           <button
             type="button"
             onClick={() => exportTeamEntriesToJson(filtered)}
-            disabled={filtered.length === 0}
+            disabled={!!validation || filtered.length === 0}
             className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-40 cursor-pointer"
           >
             <FileJson className="w-3.5 h-3.5" /> JSON
@@ -401,7 +430,7 @@ export function ReportsView({
       </div>
 
       {/* Main Breakdown: By Team Member + By Tool */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 flex-1 min-h-[165px]">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-3.5 shrink-0 min-h-[230px]">
         {/* By Team Member */}
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-4 flex flex-col gap-2.5 min-h-0">
           <div className="flex items-center justify-between">
@@ -420,7 +449,7 @@ export function ReportsView({
           {byMember.length === 0 ? (
             <div className="text-xs text-[#607C6D]">No team members found.</div>
           ) : (
-            <div className="space-y-2 flex-1 min-h-0 overflow-y-auto pr-0.5">
+            <div className="space-y-2 flex-1 max-h-96 overflow-y-auto pr-0.5">
               {byMember.map((m) => {
                 const sharePct =
                   rangeTotalSeconds > 0 ? Math.round((m.seconds / rangeTotalSeconds) * 100) : 0;

@@ -36,8 +36,37 @@ export function formatShortDateTime(iso: string): string {
 export function isWithinDays(iso: string, days: number): boolean {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return false;
-  const diffMs = Date.now() - d.getTime();
-  return diffMs >= 0 && diffMs <= days * 24 * 60 * 60 * 1000;
+  return d.getTime() >= rangeStart(days).getTime() && d.getTime() <= Date.now();
+}
+
+export function rangeStart(days: number) {
+  const d = new Date();
+  d.setHours(0,0,0,0);
+  d.setDate(d.getDate() - days + 1);
+  return d;
+}
+
+// Credit the union of each person's intervals. Earlier starts take precedence.
+// Keep source IDs for exports and count each session once across calendar days.
+export function creditedEntries(rows: TeamTimeEntry[], from = 0, to = Date.now()) {
+  const through = new Map<string, number>();
+  const result: TeamTimeEntry[] = [];
+  for (const row of [...rows].sort((a,b) => Date.parse(a.startedAt)-Date.parse(b.startedAt) || a.id.localeCompare(b.id))) {
+    const start = Math.floor(Date.parse(row.startedAt)/1000)*1000;
+    const a = Math.max(start,from,through.get(row.userId) ?? 0);
+    const b = Math.min(start + row.durationSeconds*1000,to);
+    const seconds = Math.floor((b-a)/1000);
+    if (!(seconds > 0)) continue;
+    through.set(row.userId,b);
+    result.push({...row,startedAt:new Date(a).toISOString(),endedAt:new Date(b).toISOString(),durationSeconds:seconds});
+  }
+  return result.reverse();
+}
+
+export function daySeconds(entry: TeamTimeEntry, day: Date) {
+  const a = new Date(day); a.setHours(0,0,0,0);
+  const b = new Date(a); b.setDate(b.getDate()+1);
+  return Math.max(0, (Math.min(+b,Date.parse(entry.endedAt))-Math.max(+a,Date.parse(entry.startedAt)))/1000);
 }
 
 export function isToday(iso: string): boolean {

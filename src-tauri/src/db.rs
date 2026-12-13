@@ -48,6 +48,11 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute_batch(
             r#"
+            CREATE TABLE IF NOT EXISTS workspace_writes (
+                seq INTEGER PRIMARY KEY AUTOINCREMENT,
+                scope TEXT NOT NULL, key TEXT NOT NULL, payload TEXT NOT NULL,
+                UNIQUE(scope,key)
+            );
             CREATE TABLE IF NOT EXISTS app_settings (
                 key TEXT PRIMARY KEY,
                 value TEXT NOT NULL
@@ -312,6 +317,23 @@ impl Database {
     // ------------------------------------------------------------------------
     // Settings
     // ------------------------------------------------------------------------
+
+    pub fn workspace_writes(&self, scope: &str, key: Option<String>, payload: Option<String>) -> Result<Vec<String>, String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        if let Some(key) = key {
+            if let Some(data) = payload {
+                conn.execute("INSERT INTO workspace_writes(scope,key,payload) VALUES (?1,?2,?3)
+                    ON CONFLICT(scope,key) DO UPDATE SET payload=excluded.payload",params![scope,key,data])
+            } else {
+                conn.execute("DELETE FROM workspace_writes WHERE scope=?1 AND key=?2",params![scope,key])
+            }.map_err(|e| e.to_string())?;
+            return Ok(vec![]);
+        }
+        let mut query = conn.prepare("SELECT payload FROM workspace_writes WHERE scope=?1 ORDER BY seq")
+            .map_err(|e| e.to_string())?;
+        let rows = query.query_map([scope], |r| r.get(0)).map_err(|e| e.to_string())?;
+        rows.collect::<Result<Vec<_>,_>>().map_err(|e| e.to_string())
+    }
 
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, String> {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
@@ -697,6 +719,35 @@ impl Database {
         .map_err(|e| e.to_string())?;
         if inserted == 0 { return Err("Workspace changed".into()); }
         Ok(id)
+    }
+
+    pub fn start_manual(&self, user: &str, team: &str) -> Result<String, String> {
+        let id = Uuid::new_v4().to_string();
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let rows = conn.execute(
+            "INSERT INTO time_sessions
+            (id, project_id, project_name, project_color, app_name, source, started_at, ended_at, duration_seconds, status, verified, category, notes, user_id, team_id)
+            SELECT ?1, (SELECT id FROM approved_projects WHERE team_id=?3 ORDER BY id LIMIT 1),
+              COALESCE((SELECT value FROM app_settings WHERE key='team_name'),'Project'),
+              '#10B981','manual','manual',?4,?4,0,'active',1,'manual','',?2,?3
+            WHERE ?2=(SELECT value FROM app_settings WHERE key='user_id')
+              AND ?3=(SELECT value FROM app_settings WHERE key='team_id')",
+            params![id,user,team,Utc::now().to_rfc3339()]).map_err(|e| e.to_string())?;
+        if rows != 1 { return Err("Workspace changed".into()); }
+        Ok(id)
+    }
+
+    pub fn finish_manual(&self, id: &str, seconds: i64) -> Result<(), String> {
+        let conn = self.conn.lock().map_err(|e| e.to_string())?;
+        let count = if seconds == 0 {
+            conn.execute("DELETE FROM time_sessions WHERE id=?1 AND status='active' AND source='manual'", [id])
+        } else {
+            conn.execute("UPDATE time_sessions SET status='completed', duration_seconds=?2, ended_at=?3
+                WHERE id=?1 AND status='active' AND source='manual'", params![id,seconds,Utc::now().to_rfc3339()])
+        }.map_err(|e| e.to_string())?;
+        if count != 1 { return Err("Manual session missing. Check activity history.".into()); }
+        self.sync_needed.notify_one();
+        Ok(())
     }
 
     pub fn update_active_session(&self, session_id: &str, duration_seconds: i64) -> Result<(), String> {
@@ -1476,7 +1527,7 @@ impl Database {
              VALUES (?1, ?2, ?3)
              ON CONFLICT(normalized_url) DO UPDATE SET
                local_path = excluded.local_path,
-               updated_at = excluded.updated_at",
+               updated_at = excluded.updated_at WHERE local_repo_paths.local_path <> excluded.local_path",
             params![key, val, Utc::now().to_rfc3339()],
         )
         .map_err(|e| e.to_string())?;
@@ -1524,6 +1575,34 @@ pub fn default_board_columns() -> Vec<BoardColumn> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manual_checkpoints_and_writes_survive_recovery() -> Result<(), String> {
+        let db = Database {
+            conn: Mutex::new(Connection::open_in_memory().unwrap()),
+            sync_needed: tokio::sync::Notify::new(),
+        };
+        db.migrate()?;
+        db.set_setting("team_id", "team")?;
+        db.set_setting("user_id", "member")?;
+        assert!(db.start_manual("member", "other").is_err());
+        let id = db.start_manual("member", "team")?;
+        db.update_active_session(&id, 17)?;
+        db.recover_crashed_sessions()?;
+        let rows = db.list_unsynced_sessions("member", "team")?;
+        assert_eq!((rows[0].duration_seconds, rows[0].status.as_str()), (17, "recovered"));
+        let next = db.start_manual("member", "team")?;
+        db.finish_manual(&next, 7)?;
+        assert_eq!(db.list_unsynced_sessions("member", "team")?.iter().map(|s| s.duration_seconds).sum::<i64>(), 24);
+        for (key,value) in [("a","old"),("b","next"),("a","new")] {
+            db.workspace_writes("one",Some(key.into()),Some(value.into()))?;
+        }
+        assert_eq!(db.workspace_writes("one",None,None)?,vec!["new","next"]);
+        assert!(db.workspace_writes("two",None,None)?.is_empty());
+        db.workspace_writes("one",Some("a".into()),None)?;
+        assert_eq!(db.workspace_writes("one",None,None)?,vec!["next"]);
+        Ok(())
+    }
 
     #[test]
     fn legacy_repo_does_not_block_another_project() -> Result<(), String> {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useSyncExternalStore, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { TeamOutbox, chatOrder, mergeRow } from './lib/teamSync';
 import { listen } from '@tauri-apps/api/event';
 import { Sidebar, type CloudSyncState } from './components/Sidebar';
@@ -9,14 +9,14 @@ import { ContextMenu, type ContextMenuState } from './components/ContextMenu';
 import { StillWorkingPopup } from './components/StillWorkingPopup';
 import { TrackerView } from './views/TrackerView';
 import { DashboardView } from './views/DashboardView';
-import { TasksView } from './views/TasksView';
-import { BugsView } from './views/BugsView';
-import { FeedbackView } from './views/FeedbackView';
-import { ChatView } from './views/ChatView';
-import { GitHubView } from './views/GitHubView';
+const TasksView = lazy(() => import('./views/TasksView').then(m => ({ default: m.TasksView })));
+const BugsView = lazy(() => import('./views/BugsView').then(m => ({ default: m.BugsView })));
+const FeedbackView = lazy(() => import('./views/FeedbackView').then(m => ({ default: m.FeedbackView })));
+const ChatView = lazy(() => import('./views/ChatView').then(m => ({ default: m.ChatView })));
+const GitHubView = lazy(() => import('./views/GitHubView').then(m => ({ default: m.GitHubView })));
 import { TeamView } from './views/TeamView';
-import { ReportsView } from './views/ReportsView';
-import { SettingsView } from './views/SettingsView';
+const ReportsView = lazy(() => import('./views/ReportsView').then(m => ({ default: m.ReportsView })));
+const SettingsView = lazy(() => import('./views/SettingsView').then(m => ({ default: m.SettingsView })));
 import { api, isTauriRuntime } from './lib/tauri';
 import {
   isAssignedToMeOrAll,
@@ -165,11 +165,10 @@ export function App() {
 
   // Live Manual Session with 10-minute (600s) "Still working?" check-in popup
   const MANUAL_CHECKIN_INTERVAL_SECS = 600;
-  const [manualActive, setManualActive] = useState(false);
-  const [manualStartedAt, setManualStartedAt] = useState<string | null>(null);
-  const [manualElapsedSeconds, setManualElapsedSeconds] = useState(0);
-  const [manualSecondsSinceCheckIn, setManualSecondsSinceCheckIn] = useState(0);
-  const [stillWorkingOpen, setStillWorkingOpen] = useState(false);
+  const manualActive = status.activeApp === 'manual';
+  const manualElapsedSeconds = manualActive ? status.activeSessionSeconds : 0;
+  const manualSecondsSinceCheckIn = status.manualCheckIn ?? 0;
+  const stillWorkingOpen = manualActive && manualSecondsSinceCheckIn >= MANUAL_CHECKIN_INTERVAL_SECS;
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -201,18 +200,18 @@ export function App() {
   }, []);
 
   const dispatchNotification = useCallback(
-    (title: string, body: string, kind: AppNotification['kind'], targetSection: NavSection) => {
+    (title: string, body: string, kind: AppNotification['kind'], targetSection: NavSection, itemId?: string) => {
       const notif: AppNotification = {
         id: crypto.randomUUID(),
         title,
         body,
         kind,
-        section: targetSection,
+        section: targetSection, itemId,
         createdAt: new Date().toISOString(),
         read: false,
       };
       setNotifications((prev) => [notif, ...prev].slice(0, 50));
-      void sendDesktopNotification(title, body, kind, targetSection);
+      void sendDesktopNotification(title, body, kind, targetSection,itemId);
     },
     []
   );
@@ -229,7 +228,9 @@ export function App() {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
     listen<string>('app:navigate', (ev) => {
-      const target = ev.payload as NavSection;
+      const [route,item] = ev.payload.split('#');
+      setFocusItem(item ?? null);
+      const target = route as NavSection;
       if (target) {
         setForcedProjectMode(null);
         setSection(target);
@@ -334,6 +335,9 @@ export function App() {
   const outbox = useMemo(() => new TeamOutbox(
     sb.url, sb.anonKey, settings.userId ?? '', settings.teamId ?? '', showToast, touch
   ), [sb.url, sb.anonKey, settings.userId, settings.teamId, showToast, touch]);
+  const queueVersion = useSyncExternalStore(outbox.subscribe, outbox.snapshot);
+  const [focusItem, setFocusItem] = useState<string | null>(null);
+  useEffect(() => { setFocusItem(null); setNotifications([]); }, [outbox]);
   const [hasOlder, setHasOlder] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const chatDepth = useRef(200);
@@ -614,6 +618,8 @@ export function App() {
         } else if (manual) {
           showToast('You are on the latest version of HackTrack.');
         }
+      } catch (error) {
+        if (manual) showToast('Could not check for updates. Check your connection and retry. ' + String(error));
       } finally {
         setCheckingUpdate(false);
       }
@@ -650,8 +656,10 @@ export function App() {
     if (!isTauriRuntime()) return;
     let unlisten: (() => void) | undefined;
     let lastSessionId: string | null = null;
+    let disposed = false;
 
     api.onTrackerStatus((next) => {
+      if (disposed) return;
       setStatus(next);
       if (next.activeSessionId !== lastSessionId) {
         lastSessionId = next.activeSessionId;
@@ -664,10 +672,11 @@ export function App() {
         api.listActivityLog(50).then(setActivityLog).catch(() => {});
       }
     }).then((fn) => {
-      unlisten = fn;
+      if (disposed) fn(); else unlisten = fn;
     });
 
     return () => {
+      disposed = true;
       if (unlisten) unlisten();
     };
   }, []);
@@ -705,6 +714,7 @@ export function App() {
 
     setCloudSyncState('connecting');
     let refreshing = false;
+    let degradedDelay = 6000;
     const poll = async () => {
       if (!current() || refreshing) return;
       if (cloudSyncStateRef.current === 'auth_expired') {
@@ -712,11 +722,12 @@ export function App() {
         return;
       }
       const live = subscribed && cloudSyncStateRef.current === 'live';
-      if (Date.now() - lastRefresh < (live ? 120000 : 6000)) return;
+      if (Date.now() - lastRefresh < (live ? 240000 : degradedDelay)) return;
       refreshing = true;
       lastRefresh = Date.now();
       try {
         const ok = await syncFromTeamCloud();
+        degradedDelay = ok ? 6000 : Math.min(60000,degradedDelay*2);
         if (ok && current() && subscribed) setCloudSyncState('live');
       } finally {
         refreshing = false;
@@ -798,7 +809,7 @@ export function App() {
                     'New Task Assigned',
                     `${title} (${assignee})`,
                     'task',
-                    'tasks'
+                    'tasks', rowId
                   );
                 }
               } else if (payload.eventType === 'UPDATE') {
@@ -812,7 +823,7 @@ export function App() {
                     'Task Completed',
                     `"${title}" was moved to Done`,
                     'task',
-                    'tasks'
+                    'tasks', rowId
                   );
                 }
               }
@@ -842,7 +853,7 @@ export function App() {
                   'New Bug Assigned',
                   `[${sev}] ${String(row.title ?? 'Bug report')}`,
                   'bug',
-                  'bugs'
+                  'bugs', rowId
                 );
               }
             }
@@ -868,7 +879,7 @@ export function App() {
                 'New Feedback Posted',
                 `${author}: ${String(row.title ?? '')}`,
                 'feedback',
-                'feedback'
+                'feedback', rowId
               );
             }
             const source = payload.eventType === 'DELETE' ? payload.old : payload.new;
@@ -903,7 +914,7 @@ export function App() {
                   mentioned ? `@Mention from ${author}` : `${author} in Chat`,
                   previewBody,
                   'chat',
-                  'chat'
+                  'chat', rowId
                 );
               }
             }
@@ -1002,18 +1013,23 @@ export function App() {
   // Single-Source-of-Truth Team Channel Handlers (Supabase direct + optimistic UI)
   // ============================================================================
   const handleResignIn = async () => {
-    const client = getSupabaseClient(sb.url, sb.anonKey);
-    await client?.auth.signOut().catch(() => {});
-    await api.clearAuthSession().catch(() => {});
-    setCloudSyncState('offline');
-    setSettings(await api.getAppSettings());
-    showToast('Please sign in again to resume live team sync.');
+    try {
+      await api.manualAction('stop', settings.userId ?? '', settings.teamId ?? '');
+      outbox.stop();
+      const client = getSupabaseClient(sb.url, sb.anonKey);
+      const result = await client?.auth.signOut({ scope: 'local' });
+      if (result?.error) throw result.error;
+      await api.clearAuthSession();
+      setCloudSyncState('offline');
+      setSettings(await api.getAppSettings());
+      showToast('Signed out');
+    } catch (e) { outbox.start(); showToast('Sign-out incomplete · ' + String(e)); }
   };
 
   const saveBoard = async (board: TaskBoard) => {
     const saved: TaskBoard = {
       ...board,
-      id: board.id || crypto.randomUUID(),
+      id: board.id === 'default-board' ? crypto.randomUUID() : board.id || crypto.randomUUID(),
       columns: board.columns.length > 0 ? board.columns : DEFAULT_BOARD_COLUMNS,
       createdAt: board.createdAt || new Date().toISOString(),
     };
@@ -1028,19 +1044,34 @@ export function App() {
     }
   };
 
-  const removeBoard = async (boardId: string) => {
-    setBoards((prev) => prev.filter((b) => b.id !== boardId));
-    setTasks((prev) => prev.filter((t) => t.boardId !== boardId));
+  const transaction = async (name: string, args: Record<string, unknown>) => {
+    await outbox.flush();
+    const client = getSupabaseClient(sb.url, sb.anonKey);
+    if (!client || outbox.pending || outbox.failures.length) throw new Error('Sync pending changes first.');
+    const { error, data } = await client.rpc(name, { p_team: settings.teamId, ...args });
+    if (error) throw new Error(error.message);
+    await syncFromTeamCloud();
+    return data;
+  };
+  const removeBoard = async (boardId: string, destination: string, column: string) => {
     if (isTeamCloudActive) {
-      outbox.enqueue({ table: 'boards', remove: boardId });
-    } else {
-      await api.deleteBoard(boardId);
+      try {
+        await transaction('move_and_remove_board', {p_board: boardId, p_destination: destination, p_column: column});
+        showToast('Board removed and tasks moved');
+      } catch (e) { showToast('Board change failed · ' + String(e)); }
+      return;
     }
+    for (const task of tasks.filter(t => t.boardId === boardId)) {
+      await saveTask({...task, boardId: destination, status: column});
+    }
+    setBoards((prev) => prev.filter((b) => b.id !== boardId));
+    await api.deleteBoard(boardId);
   };
 
   const saveTask = async (task: StudioTask) => {
     const saved: StudioTask = {
       ...task,
+      boardId: task.boardId === 'default-board' ? null : task.boardId,
       id: task.id || crypto.randomUUID(),
       createdAt: task.createdAt || new Date().toISOString(),
     };
@@ -1050,7 +1081,7 @@ export function App() {
       return exists ? prev.map((t) => (t.id === saved.id ? saved : t)) : [saved, ...prev];
     });
     if (isTeamCloudActive && settings.teamId) {
-      outbox.enqueue({ table: 'tasks', value: saved });
+      outbox.enqueue({ table: 'tasks', value: saved, previous: tasks.find(row => row.id === saved.id) });
     } else {
       await api.upsertTask(saved);
     }
@@ -1078,7 +1109,7 @@ export function App() {
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [saved, ...prev];
     });
     if (isTeamCloudActive && settings.teamId) {
-      outbox.enqueue({ table: 'bugs', value: saved });
+      outbox.enqueue({ table: 'bugs', value: saved, previous: bugs.find(row => row.id === saved.id) });
     } else {
       await api.upsertBug(saved);
     }
@@ -1106,7 +1137,7 @@ export function App() {
       return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
     });
     if (isTeamCloudActive && settings.teamId) {
-      outbox.enqueue({ table: 'feedback_items', value: saved });
+      outbox.enqueue({ table: 'feedback_items', value: saved, previous: feedback.find(row => row.id === saved.id) });
     } else {
       await api.upsertFeedback(saved);
     }
@@ -1116,7 +1147,7 @@ export function App() {
     for (const f of reordered) markLocalMutation(f.id);
     setFeedback(reordered);
     if (isTeamCloudActive && settings.teamId) {
-      for (const value of reordered) outbox.enqueue({ table: 'feedback_items', value });
+      for (const value of reordered) outbox.enqueue({ table: 'feedback_items', value, previous: feedback.find(row => row.id === value.id) });
     } else {
       await api.reorderFeedback(reordered.map((f) => f.id));
     }
@@ -1240,6 +1271,7 @@ export function App() {
   };
 
   const handleTogglePause = async () => {
+    if (manualActive) { showToast('End the manual session before changing automatic tracking.'); return; }
     if (!isTauriRuntime()) return;
     const next = await api.toggleTrackingPaused();
     setStatus(next);
@@ -1248,90 +1280,23 @@ export function App() {
     setActivityLog(log);
   };
 
-  // Live Manual Session ticker (triggers "Are you still working?" popup every 10 minutes)
-  useEffect(() => {
-    if (!manualActive || stillWorkingOpen) return;
-    const interval = setInterval(() => {
-      setManualElapsedSeconds((s) => s + 1);
-      setManualSecondsSinceCheckIn((c) => {
-        if (c + 1 >= MANUAL_CHECKIN_INTERVAL_SECS) {
-          setStillWorkingOpen(true);
-          return 0;
-        }
-        return c + 1;
-      });
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [manualActive, stillWorkingOpen]);
-
-  const manualOwner = useRef<{ userId: string; teamId: string; teamName: string; projectId: string } | null>(null);
-  useEffect(() => {
-    const owner = manualOwner.current;
-    if (!manualActive || !owner || manualElapsedSeconds % 10 !== 0) return;
-    void api.setManualPresence(owner.userId, owner.teamId, manualElapsedSeconds);
-  }, [manualActive, manualElapsedSeconds]);
-
-  const handleStartManualSession = () => {
-    if (!settings.userId || !settings.teamId || manualOwner.current) return;
-    manualOwner.current = {
-      userId: settings.userId, teamId: settings.teamId,
-      teamName: settings.teamName ?? 'Project', projectId: projects[0]?.id ?? '',
-    };
-    setManualStartedAt(new Date().toISOString());
-    setManualElapsedSeconds(0);
-    setManualSecondsSinceCheckIn(0);
-    setStillWorkingOpen(false);
-    setManualActive(true);
-    showToast('Manual session started');
+  const timerBusy = useRef(false);
+  const controlManual = async (action: 'start' | 'stop' | 'continue') => {
+    if (timerBusy.current || !settings.teamId || !settings.userId) return;
+    timerBusy.current = true;
+    try {
+      const next = await api.manualAction(action, settings.userId, settings.teamId);
+      setStatus(next);
+      setSessions(await api.listSessions(250));
+      showToast(action === 'stop' ? 'Manual session ended' : 'Manual tracking active · automatic credit suspended');
+    } catch (error) {
+      showToast('Timer error · ' + String(error));
+    } finally { timerBusy.current = false; }
   };
-
-  const handleStopManualSession = useCallback(async () => {
-    const owner = manualOwner.current;
-    if (!owner) return;
-    manualOwner.current = null;
-    void api.setManualPresence(owner.userId, owner.teamId, null);
-    setManualActive(false);
-    setStillWorkingOpen(false);
-    const secs = manualElapsedSeconds;
-    const started = manualStartedAt ?? new Date().toISOString();
-    setManualElapsedSeconds(0);
-    setManualSecondsSinceCheckIn(0);
-    setManualStartedAt(null);
-
-    if (secs < 10) {
-      showToast('Manual session discarded (under 10s)');
-      return;
-    }
-
-    const minutes = Math.max(1, Math.round(secs / 60));
-    await api.addManualEntry({
-      ...owner,
-      startedAt: started,
-      durationMinutes: minutes,
-      category: 'manual',
-      notes: '',
-      taskId: null,
-    });
-    setSessions(await api.listSessions(250));
-    showToast(`Manual session saved (${minutes}m)`);
-  }, [manualElapsedSeconds, manualStartedAt, showToast]);
-
-  useEffect(() => {
-    const owner = manualOwner.current;
-    if (owner && (owner.teamId !== settings.teamId || owner.userId !== settings.userId)) {
-      void handleStopManualSession();
-    }
-  }, [settings.teamId, settings.userId, handleStopManualSession]);
-
-  const handleStillWorkingYes = useCallback(() => {
-    setStillWorkingOpen(false);
-    setManualSecondsSinceCheckIn(0);
-    showToast('Manual session continued — next check-in in 10 minutes');
-  }, [showToast]);
-
-  const handleStillWorkingNo = useCallback(() => {
-    void handleStopManualSession();
-  }, [handleStopManualSession]);
+  const handleStartManualSession = () => controlManual('start');
+  const handleStopManualSession = () => controlManual('stop');
+  const handleStillWorkingYes = () => controlManual('continue');
+  const handleStillWorkingNo = handleStopManualSession;
 
   const handleDeleteSession = async (id: string) => {
     await api.deleteSession(id);
@@ -1341,12 +1306,17 @@ export function App() {
   };
 
   const handleSyncNow = async () => {
+    try {
     await outbox.flush();
     await api.triggerSyncNow();
     setStatus(await api.getTrackerStatus());
     setSessions(await api.listSessions(250));
     const refreshed = await syncFromTeamCloud();
-    showToast(refreshed ? 'Synced with studio cloud' : 'Workspace refresh incomplete');
+    const tracker = await api.getTrackerStatus();
+    const pending = outbox.pending + tracker.unsyncedCount;
+    showToast(outbox.failures.length ? 'Some changes need review' : pending ? pending + ' changes pending' :
+      refreshed && !tracker.syncError ? 'Synced with studio cloud' : 'Workspace refresh incomplete');
+    } catch (e) { showToast('Sync incomplete · ' + String(e)); }
   };
 
   const handleConvertFeedbackToTask = async (item: FeedbackItem) => {
@@ -1379,7 +1349,17 @@ export function App() {
       convertedTaskId: created.id,
     };
 
-    await Promise.all([saveTask(created), saveFeedback(updatedFeedback)]);
+    if (isTeamCloudActive) {
+      try {
+        const id = await transaction('convert_studio_feedback', { p_feedback: item.id, p_task: created.id,
+          p_board: created.boardId, p_status: targetCol });
+        setFocusItem(String(id));
+        setSection('tasks');
+      } catch (e) { showToast('Conversion failed · ' + String(e)); return; }
+    } else {
+      await saveTask(created);
+      await saveFeedback(updatedFeedback);
+    }
     showToast(`Converted "${item.title}" to a task`);
   };
 
@@ -1397,9 +1377,11 @@ export function App() {
     return allTrackedRepos[0]?.normalizedUrl ?? null;
   }, [selectedRepoUrl, allTrackedRepos]);
 
+  const gitRequest = useRef(0);
   const refreshGitData = useCallback(
     async (doFetch = false, overridePath?: string) => {
       if (!isTauriRuntime()) return;
+      const request = ++gitRequest.current;
       const pathToUse = overridePath ?? repoLocalPath;
       if (!pathToUse) {
         setGitStatus(null);
@@ -1410,12 +1392,13 @@ export function App() {
       setGitError(null);
       try {
         if (doFetch) {
-          await api.gitFetch(pathToUse).catch(() => {});
+          await api.gitFetch(pathToUse).catch(error => { if (request === gitRequest.current) setGitError(String(error)); });
         }
         const [st, log] = await Promise.all([
           api.gitRepoStatus(pathToUse),
           api.gitCommitLog(pathToUse, 100),
         ]);
+        if (request !== gitRequest.current) return;
         if (lastKnownBehindRef.current !== null && st.behind > lastKnownBehindRef.current) {
           const added = st.behind - lastKnownBehindRef.current;
           dispatchNotification(
@@ -1429,9 +1412,9 @@ export function App() {
         setGitStatus(st);
         setGitCommits(log);
       } catch (err) {
-        setGitError(err instanceof Error ? err.message : String(err));
+        if (request === gitRequest.current) setGitError(err instanceof Error ? err.message : String(err));
       } finally {
-        setGitLoading(false);
+        if (request === gitRequest.current) setGitLoading(false);
       }
     },
     [repoLocalPath, dispatchNotification]
@@ -1446,8 +1429,19 @@ export function App() {
     return () => clearInterval(interval);
   }, [repoLocalPath, isTeamCloudActive, refreshGitData]);
 
+  const [repoRevision, setRepoRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRepoRevision(n => n+1);
+    window.addEventListener('hacktrack:repo-linked',refresh);
+    return () => window.removeEventListener('hacktrack:repo-linked',refresh);
+  }, []);
   // Resolve local repo path whenever active tracked repo changes
   useEffect(() => {
+    gitRequest.current++;
+    setRepoLocalPath(null);
+    setGitLoading(false);
+    setGitStatus(null);
+    setGitCommits([]);
     if (!isTauriRuntime() || !activeRepoUrl) {
       setRepoLocalPath(null);
       setGitStatus(null);
@@ -1473,7 +1467,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [activeRepoUrl, refreshGitData]);
+  }, [activeRepoUrl,repoRevision]);
 
   // Auto-refresh Git status when switching to GitHub/Dashboard/Reports
   useEffect(() => {
@@ -1558,14 +1552,77 @@ export function App() {
     if (status.activeSessionId && status.activeApp && sessions.some(s => s.id === status.activeSessionId && s.status === 'active')) {
       append(myId, currentUserName, status.activeApp, status.activeProjectName ?? '', status.activeSessionSeconds);
     }
-    if (manualActive && manualOwner.current?.teamId === settings.teamId) {
-      append(myId, currentUserName, 'manual', settings.teamName ?? '', manualElapsedSeconds);
-    }
     return active.length ? [...active, ...completedEntries] : completedEntries;
   }, [completedEntries, recentPresence, status, sessions, settings.userId, settings.teamId,
       settings.teamName, currentUserName, manualActive, manualElapsedSeconds, Math.floor(now / 1000)]);
 
   const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
+
+  // Keep the 1 Hz desktop timer outside expensive board and chat rendering.
+  const collaborationView = useMemo(() => <>
+    {section === 'tasks' && (
+      <TasksView focusItem={focusItem}
+        boards={boards}
+        tasks={tasks}
+        projects={projects}
+        roster={roster}
+        currentUserName={currentUserName}
+        onSaveBoard={saveBoard}
+        onDeleteBoard={removeBoard}
+        onSaveTask={saveTask}
+        onDeleteTask={removeTask}
+        onOpenContextMenu={setContextMenu}
+      />
+    )}
+
+    {section === 'bugs' && (
+      <BugsView synced={cloudSyncState === 'live'} focusItem={focusItem}
+        bugs={bugs}
+        projects={projects}
+        roster={roster}
+        currentUserName={currentUserName}
+        teamId={settings.teamId}
+        onSaveBug={saveBug}
+        onDeleteBug={removeBug}
+        onOpenContextMenu={setContextMenu}
+      />
+    )}
+
+    {section === 'feedback' && (
+      <FeedbackView focusItem={focusItem} openTask={id => { setFocusItem(id); setSection('tasks'); }}
+        items={feedback}
+        projects={projects}
+        currentUserName={currentUserName}
+        onSaveItem={saveFeedback}
+        onReorderItems={reorderFeedbackItems}
+        onDeleteItem={removeFeedback}
+        onConvertToTask={handleConvertFeedbackToTask}
+        onOpenContextMenu={setContextMenu}
+      />
+    )}
+
+    {section === 'chat' && (
+      <ChatView focusItem={focusItem} delivery={id => outbox.state(id)}
+        projectName={settings.teamName || 'Team'}
+        teamId={settings.teamId}
+        key={settings.teamId}
+        messages={chatMessages}
+        hasOlder={hasOlder}
+        loadingOlder={loadingOlder}
+        onLoadOlder={loadOlder}
+        roster={roster}
+        livePresence={recentPresence}
+        currentUserId={settings.userId}
+        currentUserName={currentUserName}
+        onSendMessage={handleSendChatMessage}
+        onEditMessage={handleEditChatMessage}
+        onDeleteMessage={handleDeleteChatMessage}
+        onOpenContextMenu={setContextMenu}
+        onToast={showToast}
+      />
+    )}
+  </>, [section, focusItem, settings, projects, roster, currentUserName, boards, tasks, bugs, feedback,
+    chatMessages, hasOlder, loadingOlder, recentPresence, outbox, queueVersion, syncFromTeamCloud, cloudSyncState]);
 
   const ensurePrimaryProject = async () => {
     if (projects.length > 0) return projects[0].id;
@@ -1601,6 +1658,7 @@ export function App() {
             prev.map((x) => (x.id === n.id ? { ...x, read: true } : x))
           );
           setForcedProjectMode(null);
+          setFocusItem(n.itemId ?? null);
           setSection(n.section);
         }}
         onMarkAllNotificationsRead={() =>
@@ -1660,11 +1718,7 @@ export function App() {
                 </strong>
               </span>
               <button
-                onClick={async () => {
-                  await api.clearAuthSession();
-                  setSettings(await api.getAppSettings());
-                  showToast('Signed out');
-                }}
+                onClick={handleResignIn}
                 className="text-[#779384] hover:text-white underline cursor-pointer"
               >
                 Sign out
@@ -1695,6 +1749,7 @@ export function App() {
             active={section}
             onNavigate={(next) => {
               setForcedProjectMode(null);
+              setFocusItem(null);
               setSection(next);
             }}
             status={status}
@@ -1709,7 +1764,7 @@ export function App() {
               if (cloudSyncState === 'auth_expired') {
                 void handleResignIn();
               } else {
-                void syncFromTeamCloud().then(ok => showToast(ok ? 'Synced team workspace' : 'Workspace refresh incomplete'));
+                void handleSyncNow();
               }
             }}
             counts={{
@@ -1723,6 +1778,17 @@ export function App() {
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {!!outbox.pending && <div role="status" className="px-4 py-1 text-xs bg-amber-900/30 text-amber-200">
+              {outbox.pending} pending · <button onClick={handleSyncNow}>Sync now</button>
+            </div>}
+            {outbox.failures.length > 0 && <div className="max-h-28 overflow-auto text-xs bg-rose-950 p-2 text-rose-100">
+              {outbox.failures.map((failure,i) => <div key={i} className="flex items-center gap-3">
+                <span className="flex-1">{failure.table} · {failure.error}</span>
+                <button onClick={() => void navigator.clipboard.writeText(failure.draft)}>Copy draft</button>
+                <button onClick={() => outbox.retryFailed(failure.id)}>Retry</button>
+                <button onClick={() => outbox.retryFailed(failure.id,true)}>Discard</button>
+              </div>)}
+            </div>}
             {cloudSyncState === 'auth_expired' && (
               <div className="shrink-0 bg-rose-500/15 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between gap-3 text-xs">
                 <span className="text-rose-200">
@@ -1741,6 +1807,7 @@ export function App() {
               key={section}
               className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg flex flex-col min-h-0 ht-animate-view"
             >
+              <Suspense fallback={<div role="status" className="p-4 text-emerald-200">Loading view…</div>}>
               {section === 'tracker' && (
                 <TrackerView
                   status={status}
@@ -1788,70 +1855,10 @@ export function App() {
                 />
               )}
 
-              {section === 'tasks' && (
-                <TasksView
-                  boards={boards}
-                  tasks={tasks}
-                  projects={projects}
-                  roster={roster}
-                  currentUserName={currentUserName}
-                  onSaveBoard={saveBoard}
-                  onDeleteBoard={removeBoard}
-                  onSaveTask={saveTask}
-                  onDeleteTask={removeTask}
-                  onOpenContextMenu={setContextMenu}
-                />
-              )}
-
-              {section === 'bugs' && (
-                <BugsView
-                  bugs={bugs}
-                  projects={projects}
-                  roster={roster}
-                  currentUserName={currentUserName}
-                  teamId={settings.teamId}
-                  onSaveBug={saveBug}
-                  onDeleteBug={removeBug}
-                  onOpenContextMenu={setContextMenu}
-                />
-              )}
-
-              {section === 'feedback' && (
-                <FeedbackView
-                  items={feedback}
-                  projects={projects}
-                  currentUserName={currentUserName}
-                  onSaveItem={saveFeedback}
-                  onReorderItems={reorderFeedbackItems}
-                  onDeleteItem={removeFeedback}
-                  onConvertToTask={handleConvertFeedbackToTask}
-                  onOpenContextMenu={setContextMenu}
-                />
-              )}
-
-              {section === 'chat' && (
-                <ChatView
-                  projectName={settings.teamName || 'Team'}
-                  teamId={settings.teamId}
-                  key={settings.teamId}
-                  messages={chatMessages}
-                  hasOlder={hasOlder}
-                  loadingOlder={loadingOlder}
-                  onLoadOlder={loadOlder}
-                  roster={roster}
-                  livePresence={recentPresence}
-                  currentUserId={settings.userId}
-                  currentUserName={currentUserName}
-                  onSendMessage={handleSendChatMessage}
-                  onEditMessage={handleEditChatMessage}
-                  onDeleteMessage={handleDeleteChatMessage}
-                  onOpenContextMenu={setContextMenu}
-                  onToast={showToast}
-                />
-              )}
+              {collaborationView}
 
               {section === 'github' && (
-                <GitHubView
+                <GitHubView openProject={() => setSection('team')}
                   repos={allTrackedRepos}
                   selectedRepoUrl={activeRepoUrl}
                   onSelectRepoUrl={setSelectedRepoUrl}
@@ -1888,8 +1895,8 @@ export function App() {
               )}
 
               {section === 'reports' && (
-                <ReportsView
-                  teamEntries={mergedTeamEntries}
+                <ReportsView key={settings.teamId} url={sb.url} anonKey={sb.anonKey} teamId={settings.teamId ?? ''} repo={activeRepoUrl}
+                  teamEntries={completedEntries}
                   roster={roster}
                   currentUserId={settings.userId}
                   currentUserEmail={settings.userEmail}
@@ -1900,7 +1907,7 @@ export function App() {
               )}
 
               {section === 'settings' && (
-                <SettingsView
+                <SettingsView onSignOut={handleResignIn}
                   settings={settings}
                   myProfile={myProfile}
                   blenderConnectedInstances={blenderStatus?.connectedInstances ?? 0}
@@ -1916,6 +1923,7 @@ export function App() {
                   onInstallUpdate={handleInstallUpdate}
                 />
               )}
+              </Suspense>
             </main>
           </div>
         </div>

@@ -404,16 +404,11 @@ export async function updateCloudProfile(
   if (updates.gitName !== undefined) payload.git_name = updates.gitName.trim();
   if (Object.keys(payload).length === 0) return;
 
-  const { error } = await client.from('profiles').update(payload).eq('id', userId);
-  // Graceful fallback if migration 006 hasn't been run yet (only update display_name)
-  if (error && updates.displayName !== undefined) {
-    await client
-      .from('profiles')
-      .update({ display_name: updates.displayName.trim() })
-      .eq('id', userId);
-  }
+  const { error } = await client.from('profiles').update(payload).eq('id', userId).select('id').single();
+  if (error) throw new Error('Profile sync failed · ' + error.message);
   if (updates.displayName !== undefined) {
-    await client.auth.updateUser({ data: { display_name: updates.displayName.trim() } }).catch(() => {});
+    const auth = await client.auth.updateUser({ data: { display_name: updates.displayName.trim() } });
+    if (auth.error) throw auth.error;
   }
 }
 
@@ -426,11 +421,12 @@ export async function updateCloudWeeklyTarget(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client || !teamId || !userId) return;
-  await client
+  const {error} = await client
     .from('team_members')
     .update({ weekly_target_hours: weeklyTargetHours })
     .eq('team_id', teamId)
-    .eq('user_id', userId);
+    .eq('user_id', userId).select('team_id').single();
+  if (error) throw new Error('Weekly target sync failed · ' + error.message);
 }
 
 export async function fetchTeamInviteCode(
@@ -533,7 +529,7 @@ export async function fetchTeamRoster(
   if (!client || !teamId) return [];
 
   // 1. Primary: SECURITY DEFINER RPC (migration 009) — immune to PostgREST embedded-join quirks
-  const rpcRes = await client.rpc('get_team_roster', { p_team_id: teamId });
+  const rpcRes = await client.rpc('studio_roster', { p_team_id: teamId });
   if (!rpcRes.error && Array.isArray(rpcRes.data) && rpcRes.data.length > 0) {
     return (rpcRes.data as Array<Record<string, unknown>>).map((row) => ({
       userId: String(row.user_id ?? ''),
@@ -726,6 +722,18 @@ export const DEFAULT_BOARD_COLUMNS = [
   { id: 'done', title: 'Done', color: '#34D399' },
 ];
 
+async function readWorkspaceRows<T>(client:SupabaseClient, table:string, teamId:string, sort:string,
+  convert:(row:Record<string,unknown>)=>T):Promise<T[]> {
+  const rows:T[] = [];
+  for (let offset=0; ; offset+=500) {
+    const { data,error } = await client.from(table).select('*').eq('team_id',teamId)
+      .order(sort,{ascending:sort==='sort_order'}).order('id').range(offset,offset+499);
+    if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
+    rows.push(...data.map(convert));
+    if (data.length < 500) return rows;
+  }
+}
+
 export async function fetchCloudBoards(
   url: string,
   anonKey: string,
@@ -733,14 +741,7 @@ export async function fetchCloudBoards(
 ): Promise<TaskBoard[]> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return [];
-  const { data, error } = await client
-    .from('boards')
-    .select('*')
-    .eq('team_id', teamId)
-    .order('sort_order', { ascending: true });
-  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
-
-  return data.map(toTaskBoard);
+  return readWorkspaceRows(client,'boards',teamId,'sort_order',toTaskBoard);
 }
 
 export function toTaskBoard(row: Record<string, unknown>): TaskBoard {
@@ -778,14 +779,7 @@ export async function fetchCloudTasks(
 ): Promise<StudioTask[]> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return [];
-  const { data, error } = await client
-    .from('tasks')
-    .select('*')
-    .eq('team_id', teamId)
-    .order('created_at', { ascending: false });
-  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
-
-  return data.map(toStudioTask);
+  return readWorkspaceRows(client,'tasks',teamId,'created_at',toStudioTask);
 }
 
 export function toStudioTask(row: Record<string, unknown>): StudioTask {
@@ -811,15 +805,61 @@ export function toStudioTask(row: Record<string, unknown>): StudioTask {
   };
 }
 
+// Compare only the fields being edited. Independent edits can commit concurrently.
+// Compare the previous server values in the same statement as the update.
+async function saveChanges(client: SupabaseClient, table: 'tasks' | 'bugs' | 'feedback_items',
+  next: Record<string,unknown>, before?: Record<string,unknown>) {
+  if (!before) {
+    const { error } = await client.from(table).upsert(next,{onConflict:'id',ignoreDuplicates:true});
+    if (error) throw error;
+    return;
+  }
+  const patch = Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+    key !== 'id' && key !== 'team_id' && JSON.stringify(value) !== JSON.stringify(before[key])));
+  const changes = Object.keys(patch);
+  if (!changes.length) return;
+  if ('comments_json' in patch) {
+    const old = before.comments_json as BugReport['comments'];
+    const current = next.comments_json as BugReport['comments'];
+    patch.comments_json = [
+      ...current.filter(c => !old.some(p => p.id === c.id)),
+      ...old.filter(p => p.isAttachment && !current.some(c => c.id === p.id))
+        .map(c => ({ removeAttachment: c.id })),
+    ];
+  }
+  if (table !== 'feedback_items') patch.updated_at = new Date().toISOString();
+  let query = client.from(table).update(patch).eq('id', next.id).eq('team_id', next.team_id);
+  for (const key of changes) {
+    if (key === 'comments_json' || key === 'repro_steps') continue;
+    const old = before[key];
+    if (key === 'assignee_name' && old === 'All') {
+      query = query.or('assignee_name.is.null,assignee_name.eq.All,assignee_name.eq.Unassigned');
+    } else if (old === '') {
+      query = query.or(key + '.is.null,' + key + '.eq.""');
+    } else {
+      query = old == null ? query.is(key, null) : query.eq(key, typeof old === 'object' ? JSON.stringify(old) : old);
+    }
+  }
+  const result = await query.select('id');
+  if (result.error) throw result.error;
+  if (!result.data?.length) {
+    const current = await client.from(table).select('*').eq('id',next.id).eq('team_id',next.team_id).maybeSingle();
+    if (current.error) throw current.error;
+    if (current.data && changes.every(key => JSON.stringify(current.data[key]) === JSON.stringify(patch[key]))) return;
+    throw Object.assign(new Error('Edited elsewhere. Copy the draft and review the current version.'), {code:'23000'});
+  }
+}
+
 export async function pushCloudTask(
   url: string,
   anonKey: string,
   teamId: string,
-  task: StudioTask
+  task: StudioTask,
+  previous?: StudioTask
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  const { error } = await client.from('tasks').upsert({
+  const record = (task: StudioTask): Record<string, unknown> => ({
     id: task.id,
     team_id: teamId,
     board_id: task.boardId || null,
@@ -835,9 +875,8 @@ export async function pushCloudTask(
     tracked_seconds: task.trackedSeconds,
     subtasks: task.subtasks,
     github_pr_url: task.githubPrUrl,
-    updated_at: new Date().toISOString(),
   });
-  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+  return saveChanges(client,'tasks',record(task),previous && record(previous));
 }
 
 export async function deleteCloudRow(
@@ -867,14 +906,7 @@ export async function fetchCloudBugs(
 ): Promise<BugReport[]> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return [];
-  const { data, error } = await client
-    .from('bugs')
-    .select('*')
-    .eq('team_id', teamId)
-    .order('created_at', { ascending: false });
-  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
-
-  return data.map(toBugReport);
+  return readWorkspaceRows(client,'bugs',teamId,'created_at',toBugReport);
 }
 
 export function toBugReport(row: Record<string, unknown>): BugReport {
@@ -899,11 +931,12 @@ export async function pushCloudBug(
   url: string,
   anonKey: string,
   teamId: string,
-  bug: BugReport
+  bug: BugReport,
+  previous?: BugReport
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  const { error } = await client.from('bugs').upsert({
+  const record = (bug: BugReport): Record<string, unknown> => ({
     id: bug.id,
     team_id: teamId,
     project_id: bug.projectId || null,
@@ -915,9 +948,8 @@ export async function pushCloudBug(
     assignee_name: bug.assignee,
     reporter_name: bug.reporter,
     comments_json: bug.comments,
-    updated_at: new Date().toISOString(),
   });
-  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+  return saveChanges(client,'bugs',record(bug),previous && record(previous));
 }
 
 export async function fetchCloudFeedback(
@@ -927,14 +959,7 @@ export async function fetchCloudFeedback(
 ): Promise<FeedbackItem[]> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return [];
-  const { data, error } = await client
-    .from('feedback_items')
-    .select('*')
-    .eq('team_id', teamId)
-    .order('sort_order', { ascending: true });
-  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
-
-  return data.map(toFeedbackItem);
+  return readWorkspaceRows(client,'feedback_items',teamId,'sort_order',toFeedbackItem);
 }
 
 export function toFeedbackItem(row: Record<string, unknown>): FeedbackItem {
@@ -956,11 +981,12 @@ export async function pushCloudFeedback(
   url: string,
   anonKey: string,
   teamId: string,
-  item: FeedbackItem
+  item: FeedbackItem,
+  previous?: FeedbackItem
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  const { error } = await client.from('feedback_items').upsert({
+  const record = (item: FeedbackItem): Record<string, unknown> => ({
     id: item.id,
     team_id: teamId,
     project_id: item.projectId || null,
@@ -972,7 +998,7 @@ export async function pushCloudFeedback(
     author_name: item.author,
     converted_task_id: item.convertedTaskId || null,
   });
-  if (error) throw Object.assign(new Error(error.message), { code: error.code });
+  return saveChanges(client,'feedback_items',record(item),previous && record(previous));
 }
 
 // ============================================================================
@@ -983,23 +1009,42 @@ export async function fetchCloudTimeEntries(
   url: string,
   anonKey: string,
   teamId: string,
-  limit = 1000
+  from = new Date(Date.now() - 8 * 86400000),
+  to = new Date()
 ): Promise<TeamTimeEntry[]> {
   const client = getSupabaseClient(url, anonKey);
-  if (!client) return [];
+  if (!client) throw new Error('Cloud unavailable');
+  const result: TeamTimeEntry[] = [];
+  let cursor: { started_at: string; id: string } | undefined;
+  while (true) {
+    let query = client.from('time_entries')
+      .select('id,user_id,project_id,project_name,repo_identity,app_name,source,started_at,ended_at,duration_seconds,verified,profiles(display_name,email)')
+      .eq('team_id', teamId).gte('ended_at',from.toISOString()).lt('started_at',to.toISOString())
+      .order('started_at',{ascending:false}).order('id',{ascending:false}).limit(500);
+    if (cursor) query = query.or('started_at.lt.' + cursor.started_at + ',and(started_at.eq.' + cursor.started_at + ',id.lt.' + cursor.id + ')');
+    const { data,error } = await query;
+    if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
+    result.push(...data.map(toTeamTimeEntry));
+    if (data.length < 500) break;
+    cursor = data[data.length - 1];
+  }
+  return result;
+}
 
-  const { data, error } = await client
-    .from('time_entries')
-    .select(
-      'id, user_id, project_id, project_name, repo_identity, app_name, source, started_at, ended_at, duration_seconds, verified, profiles(display_name, email)'
-    )
-    .eq('team_id', teamId)
-    .order('started_at', { ascending: false })
-    .limit(limit);
-
-  if (error || !data) throw new Error(error?.message ?? 'Missing cloud response');
-
-  return data.map(toTeamTimeEntry);
+export async function fetchReport(url:string, anonKey:string, teamId:string, from:Date, to:Date) {
+  const client = getSupabaseClient(url,anonKey);
+  if (!client) throw new Error('Cloud unavailable');
+  const entries = await fetchCloudTimeEntries(url,anonKey,teamId,from,to);
+  let seconds = 0;
+  for (let offset=0; ;offset+=500) {
+    const {data,error} = await client.rpc('studio_daily_time',{
+      p_team:teamId,p_from:from.toISOString(),p_to:to.toISOString(),p_zone:Intl.DateTimeFormat().resolvedOptions().timeZone
+    }).range(offset,offset+499);
+    if (error || !data) throw new Error(error?.message ?? 'Missing report totals');
+    for (const row of data) seconds += Number(row.seconds);
+    if (data.length < 500) break;
+  }
+  return { entries, seconds };
 }
 
 export function toTeamTimeEntry(row: Record<string, unknown>): TeamTimeEntry {

@@ -123,7 +123,7 @@ begin
   from public.team_members
   where team_id = p_team_id and user_id = v_uid;
 
-  if v_role != 'owner' then
+  if v_role is distinct from 'owner' then
     raise exception 'Only the project owner can delete this project';
   end if;
 

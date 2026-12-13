@@ -89,24 +89,18 @@ pub fn get_repo_status(local_path: &str) -> Result<GitRepoStatus, String> {
         }
     }
 
-    let porcelain = git_cmd(&root, &["status", "--porcelain=v1", "-uall"])?;
+    let porcelain = git_cmd(&root, &["status", "--porcelain=v1", "-uall", "-z", "--no-renames"])?;
     let mut changes: Vec<GitFileChange> = Vec::new();
     let mut conflicted_files: Vec<String> = Vec::new();
 
-    for line in porcelain.lines() {
+    for line in porcelain.split('\0') {
         if line.len() < 4 {
             continue;
         }
         let bytes = line.as_bytes();
         let x = bytes[0] as char;
         let y = bytes[1] as char;
-        let raw_path = line[3..].trim();
-        // Handle renames "old -> new"
-        let file_path = if let Some((_, new_p)) = raw_path.split_once(" -> ") {
-            new_p.trim_matches('"').to_string()
-        } else {
-            raw_path.trim_matches('"').to_string()
-        };
+        let file_path = line[3..].to_string();
 
         let is_conflict = matches!(
             (x, y),
@@ -251,19 +245,21 @@ pub fn pull_repo(local_path: &str, stash_first: bool) -> Result<String, String> 
     let root = ensure_repo_root(local_path)?;
 
     if stash_first {
-        let stash_out = git_cmd(&root, &["stash", "push", "-u", "-m", "HackTrack auto-stash"])?;
-        let did_stash = !stash_out.contains("No local changes to save");
+        let head = || git_cmd(&root, &["rev-parse", "--verify", "refs/stash"]).ok();
+        let before = head();
+        git_cmd(&root, &["stash", "push", "-u", "-m", "HackTrack auto-stash"])?;
+        let did_stash = head() != before;
 
         let pull_res = git_cmd(&root, &["pull", "--no-rebase"]);
         if let Err(err) = pull_res {
             if did_stash {
-                let _ = git_cmd(&root, &["stash", "pop"]);
+                git_cmd(&root, &["stash", "pop", "--index"]).map_err(|e| format!("Pull failed: {err}. Changes remain in stash: {e}"))?;
             }
             return Err(err);
         }
 
         if did_stash {
-            if let Err(pop_err) = git_cmd(&root, &["stash", "pop"]) {
+            if let Err(pop_err) = git_cmd(&root, &["stash", "pop", "--index"]) {
                 return Err(format!(
                     "Pulled latest commits, but re-applying your stashed changes had a conflict: {pop_err}"
                 ));
@@ -295,23 +291,32 @@ pub fn commit_and_push(
         return Err("Select at least one file to commit.".to_string());
     }
 
-    // Stage only the selected files (git add -A -- <paths> handles modified, untracked, and deleted)
-    let mut add_args: Vec<&str> = Vec::with_capacity(files.len() + 3);
-    add_args.push("add");
-    add_args.push("-A");
-    add_args.push("--");
-    for f in &files {
-        add_args.push(f.as_str());
+    // Never mix someone else's staged work into a checkbox selection.
+    let status = get_repo_status(local_path)?;
+    let selection: HashSet<_> = files.iter().map(String::as_str).collect();
+    if !status.conflicted_files.is_empty() || selection.iter().any(|path|
+        !status.changes.iter().any(|change| change.path == *path)) {
+        return Err("Changes moved or conflicts remain. Refresh and review the selection.".into());
     }
-    git_cmd(&root, &add_args)?;
-
+    let unstaged = git_cmd(&root, &["diff", "--name-only", "-z", "--no-renames"])?;
+    if status.changes.iter().any(|c| c.staged &&
+        (!selection.contains(c.path.as_str()) || unstaged.split('\0').any(|p| p == c.path))) {
+        return Err("Other files or partial changes are staged. Commit or unstage them in Git first. Nothing was changed.".into());
+    }
+    let mut args = vec!["--literal-pathspecs", "add", "-A", "--"];
+    args.extend(files.iter().map(String::as_str));
+    git_cmd(&root, &args)?;
+    let staged = git_cmd(&root, &["diff", "--cached", "--name-only", "--no-renames", "-z"])?;
+    if staged.split_terminator('\0').collect::<HashSet<_>>() != selection {
+        return Err("Staged paths changed. Review the index before committing.".into());
+    }
     git_cmd(&root, &["commit", "-m", msg])?;
 
     if !push {
         return Ok("Committed locally".to_string());
     }
 
-    push_only(&root.to_string_lossy())
+    push_only(&root.to_string_lossy()).or_else(|e| Ok(format!("Committed locally. Push failed: {e}. Retry Push.")))
 }
 
 pub fn push_only(local_path: &str) -> Result<String, String> {
@@ -435,4 +440,32 @@ pub fn get_local_git_identity() -> LocalGitIdentity {
         .map(|s| s.trim().to_string())
         .filter(|s| !s.is_empty());
     LocalGitIdentity { name, email }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn refuses_unrelated_and_partial_staging() -> Result<(), String> {
+        let dir = std::env::temp_dir().join(format!("hacktrack-index-{}",uuid::Uuid::new_v4()));
+        fs::create_dir(&dir).unwrap();
+        let path = dir.to_str().unwrap();
+        git_cmd(&dir,&["init","-q"])?;
+        for (key,value) in [("user.name","Test"),("user.email","test@example.invalid"),("commit.gpgsign","false")] {
+            git_cmd(&dir,&["config",key,value])?;
+        }
+        for file in ["unrelated","chosen file"] { fs::write(dir.join(file),"initial").unwrap(); }
+        git_cmd(&dir,&["add","unrelated"])?;
+        let commit = || commit_and_push(path,vec!["chosen file".into()],"sample".into(),false);
+        assert!(commit().is_err());
+        assert_eq!(git_cmd(&dir,&["diff","--cached","--name-only"])?.trim(),"unrelated");
+        git_cmd(&dir,&["commit","-m","base"])?;
+        git_cmd(&dir,&["add","chosen file"])?;
+        fs::write(dir.join("chosen file"),"changed").unwrap();
+        assert!(commit().is_err());
+        git_cmd(&dir,&["add","chosen file"])?;
+        commit()?;
+        assert_eq!(git_cmd(&dir,&["show","--format=","--name-only","HEAD"])?.trim(),"chosen file");
+        Ok(())
+    }
 }

@@ -62,12 +62,12 @@ export async function sendDesktopNotification(
   title: string,
   body: string,
   kind: 'bug' | 'feedback' | 'task' | 'chat' | 'github' | 'update' = 'chat',
-  section: NavSection = 'dashboard'
+  section: NavSection = 'dashboard', itemId?: string
 ): Promise<void> {
   playNotificationSound(title.startsWith('@Mention'));
   if (!isTauriRuntime()) return;
   try {
-    await api.showDesktopOverlay({ title, body, kind, section });
+    await api.showDesktopOverlay({ title, body, kind, section: itemId ? section + '#' + itemId : section });
   } catch {
     // Gracefully ignore overlay errors
   }

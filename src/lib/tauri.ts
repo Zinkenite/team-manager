@@ -94,8 +94,8 @@ export const api = {
   clearAuthSession: () => invoke<void>('clear_auth_session'),
   reconcileSessionOwners: (userId: string, teamId: string, ids: string[]) =>
     invoke<number>('reconcile_session_owners', { userId, teamId, ids }),
-  setManualPresence: (userId: string, teamId: string, seconds: number | null) =>
-    invoke<void>('set_manual_presence', { userId, teamId, seconds }),
+  manualAction: (action: 'start' | 'stop' | 'continue', user: string, team: string) =>
+    invoke<TrackerStatus>('manual_action', { action, user, team }),
   triggerSyncNow: () => invoke<number>('trigger_sync_now'),
 
   // Studio Collaboration

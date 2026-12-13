@@ -1,3 +1,4 @@
+import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { X } from 'lucide-react';
 
@@ -16,17 +17,26 @@ export function Modal({
   children,
   maxWidthClass = 'max-w-lg',
 }: ModalProps) {
+  const dialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node || !open) return;
+    const previous = document.activeElement;
+    node.showModal();
+    return () => { node.close(); if (previous instanceof HTMLElement) previous.focus(); };
+  }, [open]);
   if (!open) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 backdrop-blur-xs p-4">
+    <dialog ref={dialog} aria-label={title} onCancel={event => {event.preventDefault();onClose();}}
+      className="m-auto bg-transparent text-inherit w-full p-4 backdrop:bg-black/70 flex justify-center">
       <div
         className={`w-full ${maxWidthClass} rounded-xl bg-[#111A15] border border-[#263F32] shadow-2xl overflow-hidden`}
       >
         <div className="px-5 py-3.5 border-b border-[#1F3228] flex items-center justify-between">
           <h3 className="text-sm font-semibold text-white">{title}</h3>
           <button
-            onClick={onClose}
+            aria-label="Close dialog" type="button" onClick={onClose}
             className="p-1 rounded-md text-[#779384] hover:text-white hover:bg-[#1D2F25] transition-colors cursor-pointer"
           >
             <X className="w-4 h-4" />
@@ -34,6 +44,6 @@ export function Modal({
         </div>
         <div className="p-5 max-h-[80vh] overflow-y-auto">{children}</div>
       </div>
-    </div>
+    </dialog>
   );
 }

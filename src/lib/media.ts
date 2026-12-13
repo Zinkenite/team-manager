@@ -71,8 +71,7 @@ export async function uploadStudioImage(
       upsert: false,
     });
     if (!error) {
-      const { data } = client.storage.from('studio-media').getPublicUrl(path);
-      if (data?.publicUrl) return data.publicUrl;
+      return 'studio-media/' + path;
     }
   }
 

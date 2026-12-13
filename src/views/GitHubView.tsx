@@ -25,6 +25,7 @@ import { SelectDropdown } from '../components/SelectDropdown';
 import type { ContextMenuState } from '../components/ContextMenu';
 
 interface GitHubViewProps {
+  openProject: () => void;
   repos: ApprovedRepo[];
   selectedRepoUrl: string | null;
   onSelectRepoUrl: (normalizedUrl: string) => void;
@@ -51,6 +52,7 @@ const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
 const LARGE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB warning threshold
 
 export function GitHubView({
+  openProject,
   repos,
   selectedRepoUrl,
   onSelectRepoUrl,
@@ -78,13 +80,10 @@ export function GitHubView({
     [repos, selectedRepoUrl]
   );
 
-  // Sync selectedFiles whenever the changed file list updates (auto-check all new/modified files)
+  useEffect(() => { setSelectedFiles(new Set()); }, [localPath, gitStatus?.branch]);
   useEffect(() => {
-    if (!gitStatus) {
-      setSelectedFiles(new Set());
-      return;
-    }
-    setSelectedFiles(new Set(gitStatus.changes.map((c) => c.path)));
+    const current = new Set(gitStatus?.changes.map(c => c.path));
+    setSelectedFiles(previous => new Set([...previous].filter(path => current.has(path))));
   }, [gitStatus]);
 
   const toggleFile = (path: string) => {
@@ -211,6 +210,8 @@ export function GitHubView({
     setBusyAction(push ? 'Committing & pushing...' : 'Committing...');
     try {
       const msg = await api.gitCommitAndPush(localPath, files, fullMessage, push);
+      setSelectedFiles(new Set());
+      if (msg.includes('Push failed')) setActionError(msg);
       setCommitSummary('');
       setCommitBody('');
       await onRefresh(false);
@@ -282,6 +283,7 @@ export function GitHubView({
         <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-8 text-center space-y-2">
           <GitBranch className="w-8 h-8 text-[#34D399] mx-auto opacity-80" />
           <div className="text-sm font-medium text-white">No GitHub repository linked yet</div>
+          <button onClick={openProject} className="text-emerald-300 underline text-sm">Open Project</button>
           <p className="text-xs text-[#779384] max-w-md mx-auto">
             Add a tracked Git repository in the <strong>Project</strong> tab first, and it will
             appear here for your whole team.
@@ -665,6 +667,10 @@ export function GitHubView({
           )}
 
           {/* Commit Form */}
+          {selectedFiles.size > 0 && <details className="text-xs text-emerald-200 p-2" open>
+            <summary>Commit preview · {selectedFiles.size} selected</summary>
+            <ul className="max-h-24 overflow-auto break-all">{[...selectedFiles].map(path => <li key={path}>{path}</li>)}</ul>
+          </details>}
           <div className="space-y-2.5 pt-2 border-t border-[#1B2C22]">
             <input
               type="text"

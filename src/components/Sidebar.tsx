@@ -58,6 +58,7 @@ const NAV_GROUPS: Array<{
     label: 'Studio',
     items: [
       { id: 'dashboard', label: 'Dashboard', icon: LayoutDashboard },
+      { id: 'tracker', label: 'Live Tracker', icon: Timer },
       { id: 'chat', label: 'Chat', icon: MessageSquare, badgeKey: 'chat' },
       { id: 'tasks', label: 'To-Do', icon: CheckSquare, badgeKey: 'tasks' },
       { id: 'bugs', label: 'Bugs', icon: Bug, badgeKey: 'bugs' },

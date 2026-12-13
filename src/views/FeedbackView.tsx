@@ -15,6 +15,8 @@ import { SelectDropdown } from '../components/SelectDropdown';
 import type { ContextMenuState } from '../components/ContextMenu';
 
 interface FeedbackViewProps {
+  focusItem?: string | null;
+  openTask: (id: string) => void;
   items: FeedbackItem[];
   projects: ApprovedProject[];
   currentUserName: string;
@@ -40,6 +42,7 @@ interface FeedbackPointerDrag {
 type FeedbackFilter = 'open' | 'converted' | 'all';
 
 export function FeedbackView({
+  focusItem, openTask,
   items,
   projects,
   currentUserName,
@@ -53,6 +56,7 @@ export function FeedbackView({
   const [category, setCategory] = useState<FeedbackItem['category']>('gameplay');
   const [filter, setFilter] = useState<FeedbackFilter>('open');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  useEffect(() => { if (focusItem) { setFilter('all'); setExpandedId(focusItem); } }, [focusItem]);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
 
   const [drag, setDrag] = useState<FeedbackPointerDrag | null>(null);
@@ -348,9 +352,9 @@ export function FeedbackView({
 
                       <div className="flex items-center gap-2 shrink-0">
                         {item.convertedTaskId ? (
-                          <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 text-[11px]">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Task Created
-                          </span>
+                          <button onClick={() => openTask(item.convertedTaskId!)} className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md bg-emerald-500/15 text-emerald-300 text-[11px]">
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Open task
+                          </button>
                         ) : (
                           <button
                             type="button"

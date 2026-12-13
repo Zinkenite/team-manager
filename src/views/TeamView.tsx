@@ -112,10 +112,23 @@ export function TeamView({
   const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
 
   const myMembership = roster.find((m) => m.userId === settings.userId);
-  const isOwner = !myMembership || myMembership.role === 'owner' || myMembership.role === 'admin';
-  const isStrictOwner = !myMembership || myMembership.role === 'owner';
+  const isOwner = myMembership?.role === 'owner' || myMembership?.role === 'admin';
+  const isStrictOwner = myMembership?.role === 'owner';
 
   const allTrackedRepos = projects.flatMap((p) => p.repos);
+  const [paths, setPaths] = useState<Record<string,string | null>>({});
+  const [highlight, setHighlight] = useState('');
+  useEffect(() => {
+    let current = true;
+    void Promise.all(projects.flatMap(p => p.repos).map(async r =>
+      [r.normalizedUrl, await api.getLocalRepoPath(r.normalizedUrl).catch(() => null)] as const))
+      .then(rows => { if (current) setPaths(Object.fromEntries(rows)); });
+    return () => {current = false;};
+  }, [projects]);
+  const reveal = (url:string) => {
+    setHighlight(url);
+    requestAnimationFrame(() => document.getElementById('remote-'+url)?.scrollIntoView({block:'nearest'}));
+  };
 
   useEffect(() => {
     if (forcedMode) setMode(forcedMode);
@@ -388,10 +401,13 @@ export function TeamView({
         return;
       }
       const projId = await onEnsurePrimaryProject();
-      const norm = await onAddRepo(projId, info.rawUrl, info.suggestedName);
+      const existing = allTrackedRepos.find(r => r.normalizedUrl === info.normalizedUrl);
+      const norm = existing?.normalizedUrl ?? await onAddRepo(projId, info.rawUrl, info.suggestedName);
       // Also save local folder path immediately so the GitHub tab connects without asking again
-      await api.setLocalRepoPath(norm, info.repoRoot).catch(() => {});
-      onToast(`Now tracking "${norm}" for all project members.`);
+      await api.setLocalRepoPath(norm, info.repoRoot);
+      setPaths(p => ({...p,[norm]:info.repoRoot}));
+      window.dispatchEvent(new Event('hacktrack:repo-linked'));
+      reveal(norm); onToast('Repository saved locally · ' + norm);
     } catch (err) {
       setErrorMsg(String(err));
     }
@@ -403,10 +419,14 @@ export function TeamView({
     if (!raw) return;
     try {
       const projId = await onEnsurePrimaryProject();
+      const normalized = await api.previewNormalizedGitUrl(raw);
+      if (normalized && allTrackedRepos.some(r => r.normalizedUrl === normalized)) {
+        reveal(normalized); onToast('Already tracked · highlighted below'); return;
+      }
       const label = raw.split('/').pop()?.replace(/\.git$/i, '') || 'Tracked Repo';
       const norm = await onAddRepo(projId, raw, label);
       setAddRepoUrl('');
-      onToast(`Now tracking "${norm}" for all project members.`);
+      reveal(norm); onToast('Repository saved locally · ' + norm);
     } catch (err) {
       setErrorMsg(String(err));
     }
@@ -726,7 +746,7 @@ export function TeamView({
                         <div className="flex items-center gap-2 min-w-0">
                           <GitBranch className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
                           <span className="font-mono text-[#DDECE4] truncate">
-                            {r.normalizedUrl}
+                            {r.normalizedUrl} · {paths[r.normalizedUrl] || "No local folder"}
                           </span>
                         </div>
                         <button
@@ -835,7 +855,7 @@ export function TeamView({
               </span>
               <span className="inline-flex items-center gap-1 text-[10px] uppercase px-2 py-0.5 rounded bg-[#1A2B22] text-[#A7F3D0] font-mono">
                 <Shield className="w-3 h-3 text-[#34D399]" />
-                {isOwner ? 'Owner' : 'Member'}
+                {myMembership?.role ?? 'Checking role…'}
               </span>
               <span className="text-[11px] text-[#708C7D]">
                 · Tracking {allTrackedRepos.length} repo{allTrackedRepos.length === 1 ? '' : 's'}
@@ -996,7 +1016,8 @@ export function TeamView({
             <div className="space-y-1.5">
               {allTrackedRepos.map((repo) => (
                 <div
-                  key={repo.id}
+                  key={repo.id} id={'remote-'+repo.normalizedUrl}
+                  style={highlight === repo.normalizedUrl ? {outline:'2px solid #34d399'} : undefined}
                   className="flex items-center justify-between rounded-lg bg-[#0A100D] border border-[#1D2F25] px-3 py-2"
                 >
                   <div className="flex items-center gap-2.5 min-w-0">
@@ -1005,7 +1026,7 @@ export function TeamView({
                       <div className="text-xs font-mono text-[#DDECE4] truncate">
                         {repo.normalizedUrl}
                       </div>
-                      <div className="text-[11px] text-[#607C6D] truncate">{repo.rawUrl}</div>
+                      <div className="text-[11px] text-[#607C6D] truncate">{paths[repo.normalizedUrl] || 'Shared remote · no local folder on this PC'}</div>
                     </div>
                   </div>
                   <button
@@ -1048,7 +1069,7 @@ export function TeamView({
 
       {/* Danger / Membership Zone: Leave Project (Member) or Delete Project (Owner) */}
       <div className="flex items-center justify-end gap-2 pt-1">
-        {!isStrictOwner ? (
+        {!myMembership ? null : !isStrictOwner ? (
           <button
             type="button"
             onClick={() => setLeaveModalOpen(true)}

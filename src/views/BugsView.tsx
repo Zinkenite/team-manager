@@ -1,3 +1,5 @@
+import { StudioImage } from '../components/StudioImage';
+import { useEffect } from 'react';
 import { useMemo, useRef, useState } from 'react';
 import {
   Bug,
@@ -23,6 +25,9 @@ import { formatShortDateTime } from '../lib/format';
 import { extractImageFromClipboard, uploadStudioImage } from '../lib/media';
 
 interface BugsViewProps {
+  synced: boolean;
+  focusItem?: string | null;
+
   bugs: BugReport[];
   projects: ApprovedProject[];
   roster: TeamMemberProfile[];
@@ -45,6 +50,7 @@ const SEVERITY_BADGE: Record<BugReport['severity'], string> = {
 type BugFilter = 'open' | 'resolved' | 'all';
 
 export function BugsView({
+  focusItem, synced,
   bugs,
   projects,
   roster,
@@ -57,6 +63,9 @@ export function BugsView({
   const [selectedId, setSelectedId] = useState<string | null>(bugs[0]?.id ?? null);
   const [filter, setFilter] = useState<BugFilter>('open');
   const [search, setSearch] = useState('');
+  useEffect(() => {
+    if (focusItem) { setFilter('all'); setSearch(''); setSelectedId(focusItem); }
+  }, [focusItem]);
   const [quickTitle, setQuickTitle] = useState('');
   const [quickSeverity, setQuickSeverity] = useState<BugReport['severity']>('high');
   const [quickAssignee, setQuickAssignee] = useState('All');
@@ -218,7 +227,7 @@ export function BugsView({
           <h1 className="text-xl font-semibold tracking-tight text-white">Bugs</h1>
           <span className="text-xs font-mono text-[#779384]">
             {openCount === 0
-              ? 'All clear'
+              ? synced ? 'All clear' : 'No open bugs loaded · awaiting sync'
               : `${openCount} open${criticalCount > 0 ? ` · ${criticalCount} critical` : ''}`}
           </span>
         </div>
@@ -593,7 +602,7 @@ export function BugsView({
                           })
                         }
                       >
-                        <img
+                        <StudioImage
                           src={att.imageUrl}
                           alt={att.body || 'Bug screenshot'}
                           className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-150"
@@ -641,7 +650,7 @@ export function BugsView({
                       </div>
                       {c.body && <p className="text-[#D7E8DF] mt-1.5 whitespace-pre-wrap">{c.body}</p>}
                       {c.imageUrl && (
-                        <img
+                        <StudioImage
                           src={c.imageUrl}
                           alt="Comment screenshot"
                           onClick={() =>
@@ -659,7 +668,7 @@ export function BugsView({
 
                 {pendingCommentImg && (
                   <div className="relative inline-block">
-                    <img
+                    <StudioImage
                       src={pendingCommentImg}
                       alt="Pending attachment"
                       className="h-16 rounded-lg border border-emerald-400/40"

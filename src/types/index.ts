@@ -18,6 +18,7 @@ export interface TrackerStatus {
   activeRepoIdentity: string | null;
   activeSessionId: string | null;
   activeSessionSeconds: number;
+  manualCheckIn?: number;
   statusReason: string;
   blenderConnectedInstances: number;
   unsyncedCount: number;
@@ -331,6 +332,7 @@ export interface ChatMessage {
 }
 
 export interface AppNotification {
+  itemId?: string;
   id: string;
   title: string;
   body: string;

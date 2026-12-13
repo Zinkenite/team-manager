@@ -1,3 +1,4 @@
+import { creditedEntries, daySeconds, rangeStart } from '../lib/format';
 import { useMemo, useState } from 'react';
 import {
   Activity,
@@ -90,7 +91,7 @@ export function DashboardView({
   const weeklyTarget = settings.weeklyTargetHours || 20;
 
   const weekEntries = useMemo(
-    () => teamEntries.filter((e) => isWithinDays(e.startedAt, 7)),
+    () => creditedEntries(teamEntries, +rangeStart(7)),
     [teamEntries]
   );
 
@@ -130,18 +131,19 @@ export function DashboardView({
     return Array.from({ length: 7 }, (_, idx) => {
       const d = new Date();
       d.setDate(d.getDate() - (6 - idx));
-      const key = d.toISOString().slice(0, 10);
+      const key = d.toDateString();
       const label = d.toLocaleDateString(undefined, { weekday: 'short' });
 
       let godot = 0;
       let blender = 0;
       let manual = 0;
       for (const e of sourceEntries) {
-        if (e.startedAt.slice(0, 10) !== key) continue;
+        const seconds = daySeconds(e,d);
+        if (!seconds) continue;
         const tool = classifyTool(e.appName);
-        if (tool === 'godot') godot += e.durationSeconds;
-        else if (tool === 'blender') blender += e.durationSeconds;
-        else manual += e.durationSeconds;
+        if (tool === 'godot') godot += seconds;
+        else if (tool === 'blender') blender += seconds;
+        else manual += seconds;
       }
 
       const total = godot + blender + manual;
@@ -331,6 +333,8 @@ export function DashboardView({
       </div>
 
       {/* First-Time Teammate Repo Setup Prompt */}
+      {!trackedRepos.length && <button className="shrink-0 rounded-lg bg-emerald-900/30 px-3 py-2 text-left text-xs text-emerald-200"
+        onClick={() => onNavigate('team')}>Automatic tracking needs a shared Git repository · Open Project →</button>}
       {trackedRepos.length > 0 && !gitStatus && (
         <div className="shrink-0 rounded-xl bg-[#0F1E17] border border-[#234836] px-4 py-2.5 flex flex-wrap items-center justify-between gap-3 pixel-surface">
           <div className="flex items-center gap-2.5 text-xs text-[#C6E4D5] min-w-0">

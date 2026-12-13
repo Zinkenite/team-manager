@@ -1,3 +1,4 @@
+import { StudioImage } from '../components/StudioImage';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
@@ -22,6 +23,8 @@ import { isMentionedInMessage } from '../lib/notifications';
 import { extractImageFromClipboard, uploadStudioImage } from '../lib/media';
 
 interface ChatViewProps {
+  focusItem?: string | null;
+  delivery: (id: string) => string;
   projectName: string;
   teamId: string | null;
   messages: ChatMessage[];
@@ -132,7 +135,7 @@ function renderRichMessage(
         const [, alt, src] = imgMatch;
         return (
           <div key={`img-${bIdx}-${pIdx}`} className="my-1.5">
-            <img
+            <StudioImage
               src={src}
               alt={alt || 'Shared image'}
               onClick={() => onOpenImage(src)}
@@ -148,6 +151,7 @@ function renderRichMessage(
 }
 
 export function ChatView({
+  focusItem, delivery,
   projectName,
   teamId,
   messages,
@@ -162,6 +166,9 @@ export function ChatView({
   onOpenContextMenu,
   onToast,
 }: ChatViewProps) {
+  useEffect(() => {
+    if (focusItem) requestAnimationFrame(() => document.getElementById('chat-' + focusItem)?.scrollIntoView({block:'center'}));
+  }, [focusItem]);
   const [draft, setDraft] = useState('');
   const [pendingImg, setPendingImg] = useState<string | null>(null);
   const [uploadingImg, setUploadingImg] = useState(false);
@@ -315,6 +322,7 @@ export function ChatView({
     try {
       const url = await uploadStudioImage(file, teamId, 'chat');
       setPendingImg(url);
+    } catch (e) { onToast(String(e));
     } finally {
       setUploadingImg(false);
     }
@@ -457,7 +465,10 @@ export function ChatView({
               const mentionsMe = !isMine && isMentionedInMessage(msg.body, currentUserName);
 
               return (
-                <div key={msg.id}>
+                <div key={msg.id} id={'chat-' + msg.id} className={focusItem === msg.id ? 'bg-emerald-800/20' : ''}>
+                  {isMine && <span className="ml-12 text-[11px] text-emerald-200/80">
+                    {delivery(msg.id) === 'pending' ? 'Sending…' : delivery(msg.id) === 'failed' ? 'Failed · review above' : 'Sent'}
+                  </span>}
                   {firstUnreadId === msg.id && (
                     <div className="flex items-center gap-2 my-2">
                       <div className="flex-1 h-px bg-emerald-400/40" />
@@ -670,6 +681,7 @@ export function ChatView({
           </div>
         )}
 
+        {uploadingImg && <div role="status" className="px-4 text-xs text-emerald-200">Preparing and uploading attachment…</div>}
         {/* Bottom Composer with @Mention Autocomplete & Image Paste */}
         <div className="relative p-3 border-t border-[rgba(110,231,183,0.08)] bg-[#0A100D] shrink-0 space-y-2">
           {mentionQuery !== null && mentionCandidates.length > 0 && (
@@ -702,7 +714,7 @@ export function ChatView({
 
           {pendingImg && (
             <div className="relative inline-block">
-              <img
+              <StudioImage
                 src={pendingImg}
                 alt="Pending attachment"
                 className="h-20 rounded-lg border border-emerald-400/40 bg-[#070B09]"
@@ -720,6 +732,7 @@ export function ChatView({
           <div className="rounded-xl ht-bar px-2.5 py-2 flex items-end gap-1.5">
             <button
               type="button"
+              aria-label={uploadingImg ? 'Uploading image' : 'Attach image'}
               disabled={uploadingImg}
               onClick={() => fileInputRef.current?.click()}
               className="p-1.5 rounded-md text-[#6E8A7B] hover:text-[#34D399] hover:bg-[#17261E] transition-colors cursor-pointer shrink-0 disabled:opacity-40"

@@ -29,6 +29,7 @@ interface SettingsViewProps {
   settings: AppSettings;
   myProfile?: TeamMemberProfile | null;
   blenderConnectedInstances: number;
+  onSignOut: () => Promise<void>;
   onRefreshSettings: () => Promise<void>;
   availableUpdate: UpdateInfo | null;
   checkingUpdate: boolean;
@@ -41,7 +42,7 @@ export function SettingsView({
   settings,
   myProfile,
   blenderConnectedInstances,
-  onRefreshSettings,
+  onSignOut, onRefreshSettings,
   availableUpdate,
   checkingUpdate,
   installingUpdate,
@@ -91,6 +92,7 @@ export function SettingsView({
         weeklyTargetHours: targetHrs,
       });
 
+      setNotice('Desktop preferences saved. Updating the team profile…');
       if (settings.userId) {
         await api.saveAuthSession({
           userId: settings.userId,
@@ -119,8 +121,9 @@ export function SettingsView({
       }
 
       await onRefreshSettings();
-      setNotice('Profile and preferences saved & synced to your team.');
+      setNotice('Desktop settings and team profile saved.');
     } catch (err) {
+      setNotice(null);
       setErrMsg(String(err));
     }
   };
@@ -135,11 +138,7 @@ export function SettingsView({
     }
   };
 
-  const handleSignOut = async () => {
-    await api.clearAuthSession();
-    await onRefreshSettings();
-    setNotice('Signed out of HackTrack.');
-  };
+  const handleSignOut = onSignOut;
 
   const handleDeleteAccount = async () => {
     if (deleteConfirmText.trim().toUpperCase() !== 'DELETE') return;
@@ -238,7 +237,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.1</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.2</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate

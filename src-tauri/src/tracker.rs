@@ -49,9 +49,18 @@ enum EvaluatedActivity {
     Inactive,
 }
 
+struct ManualTimer {
+    id: String,
+    seconds: i64,
+    since_check: i64,
+    last: std::time::Instant,
+}
+
 pub struct TrackerEngine {
+    manual: Mutex<Option<ManualTimer>>,
     db: Arc<Database>,
     blender: Arc<BlenderBridge>,
+    cached_repo: Mutex<Option<(std::path::PathBuf, std::time::SystemTime, crate::models::GitRepoInspection)>>,
     paused: Mutex<bool>,
     status: Mutex<TrackerStatus>,
     active_session: Mutex<Option<ActiveSessionRuntime>>,
@@ -79,6 +88,8 @@ impl TrackerEngine {
         Arc::new(Self {
             db,
             blender,
+            manual: Mutex::new(None),
+            cached_repo: Mutex::new(None),
             paused: Mutex::new(initial_paused),
             status: Mutex::new(initial_status),
             active_session: Mutex::new(None),
@@ -129,7 +140,7 @@ impl TrackerEngine {
 
         if let Ok(mut st) = self.status.lock() {
             st.is_paused = paused;
-            if paused {
+            if paused && st.active_app.as_deref() != Some("manual") {
                 st.state = TrackerStateKind::Paused;
                 st.active_project_id = None;
                 st.active_project_name = None;
@@ -180,7 +191,50 @@ impl TrackerEngine {
     }
 
     /// Gracefully finalizes any in-progress session (e.g. on app exit).
+    pub fn manual_action(&self, action: &str, user: &str, team: &str) -> Result<TrackerStatus, String> {
+        let mut guard = self.manual.lock().map_err(|e| e.to_string())?;
+        match (action, guard.as_mut()) {
+            ("start", None) => {
+                self.finalize_active_session(0);
+                let id = self.db.start_manual(user, team)?;
+                *guard = Some(ManualTimer { id, seconds: 0, since_check: 0, last: std::time::Instant::now() });
+            }
+            ("continue", Some(timer)) if self.db.session_in_workspace(&timer.id) => {
+                timer.since_check = 0;
+                timer.last = std::time::Instant::now();
+            }
+            ("stop", Some(timer)) => {
+                self.db.finish_manual(&timer.id, timer.seconds)?;
+                *guard = None;
+            }
+            ("stop", None) => return Ok(self.get_status()),
+            _ => return Err("Timer changed. Check the tracker and try again.".into()),
+        }
+        let status = self.manual_status(guard.as_ref());
+        self.db.sync_needed.notify_one();
+        Ok(status)
+    }
+
+    fn manual_status(&self, timer: Option<&ManualTimer>) -> TrackerStatus {
+        let mut st = self.status.lock().unwrap();
+        let check = timer.map_or(0, |t| t.since_check);
+        st.state = if timer.is_some() && check < 600 { TrackerStateKind::Tracking } else { TrackerStateKind::Inactive };
+        st.manual_check_in = check;
+        st.idle_seconds = 0;
+        st.active_session_id = timer.map(|t| t.id.clone());
+        st.active_session_seconds = timer.map_or(0, |t| t.seconds);
+        st.active_app = timer.map(|_| "manual".into());
+        st.active_project_name = timer.and_then(|_| self.db.get_setting("team_name").ok().flatten());
+        st.active_project_id = None;
+        st.active_project_color = None;
+        st.active_repo_identity = None;
+        st.status_reason = if timer.is_none() { "Manual session ended" }
+            else if check >= 600 { "Waiting for check-in" } else { "Manual session · automatic credit suspended" }.into();
+        st.clone()
+    }
+
     pub fn shutdown(&self) {
+        let _ = self.manual_action("stop", "", "");
         self.finalize_active_session(0);
     }
 
@@ -275,7 +329,19 @@ impl TrackerEngine {
     }
 
     fn match_path_to_approved_repo(&self, app_name: &str, path: &Path) -> EvaluatedActivity {
-        let Some(inspection) = inspect_git_repo(path) else {
+        let cached = || {
+            let (_, dir) = crate::git_identity::find_git_dir(path)?;
+            let config = crate::git_identity::resolve_common_git_dir(&dir).join("config");
+            let modified = config.metadata().ok()?.modified().ok()?;
+            let mut cache = self.cached_repo.lock().ok()?;
+            if let Some((previous,stamp,repo)) = cache.as_ref() {
+                if previous == &config && *stamp == modified { return Some(repo.clone()); }
+            }
+            let repo = inspect_git_repo(path)?;
+            *cache = Some((config,modified,repo.clone()));
+            Some(repo)
+        };
+        let Some(inspection) = cached().or_else(|| inspect_git_repo(path)) else {
             return EvaluatedActivity::Unverified {
                 app_name: app_name.to_string(),
                 reason: format!(
@@ -319,6 +385,29 @@ impl TrackerEngine {
     }
 
     fn tick_once(&self) -> TrackerStatus {
+        // Serialize the decision to start automatic credit with manual start/stop.
+        let mut manual = self.manual.lock().unwrap();
+        if let Some(t) = manual.as_mut() {
+            if !self.db.session_in_workspace(&t.id) {
+                if self.db.finish_manual(&t.id, t.seconds).is_ok() { *manual = None; }
+                return self.manual_status(None);
+            }
+            let now = std::time::Instant::now();
+            let gap = now.duration_since(t.last).as_secs() as i64;
+            if gap > 30 {
+                t.since_check = 600;
+                t.last = now;
+            } else if gap > 0 && t.since_check < 600 {
+                let elapsed = gap.min(600 - t.since_check);
+                t.seconds += elapsed;
+                t.since_check += elapsed;
+                t.last += Duration::from_secs(elapsed as u64);
+                if let Err(e) = self.db.update_active_session(&t.id, t.seconds) {
+                    self.update_sync_meta(None, Some(format!("Manual checkpoint failed: {e}")));
+                }
+            }
+            return self.manual_status(Some(t));
+        }
         let owner_changed = self.active_session.lock().ok()
             .and_then(|guard| guard.as_ref().map(|session| session.session_id.clone()))
             .is_some_and(|id| !self.db.session_in_workspace(&id));
