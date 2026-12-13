@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { listen } from '@tauri-apps/api/event';
-import { Sidebar } from './components/Sidebar';
+import { Sidebar, type CloudSyncState } from './components/Sidebar';
 import { TitleBar } from './components/TitleBar';
 import { UpdateBanner } from './components/UpdateBanner';
 import { CommandPalette } from './components/CommandPalette';
@@ -27,6 +27,7 @@ import {
   DEFAULT_BOARD_COLUMNS,
   deleteCloudRow,
   editCloudChatMessage,
+  ensureSupabaseSession,
   fetchCloudBoards,
   fetchCloudBugs,
   fetchCloudChatMessages,
@@ -144,6 +145,9 @@ export function App() {
   const [livePresence, setLivePresence] = useState<LivePresenceMember[]>([]);
   const [roster, setRoster] = useState<TeamMemberProfile[]>([]);
   const [cloudTimeEntries, setCloudTimeEntries] = useState<TeamTimeEntry[]>([]);
+  const [cloudSyncState, setCloudSyncState] = useState<CloudSyncState>('offline');
+  const cloudSyncStateRef = useRef<CloudSyncState>('offline');
+  cloudSyncStateRef.current = cloudSyncState;
 
   // GitHub / Local Git state shared across GitHub tab, Dashboard, Reports, and Live Tracker
   const [selectedRepoUrl, setSelectedRepoUrl] = useState<string | null>(null);
@@ -267,25 +271,56 @@ export function App() {
       setActivityLog(log);
       setBlenderStatus(bl);
 
-      // If user is signed in, recover their projects list and auto-restore active project if missing
+      // If user is signed in, restore Supabase JS auth session from SQLite BEFORE any cloud queries!
       if (cfg.userId) {
         const resolved = resolveSupabaseConfig(cfg.supabaseUrl, cfg.supabaseAnonKey);
-        const allUserProjs = await fetchUserProjects(resolved.url, resolved.anonKey, cfg.userId);
-        setUserProjects(allUserProjs);
+        const sessionRes = await ensureSupabaseSession(
+          resolved.url,
+          resolved.anonKey,
+          cfg.accessToken,
+          cfg.refreshToken
+        );
 
-        if (!cfg.teamId) {
-          const found = await fetchUserPrimaryProject(resolved.url, resolved.anonKey, cfg.userId);
-          if (found) {
-            await api.saveAuthSession({
-              userId: cfg.userId,
-              email: cfg.userEmail ?? '',
-              displayName: cfg.userDisplayName ?? 'Developer',
-              accessToken: found.accessToken || cfg.accessToken || '',
-              refreshToken: found.refreshToken || cfg.refreshToken || null,
-              teamId: found.teamId,
-              teamName: found.teamName,
-            });
+        if (!sessionRes.ok) {
+          setCloudSyncState('auth_expired');
+        } else {
+          // Persist any refreshed tokens back to SQLite so Rust & JS stay in lockstep
+          if (
+            sessionRes.accessToken &&
+            (sessionRes.accessToken !== cfg.accessToken ||
+              (sessionRes.refreshToken && sessionRes.refreshToken !== cfg.refreshToken))
+          ) {
+            await api
+              .saveAuthSession({
+                userId: cfg.userId,
+                email: cfg.userEmail ?? '',
+                displayName: cfg.userDisplayName ?? 'Developer',
+                accessToken: sessionRes.accessToken,
+                refreshToken: sessionRes.refreshToken ?? cfg.refreshToken ?? null,
+                teamId: cfg.teamId,
+                teamName: cfg.teamName,
+              })
+              .catch(() => {});
             setSettings(await api.getAppSettings());
+          }
+
+          const allUserProjs = await fetchUserProjects(resolved.url, resolved.anonKey, cfg.userId);
+          setUserProjects(allUserProjs);
+
+          if (!cfg.teamId) {
+            const found = await fetchUserPrimaryProject(resolved.url, resolved.anonKey, cfg.userId);
+            if (found) {
+              await api.saveAuthSession({
+                userId: cfg.userId,
+                email: cfg.userEmail ?? '',
+                displayName: cfg.userDisplayName ?? 'Developer',
+                accessToken: sessionRes.accessToken || found.accessToken || cfg.accessToken || '',
+                refreshToken: sessionRes.refreshToken || found.refreshToken || cfg.refreshToken || null,
+                teamId: found.teamId,
+                teamName: found.teamName,
+              });
+              setSettings(await api.getAppSettings());
+            }
           }
         }
       }
@@ -303,7 +338,22 @@ export function App() {
         setRoster([]);
         setCloudTimeEntries([]);
         setUserProjects([]);
+        setCloudSyncState('offline');
         return;
+      }
+
+      const sessionRes = await ensureSupabaseSession(
+        resolved.url,
+        resolved.anonKey,
+        activeCfg.accessToken,
+        activeCfg.refreshToken
+      );
+      if (!sessionRes.ok) {
+        setCloudSyncState('auth_expired');
+        return;
+      }
+      if (cloudSyncStateRef.current === 'auth_expired') {
+        setCloudSyncState('connecting');
       }
 
       const myProjs = await fetchUserProjects(resolved.url, resolved.anonKey, activeCfg.userId);
@@ -407,24 +457,49 @@ export function App() {
       }));
     };
 
-    // Sync immediately on mount if supabase-js already refreshed in localStorage
-    client.auth
-      .getSession()
-      .then(({ data }) => {
-        if (data.session) {
-          void persistFreshTokens(data.session.access_token, data.session.refresh_token);
-        }
-      })
-      .catch(() => {});
+    // Sync immediately on mount: restore from SQLite if localStorage is empty, or persist fresher localStorage tokens
+    void ensureSupabaseSession(
+      sb.url,
+      sb.anonKey,
+      settingsRef.current.accessToken,
+      settingsRef.current.refreshToken
+    ).then((res) => {
+      if (res.ok && res.accessToken) {
+        void persistFreshTokens(res.accessToken, res.refreshToken);
+      } else if (settingsRef.current.userId) {
+        setCloudSyncState('auth_expired');
+      }
+    });
 
     const { data: sub } = client.auth.onAuthStateChange((_event, sess) => {
       if (sess?.access_token) {
+        client.realtime.setAuth(sess.access_token);
         void persistFreshTokens(sess.access_token, sess.refresh_token);
       }
     });
 
+    // Listen for Rust background sync token rotations so supabase-js never reuses a rotated refresh token!
+    let unlistenRustTokens: (() => void) | undefined;
+    listen<{ accessToken?: string; refreshToken?: string | null }>('auth:tokens-refreshed', (ev) => {
+      const { accessToken, refreshToken } = ev.payload ?? {};
+      if (accessToken && refreshToken) {
+        client.realtime.setAuth(accessToken);
+        void client.auth
+          .setSession({ access_token: accessToken, refresh_token: refreshToken })
+          .catch(() => {});
+        setSettings((prev) => ({
+          ...prev,
+          accessToken,
+          refreshToken,
+        }));
+      }
+    }).then((fn) => {
+      unlistenRustTokens = fn;
+    });
+
     return () => {
       sub.subscription.unsubscribe();
+      if (unlistenRustTokens) unlistenRustTokens();
     };
   }, [sb.url, sb.anonKey, settings.userId]);
 
@@ -561,221 +636,285 @@ export function App() {
     };
   }, []);
 
-  // Surgical, team-filtered Supabase Realtime subscriptions (zero DB thrashing + instant kick detection!)
+  // Surgical, team-filtered Supabase Realtime subscriptions + authenticated handshake + reliable fallback sync
   useEffect(() => {
-    if (!isTeamCloudActive || !settings.teamId || !settings.userId) return;
+    if (!isTeamCloudActive || !settings.teamId || !settings.userId) {
+      setCloudSyncState('offline');
+      return;
+    }
 
     const teamId = settings.teamId;
     const userId = settings.userId;
-    void syncFromTeamCloud();
-
     const client = getSupabaseClient(sb.url, sb.anonKey);
     if (!client) return;
 
-    const teamFilter = `team_id=eq.${teamId}`;
-    const channel = client
-      .channel(`hacktrack-team-${teamId}`)
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'live_presence', filter: teamFilter },
-        () => {
-          void fetchTeamPresence(sb.url, sb.anonKey, teamId).then(setLivePresence);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'boards', filter: teamFilter },
-        () => {
-          void fetchCloudBoards(sb.url, sb.anonKey, teamId).then(setBoards);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'tasks', filter: teamFilter },
-        (payload) => {
-          const row = payload.new as Record<string, unknown> | null;
-          const rowId = row?.id ? String(row.id) : '';
-          const myName = settingsRef.current.userDisplayName || '';
-          if (row && rowId && !isRecentLocalMutation(rowId)) {
-            const title = String(row.title ?? 'Untitled task');
-            const assignee = String(row.assignee_name ?? 'Unassigned');
-            const newStatus = String(row.status ?? '');
-            const boardId = row.board_id ? String(row.board_id) : null;
+    let cancelled = false;
+    let channel: ReturnType<typeof client.channel> | null = null;
+    let pollTick = 0;
 
-            if (payload.eventType === 'INSERT') {
+    setCloudSyncState('connecting');
+
+    void (async () => {
+      const authRes = await ensureSupabaseSession(
+        sb.url,
+        sb.anonKey,
+        settingsRef.current.accessToken,
+        settingsRef.current.refreshToken
+      );
+      if (cancelled) return;
+      if (!authRes.ok || !authRes.accessToken) {
+        setCloudSyncState('auth_expired');
+        return;
+      }
+
+      // Authenticate Realtime socket BEFORE subscribing so Postgres RLS never drops events!
+      client.realtime.setAuth(authRes.accessToken);
+      await syncFromTeamCloud();
+      if (cancelled) return;
+
+      const teamFilter = `team_id=eq.${teamId}`;
+      channel = client
+        .channel(`hacktrack-team-${teamId}`)
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'live_presence', filter: teamFilter },
+          () => {
+            void fetchTeamPresence(sb.url, sb.anonKey, teamId).then(setLivePresence);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'boards', filter: teamFilter },
+          () => {
+            void fetchCloudBoards(sb.url, sb.anonKey, teamId).then(setBoards);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'tasks', filter: teamFilter },
+          (payload) => {
+            const row = payload.new as Record<string, unknown> | null;
+            const rowId = row?.id ? String(row.id) : '';
+            const myName = settingsRef.current.userDisplayName || '';
+            if (row && rowId && !isRecentLocalMutation(rowId)) {
+              const title = String(row.title ?? 'Untitled task');
+              const assignee = String(row.assignee_name ?? 'All');
+              const newStatus = String(row.status ?? '');
+              const boardId = row.board_id ? String(row.board_id) : null;
+
+              if (payload.eventType === 'INSERT') {
+                if (isAssignedToMeOrAll(assignee, myName)) {
+                  dispatchNotification(
+                    'New Task Assigned',
+                    `${title} (${assignee})`,
+                    'task',
+                    'tasks'
+                  );
+                }
+              } else if (payload.eventType === 'UPDATE') {
+                const prev = tasksMapRef.current.get(rowId);
+                if (
+                  prev &&
+                  !isDoneStatus(prev.status, prev.boardId) &&
+                  isDoneStatus(newStatus, boardId)
+                ) {
+                  dispatchNotification(
+                    'Task Completed',
+                    `"${title}" was moved to Done`,
+                    'task',
+                    'tasks'
+                  );
+                }
+              }
+            }
+            void fetchCloudTasks(sb.url, sb.anonKey, teamId).then(setTasks);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'bugs', filter: teamFilter },
+          (payload) => {
+            const row = payload.new as Record<string, unknown> | null;
+            const rowId = row?.id ? String(row.id) : '';
+            const myName = settingsRef.current.userDisplayName || '';
+            if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
+              const assignee = String(row.assignee_name ?? 'All');
               if (isAssignedToMeOrAll(assignee, myName)) {
+                const sev = String(row.severity ?? 'bug').toUpperCase();
                 dispatchNotification(
-                  'New Task Assigned',
-                  `${title} (${assignee})`,
-                  'task',
-                  'tasks'
-                );
-              }
-            } else if (payload.eventType === 'UPDATE') {
-              const prev = tasksMapRef.current.get(rowId);
-              if (
-                prev &&
-                !isDoneStatus(prev.status, prev.boardId) &&
-                isDoneStatus(newStatus, boardId)
-              ) {
-                dispatchNotification(
-                  'Task Completed',
-                  `"${title}" was moved to Done`,
-                  'task',
-                  'tasks'
+                  'New Bug Assigned',
+                  `[${sev}] ${String(row.title ?? 'Bug report')}`,
+                  'bug',
+                  'bugs'
                 );
               }
             }
+            void fetchCloudBugs(sb.url, sb.anonKey, teamId).then(setBugs);
           }
-          void fetchCloudTasks(sb.url, sb.anonKey, teamId).then(setTasks);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'bugs', filter: teamFilter },
-        (payload) => {
-          const row = payload.new as Record<string, unknown> | null;
-          const rowId = row?.id ? String(row.id) : '';
-          const myName = settingsRef.current.userDisplayName || '';
-          if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
-            const assignee = String(row.assignee_name ?? 'Unassigned');
-            if (isAssignedToMeOrAll(assignee, myName)) {
-              const sev = String(row.severity ?? 'bug').toUpperCase();
-              dispatchNotification(
-                'New Bug Assigned',
-                `[${sev}] ${String(row.title ?? 'Bug report')}`,
-                'bug',
-                'bugs'
-              );
-            }
-          }
-          void fetchCloudBugs(sb.url, sb.anonKey, teamId).then(setBugs);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'feedback_items', filter: teamFilter },
-        (payload) => {
-          const row = payload.new as Record<string, unknown> | null;
-          const rowId = row?.id ? String(row.id) : '';
-          if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
-            const author = String(row.author_name ?? 'Teammate');
-            dispatchNotification(
-              'New Feedback Posted',
-              `${author}: ${String(row.title ?? '')}`,
-              'feedback',
-              'feedback'
-            );
-          }
-          void fetchCloudFeedback(sb.url, sb.anonKey, teamId).then(setFeedback);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'chat_messages', filter: teamFilter },
-        (payload) => {
-          const row = payload.new as Record<string, unknown> | null;
-          if (payload.eventType === 'INSERT' && row) {
-            const senderId = String(row.user_id ?? '');
-            const rowId = String(row.id ?? '');
-            if (senderId && senderId !== userId && !isRecentLocalMutation(rowId)) {
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'feedback_items', filter: teamFilter },
+          (payload) => {
+            const row = payload.new as Record<string, unknown> | null;
+            const rowId = row?.id ? String(row.id) : '';
+            if (payload.eventType === 'INSERT' && row && rowId && !isRecentLocalMutation(rowId)) {
               const author = String(row.author_name ?? 'Teammate');
-              const body = String(row.body ?? '');
-              const myName = settingsRef.current.userDisplayName || '';
-              const mentioned = isMentionedInMessage(body, myName);
-              if (sectionRef.current !== 'chat') {
-                setUnreadChatCount((c) => c + 1);
-              }
-              const previewBody =
-                body.replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]').trim() || '[Screenshot]';
               dispatchNotification(
-                mentioned ? `@Mention from ${author}` : `${author} in Chat`,
-                previewBody,
-                'chat',
-                'chat'
+                'New Feedback Posted',
+                `${author}: ${String(row.title ?? '')}`,
+                'feedback',
+                'feedback'
+              );
+            }
+            void fetchCloudFeedback(sb.url, sb.anonKey, teamId).then(setFeedback);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'chat_messages', filter: teamFilter },
+          (payload) => {
+            const row = payload.new as Record<string, unknown> | null;
+            if (payload.eventType === 'INSERT' && row) {
+              const senderId = String(row.user_id ?? '');
+              const rowId = String(row.id ?? '');
+              if (senderId && senderId !== userId && !isRecentLocalMutation(rowId)) {
+                const author = String(row.author_name ?? 'Teammate');
+                const body = String(row.body ?? '');
+                const myName = settingsRef.current.userDisplayName || '';
+                const mentioned = isMentionedInMessage(body, myName);
+                if (sectionRef.current !== 'chat') {
+                  setUnreadChatCount((c) => c + 1);
+                }
+                const previewBody =
+                  body.replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]').trim() || '[Screenshot]';
+                dispatchNotification(
+                  mentioned ? `@Mention from ${author}` : `${author} in Chat`,
+                  previewBody,
+                  'chat',
+                  'chat'
+                );
+              }
+            }
+            void fetchCloudChatMessages(sb.url, sb.anonKey, teamId).then(setChatMessages);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'time_entries', filter: teamFilter },
+          () => {
+            void fetchCloudTimeEntries(sb.url, sb.anonKey, teamId).then(setCloudTimeEntries);
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'projects', filter: teamFilter },
+          () => {
+            void fetchCloudProjects(sb.url, sb.anonKey, teamId).then(async (cloudProjs) => {
+              if (cloudProjs.length > 0 && isTauriRuntime()) {
+                await api.syncCloudProjectsToLocal(cloudProjs);
+                setProjects(await api.listProjects());
+              }
+            });
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'project_repos' },
+          () => {
+            void fetchCloudProjects(sb.url, sb.anonKey, teamId).then(async (cloudProjs) => {
+              if (cloudProjs.length > 0 && isTauriRuntime()) {
+                await api.syncCloudProjectsToLocal(cloudProjs);
+                setProjects(await api.listProjects());
+              }
+            });
+          }
+        )
+        .on(
+          'postgres_changes',
+          { event: '*', schema: 'public', table: 'team_members', filter: teamFilter },
+          async () => {
+            const [nextRoster, nextMyProjs] = await Promise.all([
+              fetchTeamRoster(sb.url, sb.anonKey, teamId),
+              fetchUserProjects(sb.url, sb.anonKey, userId),
+            ]);
+            setRoster(nextRoster);
+            setUserProjects(nextMyProjs);
+
+            // Live kick detection: if current user is no longer in this project, eject cleanly
+            if (!nextMyProjs.some((p) => p.teamId === teamId)) {
+              const curr = settingsRef.current;
+              const fallback = nextMyProjs[0] ?? null;
+              await api.saveAuthSession({
+                userId: curr.userId!,
+                email: curr.userEmail ?? '',
+                displayName: curr.userDisplayName ?? 'Developer',
+                accessToken: curr.accessToken ?? '',
+                refreshToken: curr.refreshToken ?? null,
+                teamId: fallback?.teamId ?? null,
+                teamName: fallback?.teamName ?? null,
+              });
+              setSettings(await api.getAppSettings());
+              showToast(
+                fallback
+                  ? `You were removed from the project. Switched to "${fallback.teamName}".`
+                  : 'You are no longer a member of that project.'
               );
             }
           }
-          void fetchCloudChatMessages(sb.url, sb.anonKey, teamId).then(setChatMessages);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'time_entries', filter: teamFilter },
-        () => {
-          void fetchCloudTimeEntries(sb.url, sb.anonKey, teamId).then(setCloudTimeEntries);
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'projects', filter: teamFilter },
-        () => {
-          void fetchCloudProjects(sb.url, sb.anonKey, teamId).then(async (cloudProjs) => {
-            if (cloudProjs.length > 0 && isTauriRuntime()) {
-              await api.syncCloudProjectsToLocal(cloudProjs);
-              setProjects(await api.listProjects());
+        )
+        .subscribe((status, err) => {
+          if (cancelled) return;
+          if (status === 'SUBSCRIBED') {
+            setCloudSyncState('live');
+            void syncFromTeamCloud();
+          } else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') {
+            if (err) console.warn('Realtime channel status:', status, err.message);
+            if (cloudSyncStateRef.current !== 'auth_expired') {
+              setCloudSyncState('polling');
             }
-          });
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'project_repos' },
-        () => {
-          void fetchCloudProjects(sb.url, sb.anonKey, teamId).then(async (cloudProjs) => {
-            if (cloudProjs.length > 0 && isTauriRuntime()) {
-              await api.syncCloudProjectsToLocal(cloudProjs);
-              setProjects(await api.listProjects());
-            }
-          });
-        }
-      )
-      .on(
-        'postgres_changes',
-        { event: '*', schema: 'public', table: 'team_members', filter: teamFilter },
-        async () => {
-          const [nextRoster, nextMyProjs] = await Promise.all([
-            fetchTeamRoster(sb.url, sb.anonKey, teamId),
-            fetchUserProjects(sb.url, sb.anonKey, userId),
-          ]);
-          setRoster(nextRoster);
-          setUserProjects(nextMyProjs);
-
-          // Live kick detection: if current user is no longer in this project, eject cleanly
-          if (!nextMyProjs.some((p) => p.teamId === teamId)) {
-            const curr = settingsRef.current;
-            const fallback = nextMyProjs[0] ?? null;
-            await api.saveAuthSession({
-              userId: curr.userId!,
-              email: curr.userEmail ?? '',
-              displayName: curr.userDisplayName ?? 'Developer',
-              accessToken: curr.accessToken ?? '',
-              refreshToken: curr.refreshToken ?? null,
-              teamId: fallback?.teamId ?? null,
-              teamName: fallback?.teamName ?? null,
-            });
-            setSettings(await api.getAppSettings());
-            showToast(
-              fallback
-                ? `You were removed from the project. Switched to "${fallback.teamName}".`
-                : 'You are no longer a member of that project.'
-            );
           }
-        }
-      )
-      .subscribe();
+        });
+    })();
 
-    // Periodic 30s roster & presence refresh so newly joined teammates always appear even if Realtime drops
-    const rosterPoll = setInterval(() => {
-      void fetchTeamRoster(sb.url, sb.anonKey, teamId).then((next) => {
-        if (next.length > 0) setRoster(next);
-      });
-      void fetchTeamPresence(sb.url, sb.anonKey, teamId).then(setLivePresence);
-    }, 30_000);
+    // Bulletproof fallback sync: every 6s when Realtime isn't SUBSCRIBED, or every 18s as a drift safety net
+    const fallbackPoll = setInterval(() => {
+      if (cancelled || cloudSyncStateRef.current === 'auth_expired') return;
+      pollTick += 1;
+      const isLive = cloudSyncStateRef.current === 'live';
+      if (isLive && pollTick % 3 !== 0) return;
+
+      void (async () => {
+        const [presence, members, cloudChat, cloudTasks, cloudBugs, cloudFb] = await Promise.all([
+          fetchTeamPresence(sb.url, sb.anonKey, teamId),
+          fetchTeamRoster(sb.url, sb.anonKey, teamId),
+          fetchCloudChatMessages(sb.url, sb.anonKey, teamId),
+          fetchCloudTasks(sb.url, sb.anonKey, teamId),
+          fetchCloudBugs(sb.url, sb.anonKey, teamId),
+          fetchCloudFeedback(sb.url, sb.anonKey, teamId),
+        ]);
+        if (cancelled) return;
+        setLivePresence(presence);
+        if (members.length > 0) setRoster(members);
+        setChatMessages(cloudChat);
+        setTasks(cloudTasks);
+        setBugs(cloudBugs);
+        setFeedback(cloudFb);
+      })();
+    }, 6_000);
+
+    const handleWakeSync = () => {
+      if (!cancelled) void syncFromTeamCloud();
+    };
+    window.addEventListener('focus', handleWakeSync);
+    window.addEventListener('online', handleWakeSync);
 
     return () => {
-      clearInterval(rosterPoll);
-      client.removeChannel(channel);
+      cancelled = true;
+      clearInterval(fallbackPoll);
+      window.removeEventListener('focus', handleWakeSync);
+      window.removeEventListener('online', handleWakeSync);
+      if (channel) client.removeChannel(channel);
     };
   }, [
     isTeamCloudActive,
@@ -793,6 +932,25 @@ export function App() {
   // ============================================================================
   // Single-Source-of-Truth Team Channel Handlers (Supabase direct + optimistic UI)
   // ============================================================================
+  const handleCloudWriteError = (label: string, err: unknown) => {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (/jwt|unauthorized|permission denied|401|not authenticated/i.test(msg)) {
+      setCloudSyncState('auth_expired');
+      showToast(`Session expired — sign in again to sync ${label}`);
+    } else {
+      showToast(`Failed to sync ${label}: ${msg}`);
+    }
+  };
+
+  const handleResignIn = async () => {
+    const client = getSupabaseClient(sb.url, sb.anonKey);
+    await client?.auth.signOut().catch(() => {});
+    await api.clearAuthSession().catch(() => {});
+    setCloudSyncState('offline');
+    setSettings(await api.getAppSettings());
+    showToast('Please sign in again to resume live team sync.');
+  };
+
   const saveBoard = async (board: TaskBoard) => {
     const saved: TaskBoard = {
       ...board,
@@ -805,7 +963,11 @@ export function App() {
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [...prev, saved];
     });
     if (isTeamCloudActive && settings.teamId) {
-      await pushCloudBoard(sb.url, sb.anonKey, settings.teamId, saved);
+      try {
+        await pushCloudBoard(sb.url, sb.anonKey, settings.teamId, saved);
+      } catch (err) {
+        handleCloudWriteError('board', err);
+      }
     } else {
       await api.upsertBoard(saved);
     }
@@ -815,7 +977,11 @@ export function App() {
     setBoards((prev) => prev.filter((b) => b.id !== boardId));
     setTasks((prev) => prev.filter((t) => t.boardId !== boardId));
     if (isTeamCloudActive) {
-      await deleteCloudRow(sb.url, sb.anonKey, 'boards', boardId);
+      try {
+        await deleteCloudRow(sb.url, sb.anonKey, 'boards', boardId);
+      } catch (err) {
+        handleCloudWriteError('board', err);
+      }
     } else {
       await api.deleteBoard(boardId);
     }
@@ -833,7 +999,11 @@ export function App() {
       return exists ? prev.map((t) => (t.id === saved.id ? saved : t)) : [saved, ...prev];
     });
     if (isTeamCloudActive && settings.teamId) {
-      await pushCloudTask(sb.url, sb.anonKey, settings.teamId, saved);
+      try {
+        await pushCloudTask(sb.url, sb.anonKey, settings.teamId, saved);
+      } catch (err) {
+        handleCloudWriteError('task', err);
+      }
     } else {
       await api.upsertTask(saved);
     }
@@ -843,7 +1013,11 @@ export function App() {
     markLocalMutation(id);
     setTasks((prev) => prev.filter((t) => t.id !== id));
     if (isTeamCloudActive) {
-      await deleteCloudRow(sb.url, sb.anonKey, 'tasks', id);
+      try {
+        await deleteCloudRow(sb.url, sb.anonKey, 'tasks', id);
+      } catch (err) {
+        handleCloudWriteError('task', err);
+      }
     } else {
       await api.deleteTask(id);
     }
@@ -861,7 +1035,11 @@ export function App() {
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [saved, ...prev];
     });
     if (isTeamCloudActive && settings.teamId) {
-      await pushCloudBug(sb.url, sb.anonKey, settings.teamId, saved);
+      try {
+        await pushCloudBug(sb.url, sb.anonKey, settings.teamId, saved);
+      } catch (err) {
+        handleCloudWriteError('bug', err);
+      }
     } else {
       await api.upsertBug(saved);
     }
@@ -871,7 +1049,11 @@ export function App() {
     markLocalMutation(id);
     setBugs((prev) => prev.filter((b) => b.id !== id));
     if (isTeamCloudActive) {
-      await deleteCloudRow(sb.url, sb.anonKey, 'bugs', id);
+      try {
+        await deleteCloudRow(sb.url, sb.anonKey, 'bugs', id);
+      } catch (err) {
+        handleCloudWriteError('bug', err);
+      }
     } else {
       await api.deleteBug(id);
     }
@@ -889,7 +1071,11 @@ export function App() {
       return exists ? prev.map((f) => (f.id === saved.id ? saved : f)) : [...prev, saved];
     });
     if (isTeamCloudActive && settings.teamId) {
-      await pushCloudFeedback(sb.url, sb.anonKey, settings.teamId, saved);
+      try {
+        await pushCloudFeedback(sb.url, sb.anonKey, settings.teamId, saved);
+      } catch (err) {
+        handleCloudWriteError('feedback', err);
+      }
     } else {
       await api.upsertFeedback(saved);
     }
@@ -899,9 +1085,13 @@ export function App() {
     for (const f of reordered) markLocalMutation(f.id);
     setFeedback(reordered);
     if (isTeamCloudActive && settings.teamId) {
-      await Promise.all(
-        reordered.map((f) => pushCloudFeedback(sb.url, sb.anonKey, settings.teamId!, f))
-      );
+      try {
+        await Promise.all(
+          reordered.map((f) => pushCloudFeedback(sb.url, sb.anonKey, settings.teamId!, f))
+        );
+      } catch (err) {
+        handleCloudWriteError('feedback order', err);
+      }
     } else {
       await api.reorderFeedback(reordered.map((f) => f.id));
     }
@@ -911,7 +1101,11 @@ export function App() {
     markLocalMutation(id);
     setFeedback((prev) => prev.filter((f) => f.id !== id));
     if (isTeamCloudActive) {
-      await deleteCloudRow(sb.url, sb.anonKey, 'feedback_items', id);
+      try {
+        await deleteCloudRow(sb.url, sb.anonKey, 'feedback_items', id);
+      } catch (err) {
+        handleCloudWriteError('feedback', err);
+      }
     } else {
       await api.deleteFeedback(id);
     }
@@ -1438,6 +1632,14 @@ export function App() {
             onStopManual={() => void handleStopManualSession()}
             onTogglePause={handleTogglePause}
             settings={settings}
+            cloudSyncState={cloudSyncState}
+            onCloudSyncAction={() => {
+              if (cloudSyncState === 'auth_expired') {
+                void handleResignIn();
+              } else {
+                void syncFromTeamCloud().then(() => showToast('Synced team workspace'));
+              }
+            }}
             counts={{
               tasks: tasks.filter((t) => t.status !== 'done').length,
               bugs: bugs.filter((b) => b.status !== 'fixed' && b.status !== 'closed').length,
@@ -1449,6 +1651,20 @@ export function App() {
           />
 
           <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
+            {cloudSyncState === 'auth_expired' && (
+              <div className="shrink-0 bg-rose-500/15 border-b border-rose-500/30 px-4 py-2 flex items-center justify-between gap-3 text-xs">
+                <span className="text-rose-200">
+                  Cloud session expired — live team roster, chat, and tasks are paused.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleResignIn()}
+                  className="px-2.5 py-1 rounded-md bg-rose-500 hover:bg-rose-400 text-white font-semibold transition-colors cursor-pointer shrink-0"
+                >
+                  Sign In Again
+                </button>
+              </div>
+            )}
             <main
               key={section}
               className="flex-1 overflow-y-auto px-5 py-3.5 pixel-grid-bg flex flex-col min-h-0 ht-animate-view"

@@ -1,14 +1,18 @@
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use chrono::Utc;
 use reqwest::Client;
 use serde::Deserialize;
 use serde_json::json;
+use tauri::{AppHandle, Emitter};
 
 use crate::db::Database;
 use crate::models::TrackerStateKind;
 use crate::tracker::TrackerEngine;
+
+const DEFAULT_SUPABASE_URL: &str = "https://zmuqugndomfamwmiplax.supabase.co";
+const DEFAULT_SUPABASE_ANON_KEY: &str = "sb_publishable_FGBrMc4zLyS8z4ni4HyFAA_tK2HYyNT";
 
 #[derive(Debug, Deserialize)]
 struct SupabaseTokenResponse {
@@ -20,6 +24,7 @@ pub struct SyncService {
     db: Arc<Database>,
     tracker: Arc<TrackerEngine>,
     http: Client,
+    app_handle: Mutex<Option<AppHandle>>,
 }
 
 impl SyncService {
@@ -28,11 +33,19 @@ impl SyncService {
             .timeout(Duration::from_secs(12))
             .build()
             .unwrap_or_else(|_| Client::new());
-        Arc::new(Self { db, tracker, http })
+        Arc::new(Self {
+            db,
+            tracker,
+            http,
+            app_handle: Mutex::new(None),
+        })
     }
 
     /// Background sync worker with automatic reconnection & exponential backoff on failure.
-    pub fn start_loop(self: &Arc<Self>) {
+    pub fn start_loop(self: &Arc<Self>, app_handle: AppHandle) {
+        if let Ok(mut guard) = self.app_handle.lock() {
+            *guard = Some(app_handle);
+        }
         let svc = Arc::clone(self);
         tauri::async_runtime::spawn(async move {
             let mut backoff_secs: u64 = 20;
@@ -53,12 +66,24 @@ impl SyncService {
 
     /// Refreshes an expired Supabase JWT directly from Rust so background tray sync works 24/7
     /// even when the desktop window has been closed for hours or days.
+    /// Re-checks SQLite first to avoid colliding with supabase-js's own token rotation,
+    /// and notifies the WebView immediately so both sides stay on the exact same refresh token.
     async fn refresh_jwt(
         &self,
         url: &str,
         anon_key: &str,
+        stale_access_token: &str,
         refresh_token: &str,
     ) -> Result<String, String> {
+        // If frontend supabase-js already refreshed SQLite moments ago, reuse that token instead of double-rotating!
+        if let Ok(latest) = self.db.get_app_settings() {
+            if let Some(ref latest_at) = latest.access_token {
+                if !latest_at.is_empty() && latest_at != stale_access_token {
+                    return Ok(latest_at.clone());
+                }
+            }
+        }
+
         let endpoint = format!("{url}/auth/v1/token?grant_type=refresh_token");
         let resp = self
             .http
@@ -81,13 +106,37 @@ impl SyncService {
 
         self.db
             .update_tokens(&parsed.access_token, parsed.refresh_token.as_deref())?;
+
+        // Push rotated tokens to the frontend supabase-js client so refresh_token never diverges
+        if let Ok(guard) = self.app_handle.lock() {
+            if let Some(ref app) = *guard {
+                let _ = app.emit(
+                    "auth:tokens-refreshed",
+                    json!({
+                        "accessToken": parsed.access_token,
+                        "refreshToken": parsed.refresh_token,
+                    }),
+                );
+            }
+        }
+
         Ok(parsed.access_token)
     }
 
     pub async fn sync_once(&self) -> Result<usize, String> {
         let settings = self.db.get_app_settings()?;
-        let url = settings.supabase_url.trim().trim_end_matches('/').to_string();
-        let anon_key = settings.supabase_anon_key.trim().to_string();
+        let raw_url = settings.supabase_url.trim().trim_end_matches('/');
+        let url = if raw_url.is_empty() {
+            DEFAULT_SUPABASE_URL.to_string()
+        } else {
+            raw_url.to_string()
+        };
+        let raw_key = settings.supabase_anon_key.trim();
+        let anon_key = if raw_key.is_empty() {
+            DEFAULT_SUPABASE_ANON_KEY.to_string()
+        } else {
+            raw_key.to_string()
+        };
         let Some(mut access_token) = settings.access_token.filter(|t| !t.is_empty()) else {
             return Ok(0);
         };
@@ -133,7 +182,10 @@ impl SyncService {
         if let Ok(ref r) = pres_resp {
             if r.status() == reqwest::StatusCode::UNAUTHORIZED {
                 if let Some(ref rt) = refresh_token {
-                    if let Ok(fresh_token) = self.refresh_jwt(&url, &anon_key, rt).await {
+                    if let Ok(fresh_token) = self
+                        .refresh_jwt(&url, &anon_key, &access_token, rt)
+                        .await
+                    {
                         access_token = fresh_token;
                         let _ = self
                             .http
@@ -187,7 +239,10 @@ impl SyncService {
             if let Ok(ref r) = resp {
                 if r.status() == reqwest::StatusCode::UNAUTHORIZED {
                     if let Some(ref rt) = refresh_token {
-                        if let Ok(fresh_token) = self.refresh_jwt(&url, &anon_key, rt).await {
+                        if let Ok(fresh_token) = self
+                            .refresh_jwt(&url, &anon_key, &access_token, rt)
+                            .await
+                        {
                             access_token = fresh_token;
                             resp = self
                                 .http

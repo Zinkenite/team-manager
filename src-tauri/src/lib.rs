@@ -79,7 +79,7 @@ pub fn run() {
             // Start background services completely independent of the UI window
             blender.start_server();
             tracker.start_loop(app.handle().clone());
-            sync.start_loop();
+            sync.start_loop(app.handle().clone());
 
             // Setup system tray with live tooltip and quick pause/resume
             setup_tray(app.handle(), Arc::clone(&tracker))?;

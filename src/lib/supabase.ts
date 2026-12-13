@@ -50,6 +50,80 @@ export function getSupabaseClient(url: string, anonKey: string): SupabaseClient 
   return cachedClient;
 }
 
+export interface EnsureSessionResult {
+  ok: boolean;
+  accessToken?: string;
+  refreshToken?: string;
+  reason?: string;
+}
+
+/**
+ * Guarantees that the JS Supabase client holds a valid authenticated user session
+ * AND that Realtime has the matching JWT before any query or subscription runs.
+ * Restores from SQLite tokens if WebView2 localStorage is empty or stale.
+ */
+export async function ensureSupabaseSession(
+  url: string,
+  anonKey: string,
+  savedAccessToken?: string | null,
+  savedRefreshToken?: string | null
+): Promise<EnsureSessionResult> {
+  const client = getSupabaseClient(url, anonKey);
+  if (!client) return { ok: false, reason: 'Supabase is not configured' };
+
+  try {
+    const { data } = await client.auth.getSession();
+    const existing = data.session;
+    const nowSec = Math.floor(Date.now() / 1000);
+
+    if (existing?.access_token && (!existing.expires_at || existing.expires_at - nowSec > 60)) {
+      client.realtime.setAuth(existing.access_token);
+      return {
+        ok: true,
+        accessToken: existing.access_token,
+        refreshToken: existing.refresh_token,
+      };
+    }
+
+    // If localStorage session is expired, try refreshing via supabase-js first
+    if (existing?.refresh_token) {
+      const refreshed = await client.auth.refreshSession();
+      if (refreshed.data.session?.access_token) {
+        client.realtime.setAuth(refreshed.data.session.access_token);
+        return {
+          ok: true,
+          accessToken: refreshed.data.session.access_token,
+          refreshToken: refreshed.data.session.refresh_token,
+        };
+      }
+    }
+
+    // Otherwise restore from SQLite tokens saved by Tauri
+    if (savedAccessToken && savedRefreshToken) {
+      const restored = await client.auth.setSession({
+        access_token: savedAccessToken,
+        refresh_token: savedRefreshToken,
+      });
+      if (restored.data.session?.access_token) {
+        client.realtime.setAuth(restored.data.session.access_token);
+        return {
+          ok: true,
+          accessToken: restored.data.session.access_token,
+          refreshToken: restored.data.session.refresh_token,
+        };
+      }
+      return {
+        ok: false,
+        reason: restored.error?.message || 'Session expired — please sign in again.',
+      };
+    }
+
+    return { ok: false, reason: 'No active session — please sign in again.' };
+  } catch (err) {
+    return { ok: false, reason: err instanceof Error ? err.message : String(err) };
+  }
+}
+
 // ============================================================================
 // Authentication & Project Onboarding RPCs
 // ============================================================================
@@ -610,7 +684,7 @@ export async function pushCloudProject(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from('projects').upsert({
+  const { error } = await client.from('projects').upsert({
     id: project.id,
     team_id: teamId,
     name: project.name,
@@ -619,6 +693,7 @@ export async function pushCloudProject(
     weekly_target_hours: project.weeklyTargetHours,
     description: project.description,
   });
+  if (error) throw new Error(error.message);
 }
 
 export async function pushCloudRepo(
@@ -628,13 +703,14 @@ export async function pushCloudRepo(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from('project_repos').upsert({
+  const { error } = await client.from('project_repos').upsert({
     id: repo.id,
     project_id: repo.projectId,
     normalized_url: repo.normalizedUrl,
     raw_url: repo.rawUrl,
     label: repo.label,
   });
+  if (error) throw new Error(error.message);
 }
 
 export const DEFAULT_BOARD_COLUMNS = [
@@ -675,13 +751,14 @@ export async function pushCloudBoard(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from('boards').upsert({
+  const { error } = await client.from('boards').upsert({
     id: board.id,
     team_id: teamId,
     name: board.name,
     columns: board.columns,
     sort_order: board.sortOrder,
   });
+  if (error) throw new Error(error.message);
 }
 
 export async function fetchCloudTasks(
@@ -728,7 +805,7 @@ export async function pushCloudTask(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from('tasks').upsert({
+  const { error } = await client.from('tasks').upsert({
     id: task.id,
     team_id: teamId,
     board_id: task.boardId || null,
@@ -746,6 +823,7 @@ export async function pushCloudTask(
     github_pr_url: task.githubPrUrl,
     updated_at: new Date().toISOString(),
   });
+  if (error) throw new Error(error.message);
 }
 
 export async function deleteCloudRow(
@@ -764,7 +842,8 @@ export async function deleteCloudRow(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from(table).delete().eq('id', id);
+  const { error } = await client.from(table).delete().eq('id', id);
+  if (error) throw new Error(error.message);
 }
 
 export async function fetchCloudBugs(
@@ -806,7 +885,7 @@ export async function pushCloudBug(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from('bugs').upsert({
+  const { error } = await client.from('bugs').upsert({
     id: bug.id,
     team_id: teamId,
     project_id: bug.projectId || null,
@@ -820,6 +899,7 @@ export async function pushCloudBug(
     comments_json: bug.comments,
     updated_at: new Date().toISOString(),
   });
+  if (error) throw new Error(error.message);
 }
 
 export async function fetchCloudFeedback(
@@ -858,7 +938,7 @@ export async function pushCloudFeedback(
 ): Promise<void> {
   const client = getSupabaseClient(url, anonKey);
   if (!client) return;
-  await client.from('feedback_items').upsert({
+  const { error } = await client.from('feedback_items').upsert({
     id: item.id,
     team_id: teamId,
     project_id: item.projectId || null,
@@ -870,6 +950,7 @@ export async function pushCloudFeedback(
     author_name: item.author,
     converted_task_id: item.convertedTaskId || null,
   });
+  if (error) throw new Error(error.message);
 }
 
 // ============================================================================

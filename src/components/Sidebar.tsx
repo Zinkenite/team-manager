@@ -21,6 +21,8 @@ import type { ContextMenuState } from './ContextMenu';
 import { formatTimer } from '../lib/format';
 import { UserAvatar } from './UserAvatar';
 
+export type CloudSyncState = 'connecting' | 'live' | 'polling' | 'auth_expired' | 'offline';
+
 interface SidebarProps {
   active: NavSection;
   onNavigate: (section: NavSection) => void;
@@ -31,6 +33,8 @@ interface SidebarProps {
   onStopManual: () => void;
   onTogglePause: () => void;
   settings: AppSettings;
+  cloudSyncState?: CloudSyncState;
+  onCloudSyncAction?: () => void;
   counts: {
     tasks: number;
     bugs: number;
@@ -81,6 +85,8 @@ export function Sidebar({
   onStopManual,
   onTogglePause,
   settings,
+  cloudSyncState = 'offline',
+  onCloudSyncAction,
   counts,
   onOpenContextMenu,
 }: SidebarProps) {
@@ -294,18 +300,46 @@ export function Sidebar({
             <UserAvatar
               name={settings.userDisplayName || 'You'}
               size="xs"
-              online={isSyncedCloud}
+              online={isSyncedCloud && cloudSyncState === 'live'}
             />
             <span className="text-[#A8C4B6] font-medium truncate">
               {settings.userDisplayName || (isSyncedCloud ? 'Cloud Synced' : 'Offline SQLite')}
             </span>
           </div>
-          {status.unsyncedCount > 0 ? (
+          {cloudSyncState === 'auth_expired' ? (
+            <button
+              type="button"
+              onClick={onCloudSyncAction}
+              title="Your cloud session expired — click to sign in again"
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-rose-500/20 border border-rose-500/40 text-[10px] font-medium text-rose-300 hover:bg-rose-500/30 transition-colors cursor-pointer shrink-0"
+            >
+              <CloudOff className="w-3 h-3" />
+              Sign in
+            </button>
+          ) : status.unsyncedCount > 0 ? (
             <span className="text-[10px] font-mono px-1.5 py-0.5 rounded bg-[#22382C] text-[#A9C4B6] shrink-0">
               {status.unsyncedCount} queued
             </span>
+          ) : isSyncedCloud && cloudSyncState === 'live' ? (
+            <button
+              type="button"
+              onClick={onCloudSyncAction}
+              title="Live team sync connected — click to refresh now"
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-emerald-500/10 text-[10px] font-medium text-emerald-300 hover:bg-emerald-500/20 transition-colors cursor-pointer shrink-0"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+              Live
+            </button>
           ) : isSyncedCloud ? (
-            <Cloud className="w-3.5 h-3.5 text-emerald-400/80 shrink-0" />
+            <button
+              type="button"
+              onClick={onCloudSyncAction}
+              title="Auto-polling team sync (reconnecting live channel) — click to sync now"
+              className="flex items-center gap-1 px-1.5 py-0.5 rounded bg-amber-500/10 text-[10px] font-medium text-amber-300 hover:bg-amber-500/20 transition-colors cursor-pointer shrink-0"
+            >
+              <Cloud className="w-3 h-3" />
+              Sync
+            </button>
           ) : (
             <CloudOff className="w-3.5 h-3.5 text-[#607C6D] shrink-0" />
           )}
