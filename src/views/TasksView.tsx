@@ -1728,38 +1728,68 @@ export function TasksView({
                             {inspectedTask.subtasks.map((st) => (
                               <div
                                 key={st.id}
-                                className="group flex items-center justify-between gap-2 rounded-lg px-2 py-1.5 hover:bg-[#132019] text-xs"
+                                className="group flex items-center gap-2 rounded-lg px-2 py-1 hover:bg-[#132019] text-xs"
                               >
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    onSaveTask({
+                                    void onSaveTask({
                                       ...inspectedTask,
                                       subtasks: inspectedTask.subtasks.map((x) =>
                                         x.id === st.id ? { ...x, done: !x.done } : x
                                       ),
                                     })
                                   }
-                                  className="flex items-center gap-2 text-left text-[#D2E6DC] cursor-pointer flex-1 min-w-0"
+                                  title={st.done ? 'Mark incomplete' : 'Mark complete'}
+                                  className="cursor-pointer shrink-0 p-0.5"
                                 >
                                   {st.done ? (
-                                    <CheckSquare className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                    <CheckSquare className="w-3.5 h-3.5 text-emerald-400" />
                                   ) : (
-                                    <Square className="w-3.5 h-3.5 text-[#5A7667] shrink-0" />
+                                    <Square className="w-3.5 h-3.5 text-[#5A7667] hover:text-[#96B8A6]" />
                                   )}
-                                  <span className={`break-words ${st.done ? 'line-through text-[#5A7667]' : ''}`}>
-                                    {st.title}
-                                  </span>
                                 </button>
+                                <input
+                                  key={`${st.id}-${st.title}`}
+                                  type="text"
+                                  defaultValue={st.title}
+                                  onBlur={(e) => {
+                                    const next = e.target.value.trim();
+                                    if (!next) {
+                                      e.currentTarget.value = st.title;
+                                      return;
+                                    }
+                                    if (next !== st.title) {
+                                      void onSaveTask({
+                                        ...inspectedTask,
+                                        subtasks: inspectedTask.subtasks.map((x) =>
+                                          x.id === st.id ? { ...x, title: next } : x
+                                        ),
+                                      });
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === 'Enter') {
+                                      e.currentTarget.blur();
+                                    } else if (e.key === 'Escape') {
+                                      e.currentTarget.value = st.title;
+                                      e.currentTarget.blur();
+                                    }
+                                  }}
+                                  className={`flex-1 min-w-0 bg-transparent rounded px-1.5 py-0.5 text-xs border border-transparent hover:border-[#243E30] focus:border-[#10B981]/50 focus:bg-[#070D0A] focus:outline-none ${
+                                    st.done ? 'line-through text-[#5A7667]' : 'text-[#D2E6DC]'
+                                  }`}
+                                />
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    onSaveTask({
+                                    void onSaveTask({
                                       ...inspectedTask,
                                       subtasks: inspectedTask.subtasks.filter((x) => x.id !== st.id),
                                     })
                                   }
-                                  className="opacity-0 group-hover:opacity-100 text-[#5A7667] hover:text-rose-400 cursor-pointer p-1"
+                                  title="Delete subtask"
+                                  className="opacity-0 group-hover:opacity-100 text-[#5A7667] hover:text-rose-400 cursor-pointer p-1 shrink-0"
                                 >
                                   <Trash2 className="w-3 h-3" />
                                 </button>
@@ -1790,125 +1820,6 @@ export function TasksView({
                             Add
                           </button>
                         </div>
-                      </div>
-                    );
-                  })()}
-
-                  {/* Task Attachments Card */}
-                  {(() => {
-                    const taskAtts = inspectedTask.attachments ?? [];
-                    const imgAtts = taskAtts.filter((a) => a.kind === 'image');
-                    const audioAtts = taskAtts.filter((a) => a.kind === 'audio');
-                    const fileAtts = taskAtts.filter((a) => a.kind === 'file');
-                    return (
-                      <div className="rounded-xl bg-[#0A120E] border border-[#1B2E24] p-3.5 space-y-2.5">
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#617D6E]">
-                            <Paperclip className="w-3.5 h-3.5 text-[#34D399]" />
-                            Attachments ({taskAtts.length})
-                          </span>
-                          <button
-                            type="button"
-                            disabled={uploadingTaskMedia}
-                            onClick={() => taskFileInputRef.current?.click()}
-                            className="h-7 px-2.5 rounded-md bg-[#14231B] hover:bg-[#1B3126] border border-[rgba(110,231,183,0.18)] text-[11px] text-[#A7F3D0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
-                          >
-                            {uploadingTaskMedia ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                            ) : (
-                              <ImagePlus className="w-3.5 h-3.5" />
-                            )}
-                            <span>{uploadingTaskMedia ? 'Uploading...' : 'Attach File'}</span>
-                          </button>
-                        </div>
-
-                        {attachmentError && (
-                          <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200">
-                            {attachmentError}
-                          </div>
-                        )}
-
-                        {taskAtts.length === 0 ? (
-                          <div className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] bg-[#080E0B] px-3 py-2.5 text-[11px] text-[#5D796A] text-center select-none">
-                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag and drop files here.
-                          </div>
-                        ) : (
-                          <div className="space-y-2.5">
-                            {imgAtts.length > 0 && (
-                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                                {imgAtts.map((att) => (
-                                  <div
-                                    key={att.id}
-                                    onClick={() =>
-                                      setLightbox({
-                                        src: att.src,
-                                        caption: `${att.name} · ${formatShortDateTime(att.createdAt)}`,
-                                      })
-                                    }
-                                    className="group relative rounded-lg overflow-hidden border border-[rgba(110,231,183,0.14)] bg-[#080E0B] aspect-video cursor-pointer"
-                                  >
-                                    <StudioImage
-                                      src={att.src}
-                                      alt={att.name || 'Task attachment'}
-                                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-150"
-                                    />
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        void removeTaskAttachment(att.id);
-                                      }}
-                                      className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
-                                      title="Remove attachment"
-                                    >
-                                      <X className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {audioAtts.length > 0 && (
-                              <div className="space-y-2">
-                                {audioAtts.map((att) => (
-                                  <div key={att.id} className="flex items-start gap-2">
-                                    <div className="flex-1 min-w-0">
-                                      <StudioAudio src={att.src} name={att.name} />
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => void removeTaskAttachment(att.id)}
-                                      className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                                      title="Remove audio attachment"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-
-                            {fileAtts.length > 0 && (
-                              <div className="space-y-2">
-                                {fileAtts.map((att) => (
-                                  <div key={att.id} className="flex items-start gap-2">
-                                    <div className="flex-1 min-w-0">
-                                      <StudioFile src={att.src} name={att.name} />
-                                    </div>
-                                    <button
-                                      type="button"
-                                      onClick={() => void removeTaskAttachment(att.id)}
-                                      className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
-                                      title="Remove file attachment"
-                                    >
-                                      <Trash2 className="w-3.5 h-3.5" />
-                                    </button>
-                                  </div>
-                                ))}
-                              </div>
-                            )}
-                          </div>
-                        )}
                       </div>
                     );
                   })()}
@@ -2046,6 +1957,125 @@ export function TasksView({
                                 </div>
                               );
                             })}
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Task Attachments Card */}
+                  {(() => {
+                    const taskAtts = inspectedTask.attachments ?? [];
+                    const imgAtts = taskAtts.filter((a) => a.kind === 'image');
+                    const audioAtts = taskAtts.filter((a) => a.kind === 'audio');
+                    const fileAtts = taskAtts.filter((a) => a.kind === 'file');
+                    return (
+                      <div className="rounded-xl bg-[#0A120E] border border-[#1B2E24] p-3.5 space-y-2.5">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11px] uppercase tracking-wider text-[#617D6E]">
+                            <Paperclip className="w-3.5 h-3.5 text-[#34D399]" />
+                            Attachments ({taskAtts.length})
+                          </span>
+                          <button
+                            type="button"
+                            disabled={uploadingTaskMedia}
+                            onClick={() => taskFileInputRef.current?.click()}
+                            className="h-7 px-2.5 rounded-md bg-[#14231B] hover:bg-[#1B3126] border border-[rgba(110,231,183,0.18)] text-[11px] text-[#A7F3D0] inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-50"
+                          >
+                            {uploadingTaskMedia ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <ImagePlus className="w-3.5 h-3.5" />
+                            )}
+                            <span>{uploadingTaskMedia ? 'Uploading...' : 'Attach File'}</span>
+                          </button>
+                        </div>
+
+                        {attachmentError && (
+                          <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200">
+                            {attachmentError}
+                          </div>
+                        )}
+
+                        {taskAtts.length === 0 ? (
+                          <div className="rounded-lg border border-dashed border-[rgba(110,231,183,0.14)] bg-[#080E0B] px-3 py-2.5 text-[11px] text-[#5D796A] text-center select-none">
+                            Press <span className="font-mono text-[#A7F3D0]">Ctrl+V</span> anywhere in this dialog to paste a screenshot, or drag and drop files here.
+                          </div>
+                        ) : (
+                          <div className="space-y-2.5">
+                            {imgAtts.length > 0 && (
+                              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                                {imgAtts.map((att) => (
+                                  <div
+                                    key={att.id}
+                                    onClick={() =>
+                                      setLightbox({
+                                        src: att.src,
+                                        caption: `${att.name} · ${formatShortDateTime(att.createdAt)}`,
+                                      })
+                                    }
+                                    className="group relative rounded-lg overflow-hidden border border-[rgba(110,231,183,0.14)] bg-[#080E0B] aspect-video cursor-pointer"
+                                  >
+                                    <StudioImage
+                                      src={att.src}
+                                      alt={att.name || 'Task attachment'}
+                                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-150"
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        void removeTaskAttachment(att.id);
+                                      }}
+                                      className="opacity-0 group-hover:opacity-100 transition-opacity absolute top-1.5 right-1.5 w-6 h-6 rounded-md bg-black/75 hover:bg-rose-600 text-white flex items-center justify-center cursor-pointer"
+                                      title="Remove attachment"
+                                    >
+                                      <X className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {audioAtts.length > 0 && (
+                              <div className="space-y-2">
+                                {audioAtts.map((att) => (
+                                  <div key={att.id} className="flex items-start gap-2">
+                                    <div className="flex-1 min-w-0">
+                                      <StudioAudio src={att.src} name={att.name} />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => void removeTaskAttachment(att.id)}
+                                      className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                      title="Remove audio attachment"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
+
+                            {fileAtts.length > 0 && (
+                              <div className="space-y-2">
+                                {fileAtts.map((att) => (
+                                  <div key={att.id} className="flex items-start gap-2">
+                                    <div className="flex-1 min-w-0">
+                                      <StudioFile src={att.src} name={att.name} />
+                                    </div>
+                                    <button
+                                      type="button"
+                                      onClick={() => void removeTaskAttachment(att.id)}
+                                      className="mt-1 p-1.5 rounded-md text-[#678374] hover:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                                      title="Remove file attachment"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                ))}
+                              </div>
+                            )}
                           </div>
                         )}
                       </div>
