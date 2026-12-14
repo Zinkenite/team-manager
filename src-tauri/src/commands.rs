@@ -437,6 +437,19 @@ pub async fn git_commit_and_push(
 }
 
 #[tauri::command]
+pub async fn git_file_diff(
+    local_path: String,
+    file_path: String,
+    is_untracked: bool,
+) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        git_ops::get_file_diff(&local_path, &file_path, is_untracked)
+    })
+    .await
+    .map_err(|e| format!("Task join error: {e}"))?
+}
+
+#[tauri::command]
 pub async fn git_push(local_path: String) -> Result<String, String> {
     tauri::async_runtime::spawn_blocking(move || git_ops::push_only(&local_path))
         .await

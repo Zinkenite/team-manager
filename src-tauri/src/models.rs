@@ -400,6 +400,8 @@ pub struct GitCommitEntry {
     pub subject: String,
     pub body: String,
     pub is_local_unpushed: bool,
+    #[serde(default)]
+    pub is_remote_incoming: bool,
     pub files_changed: u32,
     pub insertions: u32,
     pub deletions: u32,

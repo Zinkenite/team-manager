@@ -225,8 +225,10 @@ export function App() {
   const [gitCommits, setGitCommits] = useState<GitCommitEntry[]>([]);
   const [gitLoading, setGitLoading] = useState(false);
   const [gitError, setGitError] = useState<string | null>(null);
+  const [lastGitSyncAt, setLastGitSyncAt] = useState<string | null>(null);
   const lastKnownBehindRef = useRef<number | null>(null);
   const seenCommitHashesRef = useRef<Set<string> | null>(null);
+  const gitFetchInFlightRef = useRef(false);
 
   // UX polish: Command Palette, Context Menu, Toast notifications, Auto-Updater, and Live Manual Session
   const [paletteOpen, setPaletteOpen] = useState(false);
@@ -1768,6 +1770,7 @@ export function App() {
   const refreshGitData = useCallback(
     async (doFetch = false, overridePath?: string) => {
       if (!isTauriRuntime()) return;
+      if (!doFetch && !overridePath && gitFetchInFlightRef.current) return;
       const request = ++gitRequest.current;
       const pathToUse = overridePath ?? repoLocalPath;
       if (!pathToUse) {
@@ -1777,9 +1780,16 @@ export function App() {
       }
       setGitLoading(true);
       setGitError(null);
+      if (doFetch) {
+        gitFetchInFlightRef.current = true;
+      }
       try {
         if (doFetch) {
-          await api.gitFetch(pathToUse).catch(error => { if (request === gitRequest.current) setGitError(String(error)); });
+          try {
+            await api.gitFetch(pathToUse).catch(error => { if (request === gitRequest.current) setGitError(String(error)); });
+          } finally {
+            gitFetchInFlightRef.current = false;
+          }
         }
         const [st, log] = await Promise.all([
           api.gitRepoStatus(pathToUse),
@@ -1797,10 +1807,11 @@ export function App() {
         }
         lastKnownBehindRef.current = st.behind;
 
+        const localLog = log.filter((c) => !c.isRemoteIncoming);
         if (seenCommitHashesRef.current === null) {
-          seenCommitHashesRef.current = new Set(log.map((c) => c.hash));
+          seenCommitHashesRef.current = new Set(localLog.map((c) => c.hash));
         } else {
-          const freshCommits = log.filter((c) => !seenCommitHashesRef.current!.has(c.hash));
+          const freshCommits = localLog.filter((c) => !seenCommitHashesRef.current!.has(c.hash));
           for (const c of freshCommits) {
             seenCommitHashesRef.current.add(c.hash);
           }
@@ -1833,23 +1844,47 @@ export function App() {
 
         setGitStatus(st);
         setGitCommits(log);
+        setLastGitSyncAt(new Date().toISOString());
       } catch (err) {
         if (request === gitRequest.current) setGitError(err instanceof Error ? err.message : String(err));
       } finally {
+        if (doFetch) {
+          gitFetchInFlightRef.current = false;
+        }
         if (request === gitRequest.current) setGitLoading(false);
       }
     },
     [repoLocalPath, dispatchNotification, markLocalMutation]
   );
 
-  // Quiet background git fetch every 60s so teammates get notified when new commits can be pulled
+  // Quiet background git fetch every 60s when outside GitHub tab so teammates get notified of incoming commits
   useEffect(() => {
-    if (!isTauriRuntime() || !repoLocalPath || !isTeamCloudActive) return;
+    if (!isTauriRuntime() || !repoLocalPath || !isTeamCloudActive || section === 'github') return;
     const interval = setInterval(() => {
       void refreshGitData(true);
     }, 60 * 1000);
     return () => clearInterval(interval);
-  }, [repoLocalPath, isTeamCloudActive, refreshGitData]);
+  }, [repoLocalPath, isTeamCloudActive, section, refreshGitData]);
+
+  // Live GitHub tab monitoring: 5s local status/log poll, 30s remote fetch, and instant refresh on window focus
+  useEffect(() => {
+    if (!isTauriRuntime() || !repoLocalPath || section !== 'github') return;
+    const localTimer = setInterval(() => {
+      void refreshGitData(false);
+    }, 5000);
+    const remoteTimer = setInterval(() => {
+      void refreshGitData(true);
+    }, 30 * 1000);
+    const onFocus = () => {
+      void refreshGitData(true);
+    };
+    window.addEventListener('focus', onFocus);
+    return () => {
+      clearInterval(localTimer);
+      clearInterval(remoteTimer);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [repoLocalPath, section, refreshGitData]);
 
   const [repoRevision, setRepoRevision] = useState(0);
   useEffect(() => {
@@ -1864,6 +1899,7 @@ export function App() {
     setGitLoading(false);
     setGitStatus(null);
     setGitCommits([]);
+    setLastGitSyncAt(null);
     lastKnownBehindRef.current = null;
     seenCommitHashesRef.current = null;
     if (!isTauriRuntime() || !activeRepoUrl) {
@@ -2451,6 +2487,7 @@ export function App() {
                   commits={gitCommits}
                   loading={gitLoading}
                   error={gitError}
+                  lastSyncAt={lastGitSyncAt}
                   onLocalPathSet={handleSetLocalRepoPath}
                   onRefresh={(doFetch) => refreshGitData(Boolean(doFetch))}
                   onToast={showToast}

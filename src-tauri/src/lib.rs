@@ -202,6 +202,7 @@ pub fn run() {
             commands::git_fetch,
             commands::git_pull,
             commands::git_commit_and_push,
+            commands::git_file_diff,
             commands::git_push,
             commands::git_discard_file,
             commands::git_switch_branch,

@@ -133,6 +133,8 @@ export const api = {
     invoke<string>('git_pull', { localPath, stashFirst }),
   gitCommitAndPush: (localPath: string, files: string[], message: string, push: boolean) =>
     invoke<string>('git_commit_and_push', { localPath, files, message, push }),
+  gitFileDiff: (localPath: string, filePath: string, isUntracked: boolean) =>
+    invoke<string>('git_file_diff', { localPath, filePath, isUntracked }),
   gitPush: (localPath: string) => invoke<string>('git_push', { localPath }),
   gitDiscardFile: (localPath: string, filePath: string, isUntracked: boolean) =>
     invoke<void>('git_discard_file', { localPath, filePath, isUntracked }),

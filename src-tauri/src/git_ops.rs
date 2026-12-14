@@ -56,6 +56,25 @@ fn ensure_repo_root(local_path: &str) -> Result<PathBuf, String> {
     Ok(PathBuf::from(root.trim()))
 }
 
+fn resolve_upstream_ref(root: &Path, branch: &str) -> Option<String> {
+    if let Ok(up) = git_cmd(
+        root,
+        &["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"],
+    ) {
+        let trimmed = up.trim().to_string();
+        if !trimmed.is_empty() {
+            return Some(trimmed);
+        }
+    }
+    if !branch.is_empty() && branch != "HEAD" {
+        let origin_ref = format!("refs/remotes/origin/{branch}");
+        if git_cmd(root, &["rev-parse", "--verify", "--quiet", &origin_ref]).is_ok() {
+            return Some(format!("origin/{branch}"));
+        }
+    }
+    None
+}
+
 pub fn get_repo_status(local_path: &str) -> Result<GitRepoStatus, String> {
     let root = ensure_repo_root(local_path)?;
 
@@ -81,11 +100,14 @@ pub fn get_repo_status(local_path: &str) -> Result<GitRepoStatus, String> {
 
     let mut ahead: u32 = 0;
     let mut behind: u32 = 0;
-    if let Ok(counts) = git_cmd(&root, &["rev-list", "--left-right", "--count", "@{u}...HEAD"]) {
-        let parts: Vec<&str> = counts.split_whitespace().collect();
-        if parts.len() == 2 {
-            behind = parts[0].parse().unwrap_or(0);
-            ahead = parts[1].parse().unwrap_or(0);
+    if let Some(upstream) = resolve_upstream_ref(&root, &branch) {
+        let range = format!("{upstream}...HEAD");
+        if let Ok(counts) = git_cmd(&root, &["rev-list", "--left-right", "--count", &range]) {
+            let parts: Vec<&str> = counts.split_whitespace().collect();
+            if parts.len() == 2 {
+                behind = parts[0].parse().unwrap_or(0);
+                ahead = parts[1].parse().unwrap_or(0);
+            }
         }
     }
 
@@ -152,25 +174,51 @@ pub fn get_repo_status(local_path: &str) -> Result<GitRepoStatus, String> {
 
 pub fn get_commit_log(local_path: &str, limit: u32) -> Result<Vec<GitCommitEntry>, String> {
     let root = ensure_repo_root(local_path)?;
-    let clamped = limit.clamp(5, 200);
+    if git_cmd(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_err() {
+        return Ok(Vec::new());
+    }
 
-    let unpushed_set: HashSet<String> = git_cmd(&root, &["rev-list", "@{u}..HEAD"])
-        .unwrap_or_default()
-        .lines()
-        .map(|l| l.trim().to_string())
-        .filter(|l| !l.is_empty())
-        .collect();
+    let clamped = limit.clamp(5, 200);
+    let branch = git_cmd(&root, &["rev-parse", "--abbrev-ref", "HEAD"])
+        .map(|s| s.trim().to_string())
+        .unwrap_or_default();
+    let upstream = resolve_upstream_ref(&root, &branch);
+
+    let (unpushed_set, incoming_set): (HashSet<String>, HashSet<String>) = if let Some(ref up) = upstream {
+        let unpushed_range = format!("{up}..HEAD");
+        let unpushed = git_cmd(&root, &["rev-list", &unpushed_range])
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        let incoming_range = format!("HEAD..{up}");
+        let incoming = git_cmd(&root, &["rev-list", &incoming_range])
+            .unwrap_or_default()
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect();
+        (unpushed, incoming)
+    } else {
+        (HashSet::new(), HashSet::new())
+    };
 
     let limit_arg = format!("-n{clamped}");
-    let raw = git_cmd(
-        &root,
-        &[
-            "log",
-            &limit_arg,
-            "--pretty=format:COMMIT_START%x1f%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1e",
-            "--numstat",
-        ],
-    )?;
+    let mut log_args = vec![
+        "log",
+        &limit_arg,
+        "--date-order",
+        "--pretty=format:COMMIT_START%x1f%H%x1f%h%x1f%an%x1f%ae%x1f%aI%x1f%s%x1f%b%x1e",
+        "--numstat",
+        "HEAD",
+    ];
+    let upstream_arg = upstream.clone().unwrap_or_default();
+    if !incoming_set.is_empty() && !upstream_arg.is_empty() {
+        log_args.push(&upstream_arg);
+    }
+
+    let raw = git_cmd(&root, &log_args)?;
 
     let mut entries: Vec<GitCommitEntry> = Vec::new();
 
@@ -216,6 +264,7 @@ pub fn get_commit_log(local_path: &str, limit: u32) -> Result<Vec<GitCommitEntry
         }
 
         let is_local_unpushed = unpushed_set.contains(&hash);
+        let is_remote_incoming = incoming_set.contains(&hash);
         entries.push(GitCommitEntry {
             hash,
             short_hash,
@@ -225,6 +274,7 @@ pub fn get_commit_log(local_path: &str, limit: u32) -> Result<Vec<GitCommitEntry
             subject,
             body,
             is_local_unpushed,
+            is_remote_incoming,
             files_changed: files.len() as u32,
             insertions,
             deletions,
@@ -233,6 +283,73 @@ pub fn get_commit_log(local_path: &str, limit: u32) -> Result<Vec<GitCommitEntry
     }
 
     Ok(entries)
+}
+
+pub fn get_file_diff(local_path: &str, file_path: &str, is_untracked: bool) -> Result<String, String> {
+    let root = ensure_repo_root(local_path)?;
+    let canon_root = fs::canonicalize(&root).map_err(|e| e.to_string())?;
+    let clean_rel = file_path.trim();
+    if clean_rel.is_empty() {
+        return Err("Missing file path.".to_string());
+    }
+
+    if is_untracked {
+        let target = root.join(clean_rel);
+        if !target.exists() {
+            return Err("Untracked file does not exist.".to_string());
+        }
+        let canon_target = fs::canonicalize(&target).map_err(|e| e.to_string())?;
+        if !canon_target.starts_with(&canon_root) {
+            return Err("Refusing to read file outside repository root.".to_string());
+        }
+        if canon_target.is_dir() {
+            return Ok("(Directory — expand individual files in Git)".to_string());
+        }
+        let bytes = fs::read(&canon_target).map_err(|e| e.to_string())?;
+        const MAX_UNTRACKED_BYTES: usize = 128 * 1024;
+        let truncated = bytes.len() > MAX_UNTRACKED_BYTES;
+        let slice = if truncated { &bytes[..MAX_UNTRACKED_BYTES] } else { &bytes[..] };
+        if slice.contains(&0) {
+            return Ok("(Binary file — diff preview unavailable)".to_string());
+        }
+        let text = String::from_utf8_lossy(slice);
+        let mut out = String::from("--- /dev/null\n+++ b/");
+        out.push_str(clean_rel);
+        out.push('\n');
+        for line in text.lines() {
+            out.push('+');
+            out.push_str(line);
+            out.push('\n');
+        }
+        if truncated {
+            out.push_str("\n... (Preview truncated at 128 KB) ...\n");
+        }
+        return Ok(out);
+    }
+
+    let mut diff = if git_cmd(&root, &["rev-parse", "--verify", "--quiet", "HEAD"]).is_ok() {
+        git_cmd(&root, &["diff", "HEAD", "--", clean_rel]).unwrap_or_default()
+    } else {
+        git_cmd(&root, &["diff", "--", clean_rel]).unwrap_or_default()
+    };
+    if diff.trim().is_empty() {
+        diff = git_cmd(&root, &["diff", "--cached", "--", clean_rel]).unwrap_or_default();
+    }
+    if diff.trim().is_empty() {
+        return Ok("(No textual diff available — binary file or mode change)".to_string());
+    }
+
+    const MAX_DIFF_BYTES: usize = 200 * 1024;
+    if diff.len() > MAX_DIFF_BYTES {
+        let mut end = MAX_DIFF_BYTES;
+        while end > 0 && !diff.is_char_boundary(end) {
+            end -= 1;
+        }
+        let mut clipped = diff[..end].to_string();
+        clipped.push_str("\n\n... (Diff truncated at 200 KB) ...");
+        return Ok(clipped);
+    }
+    Ok(diff)
 }
 
 pub fn fetch_repo(local_path: &str) -> Result<String, String> {
@@ -496,6 +613,61 @@ mod tests {
         git_cmd(&dir,&["add","chosen file"])?;
         commit()?;
         assert_eq!(git_cmd(&dir,&["show","--format=","--name-only","HEAD"])?.trim(),"chosen file");
+        Ok(())
+    }
+
+    #[test]
+    fn commit_log_shows_incoming_remote_commits_after_fetch() -> Result<(), String> {
+        let base = std::env::temp_dir().join(format!("hacktrack-git-sync-{}", uuid::Uuid::new_v4()));
+        fs::create_dir_all(&base).unwrap();
+        let bare = base.join("remote.git");
+        let clone_a = base.join("clone_a");
+        let clone_b = base.join("clone_b");
+
+        git_cmd(&base, &["init", "--bare", "-q", bare.to_str().unwrap()])?;
+        git_cmd(&base, &["clone", "-q", bare.to_str().unwrap(), clone_a.to_str().unwrap()])?;
+        for (key, value) in [
+            ("user.name", "Alice"),
+            ("user.email", "alice@example.invalid"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git_cmd(&clone_a, &["config", key, value])?;
+        }
+        fs::write(clone_a.join("README.md"), "init\n").unwrap();
+        git_cmd(&clone_a, &["add", "README.md"])?;
+        git_cmd(&clone_a, &["commit", "-m", "initial commit"])?;
+        let branch = git_cmd(&clone_a, &["rev-parse", "--abbrev-ref", "HEAD"])?.trim().to_string();
+        git_cmd(&clone_a, &["push", "-u", "origin", &branch])?;
+
+        git_cmd(&base, &["clone", "-q", bare.to_str().unwrap(), clone_b.to_str().unwrap()])?;
+        for (key, value) in [
+            ("user.name", "Bob"),
+            ("user.email", "bob@example.invalid"),
+            ("commit.gpgsign", "false"),
+        ] {
+            git_cmd(&clone_b, &["config", key, value])?;
+        }
+        fs::write(clone_b.join("feature.txt"), "hello world\n").unwrap();
+        git_cmd(&clone_b, &["add", "feature.txt"])?;
+        git_cmd(&clone_b, &["commit", "-m", "remote teammate commit"])?;
+        git_cmd(&clone_b, &["push", "origin", &branch])?;
+
+        let path_a = clone_a.to_str().unwrap();
+        fetch_repo(path_a)?;
+        let st_before = get_repo_status(path_a)?;
+        assert_eq!(st_before.behind, 1);
+
+        let log_before = get_commit_log(path_a, 20)?;
+        assert!(log_before.iter().any(|c| c.subject == "remote teammate commit" && c.is_remote_incoming));
+
+        pull_repo(path_a, false)?;
+        let st_after = get_repo_status(path_a)?;
+        assert_eq!(st_after.behind, 0);
+
+        let log_after = get_commit_log(path_a, 20)?;
+        assert!(log_after.iter().any(|c| c.subject == "remote teammate commit" && !c.is_remote_incoming));
+
+        let _ = fs::remove_dir_all(&base);
         Ok(())
     }
 }

@@ -337,6 +337,7 @@ export interface GitCommitEntry {
   subject: string;
   body: string;
   isLocalUnpushed: boolean;
+  isRemoteIncoming?: boolean;
   filesChanged: number;
   insertions: number;
   deletions: number;

@@ -5,23 +5,30 @@ import {
   ArrowDown,
   ArrowUp,
   Check,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
   Copy,
   DownloadCloud,
+  ExternalLink,
+  FileDiff,
   FolderOpen,
   FolderSearch,
   GitBranch,
   GitCommit,
   RefreshCw,
   RotateCcw,
+  Search,
   UploadCloud,
+  X,
 } from 'lucide-react';
-import type { ApprovedRepo, GitCommitEntry, GitRepoStatus } from '../types';
-import { api } from '../lib/tauri';
+import type { ApprovedRepo, GitCommitEntry, GitFileChange, GitRepoStatus } from '../types';
+import { api, isTauriRuntime } from '../lib/tauri';
 import { formatBytes, formatRelativeTime } from '../lib/gitMatch';
+import { AutoGrowTextarea } from '../components/AutoGrowTextarea';
 import { Modal } from '../components/Modal';
 import { SelectDropdown } from '../components/SelectDropdown';
+import { UserAvatar } from '../components/UserAvatar';
 import type { ContextMenuState } from '../components/ContextMenu';
 
 interface GitHubViewProps {
@@ -34,22 +41,57 @@ interface GitHubViewProps {
   commits: GitCommitEntry[];
   loading: boolean;
   error: string | null;
+  lastSyncAt?: string | null;
   onLocalPathSet: (normalizedUrl: string, path: string) => Promise<void>;
   onRefresh: (doFetch?: boolean) => Promise<void>;
   onToast: (msg: string) => void;
   onOpenContextMenu: (menu: ContextMenuState) => void;
 }
 
-const STATUS_BADGE: Record<string, { label: string; cls: string }> = {
-  M: { label: 'M', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
-  A: { label: 'A', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
-  D: { label: 'D', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
-  R: { label: 'R', cls: 'bg-purple-500/15 text-purple-300 border-purple-500/30' },
-  '?': { label: '?', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
-  U: { label: '!', cls: 'bg-rose-500/20 text-rose-200 border-rose-500/50' },
+type BusyKind =
+  | 'fetch'
+  | 'pull'
+  | 'push'
+  | 'commit'
+  | 'branch'
+  | 'discard'
+  | 'clone'
+  | 'abort'
+  | null;
+
+type CommitFilter = 'all' | 'incoming' | 'local';
+
+const STATUS_BADGE: Record<string, { label: string; title: string; cls: string }> = {
+  M: { label: 'M', title: 'Modified', cls: 'bg-amber-500/15 text-amber-300 border-amber-500/30' },
+  A: { label: 'A', title: 'Added', cls: 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' },
+  D: { label: 'D', title: 'Deleted', cls: 'bg-rose-500/15 text-rose-300 border-rose-500/30' },
+  R: { label: 'R', title: 'Renamed', cls: 'bg-purple-500/15 text-purple-300 border-purple-500/30' },
+  '?': { label: '?', title: 'Untracked', cls: 'bg-sky-500/15 text-sky-300 border-sky-500/30' },
+  U: { label: '!', title: 'Conflict', cls: 'bg-rose-500/20 text-rose-200 border-rose-500/50' },
 };
 
 const LARGE_FILE_BYTES = 10 * 1024 * 1024; // 10 MB warning threshold
+
+function splitPath(fullPath: string): { dir: string; name: string } {
+  const norm = fullPath.replace(/\\/g, '/');
+  const idx = norm.lastIndexOf('/');
+  if (idx === -1) return { dir: '', name: norm };
+  return { dir: norm.slice(0, idx + 1), name: norm.slice(idx + 1) };
+}
+
+function buildGithubCommitUrl(normalizedUrl: string, hash: string): string | null {
+  const clean = normalizedUrl.replace(/^https?:\/\//i, '').replace(/\.git$/i, '').trim();
+  if (!clean || !clean.includes('/')) return null;
+  return `https://${clean}/commit/${encodeURIComponent(hash)}`;
+}
+
+function openExternal(url: string) {
+  if (isTauriRuntime()) {
+    void api.openExternalUrl(url);
+  } else {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
 
 export function GitHubView({
   openProject,
@@ -61,6 +103,7 @@ export function GitHubView({
   commits,
   loading,
   error,
+  lastSyncAt,
   onLocalPathSet,
   onRefresh,
   onToast,
@@ -75,11 +118,24 @@ export function GitHubView({
   const prevScopeRef = useRef<string>(`${localPath ?? ''}::${gitStatus?.branch ?? ''}`);
   const [commitSummary, setCommitSummary] = useState('');
   const [commitBody, setCommitBody] = useState('');
-  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [busyKind, setBusyKind] = useState<BusyKind>(null);
   const [actionError, setActionError] = useState<string | null>(null);
   const [expandedCommit, setExpandedCommit] = useState<string | null>(null);
   const [confirmDiscard, setConfirmDiscard] = useState<string | null>(null);
   const [pullStashModalOpen, setPullStashModalOpen] = useState(false);
+
+  // History search & filters
+  const [commitSearch, setCommitSearch] = useState('');
+  const [commitFilter, setCommitFilter] = useState<CommitFilter>('all');
+
+  // File Diff Modal
+  const [diffModal, setDiffModal] = useState<{
+    filePath: string;
+    status: string;
+    diff: string | null;
+    loading: boolean;
+    error: string | null;
+  } | null>(null);
 
   const activeRepo = useMemo(
     () => repos.find((r) => r.normalizedUrl === selectedRepoUrl) ?? repos[0] ?? null,
@@ -93,6 +149,8 @@ export function GitHubView({
       prevScopeRef.current = scopeKey;
       knownChangePathsRef.current = current;
       setSelectedFiles(current);
+      setCommitFilter('all');
+      setExpandedCommit(null);
       return;
     }
     const known = knownChangePathsRef.current;
@@ -108,6 +166,39 @@ export function GitHubView({
     knownChangePathsRef.current = current;
   }, [gitStatus, localPath]);
 
+  const incomingCount = useMemo(
+    () => commits.filter((c) => c.isRemoteIncoming).length,
+    [commits]
+  );
+  const localUnpushedCount = useMemo(
+    () => commits.filter((c) => c.isLocalUnpushed).length,
+    [commits]
+  );
+
+  // Reset filter to 'all' if the active filter bucket becomes empty (e.g. after pulling/pushing)
+  useEffect(() => {
+    if (commitFilter === 'incoming' && incomingCount === 0 && (gitStatus?.behind ?? 0) === 0) {
+      setCommitFilter('all');
+    } else if (commitFilter === 'local' && localUnpushedCount === 0 && (gitStatus?.ahead ?? 0) === 0) {
+      setCommitFilter('all');
+    }
+  }, [commitFilter, incomingCount, localUnpushedCount, gitStatus?.behind, gitStatus?.ahead]);
+
+  const filteredCommits = useMemo(() => {
+    const q = commitSearch.trim().toLowerCase();
+    return commits.filter((c) => {
+      if (commitFilter === 'incoming' && !c.isRemoteIncoming) return false;
+      if (commitFilter === 'local' && !c.isLocalUnpushed) return false;
+      if (!q) return true;
+      return (
+        c.subject.toLowerCase().includes(q) ||
+        c.authorName.toLowerCase().includes(q) ||
+        c.shortHash.toLowerCase().includes(q) ||
+        c.files.some((f) => f.toLowerCase().includes(q))
+      );
+    });
+  }, [commits, commitFilter, commitSearch]);
+
   const toggleFile = (path: string) => {
     setSelectedFiles((prev) => {
       const next = new Set(prev);
@@ -117,13 +208,39 @@ export function GitHubView({
     });
   };
 
+  const handleOpenDiff = async (file: GitFileChange) => {
+    if (!localPath) return;
+    setDiffModal({
+      filePath: file.path,
+      status: file.status,
+      diff: null,
+      loading: true,
+      error: null,
+    });
+    try {
+      const diff = await api.gitFileDiff(localPath, file.path, file.status === '?');
+      setDiffModal((prev) =>
+        prev && prev.filePath === file.path ? { ...prev, diff, loading: false } : prev
+      );
+    } catch (err) {
+      setDiffModal((prev) =>
+        prev && prev.filePath === file.path
+          ? {
+              ...prev,
+              loading: false,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          : prev
+      );
+    }
+  };
+
   const handleLocateFolder = async () => {
     if (!activeRepo) return;
     setActionError(null);
     try {
       const picked = await open({ directory: true, multiple: false, title: 'Locate Local Git Repository' });
       if (!picked || Array.isArray(picked)) return;
-      // Verify it's a valid git repo
       const status = await api.gitRepoStatus(picked);
       await onLocalPathSet(activeRepo.normalizedUrl, status.localPath);
       onToast('Linked local repository folder');
@@ -142,7 +259,7 @@ export function GitHubView({
         title: 'Choose Folder to Clone Repository Into',
       });
       if (!parentDir || Array.isArray(parentDir)) return;
-      setBusyAction('Cloning repository...');
+      setBusyKind('clone');
       const clonedPath = await api.gitCloneRepo(
         activeRepo.rawUrl || activeRepo.normalizedUrl,
         parentDir,
@@ -153,29 +270,29 @@ export function GitHubView({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
   const handleFetch = async () => {
     if (!localPath) return;
     setActionError(null);
-    setBusyAction('Fetching...');
+    setBusyKind('fetch');
     try {
       await onRefresh(true);
       onToast('Fetched latest from GitHub');
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
   const runPull = async (stashFirst: boolean) => {
-    if (!localPath) return;
+    if (!localPath || !gitStatus || gitStatus.behind === 0) return;
     setPullStashModalOpen(false);
     setActionError(null);
-    setBusyAction(stashFirst ? 'Stashing & pulling...' : 'Pulling...');
+    setBusyKind('pull');
     try {
       const msg = await api.gitPull(localPath, stashFirst);
       await onRefresh(false);
@@ -184,13 +301,13 @@ export function GitHubView({
       setActionError(err instanceof Error ? err.message : String(err));
       await onRefresh(false);
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
   const handlePullClick = () => {
-    if (!localPath) return;
-    if (gitStatus && gitStatus.changes.length > 0) {
+    if (!localPath || !gitStatus || gitStatus.behind === 0) return;
+    if (gitStatus.changes.length > 0) {
       setPullStashModalOpen(true);
       return;
     }
@@ -198,9 +315,9 @@ export function GitHubView({
   };
 
   const handlePushOnly = async () => {
-    if (!localPath) return;
+    if (!localPath || !gitStatus || gitStatus.ahead === 0) return;
     setActionError(null);
-    setBusyAction('Pushing...');
+    setBusyKind('push');
     try {
       const msg = await api.gitPush(localPath);
       await onRefresh(false);
@@ -208,7 +325,7 @@ export function GitHubView({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
@@ -229,7 +346,7 @@ export function GitHubView({
     }
 
     setActionError(null);
-    setBusyAction(push ? 'Committing & pushing...' : 'Committing...');
+    setBusyKind('commit');
     try {
       const msg = await api.gitCommitAndPush(localPath, files, fullMessage, push);
       setSelectedFiles(new Set());
@@ -242,7 +359,7 @@ export function GitHubView({
       setActionError(err instanceof Error ? err.message : String(err));
       await onRefresh(false);
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
@@ -250,7 +367,7 @@ export function GitHubView({
     if (!localPath) return;
     setActionError(null);
     setConfirmDiscard(null);
-    setBusyAction('Discarding...');
+    setBusyKind('discard');
     try {
       await api.gitDiscardFile(localPath, filePath, isUntracked);
       await onRefresh(false);
@@ -258,14 +375,14 @@ export function GitHubView({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
   const handleSwitchBranch = async (branch: string) => {
     if (!localPath || !gitStatus || branch === gitStatus.branch) return;
     setActionError(null);
-    setBusyAction(`Switching to ${branch}...`);
+    setBusyKind('branch');
     try {
       const msg = await api.gitSwitchBranch(localPath, branch);
       await onRefresh(false);
@@ -273,14 +390,14 @@ export function GitHubView({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
   const handleAbortMerge = async () => {
     if (!localPath) return;
     setActionError(null);
-    setBusyAction('Aborting merge...');
+    setBusyKind('abort');
     try {
       const msg = await api.gitAbortMerge(localPath);
       await onRefresh(false);
@@ -288,7 +405,7 @@ export function GitHubView({
     } catch (err) {
       setActionError(err instanceof Error ? err.message : String(err));
     } finally {
-      setBusyAction(null);
+      setBusyKind(null);
     }
   };
 
@@ -302,14 +419,20 @@ export function GitHubView({
             Pull team changes and commit &amp; push directly from HackTrack
           </p>
         </div>
-        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-8 text-center space-y-2">
+        <div className="rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-8 text-center space-y-2.5">
           <GitBranch className="w-8 h-8 text-[#34D399] mx-auto opacity-80" />
           <div className="text-sm font-medium text-white">No GitHub repository linked yet</div>
-          <button onClick={openProject} className="text-emerald-300 underline text-sm">Open Project</button>
           <p className="text-xs text-[#779384] max-w-md mx-auto">
             Add a tracked Git repository in the <strong>Project</strong> tab first, and it will
             appear here for your whole team.
           </p>
+          <button
+            type="button"
+            onClick={openProject}
+            className="mt-1 px-4 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
+          >
+            Open Project Settings
+          </button>
         </div>
       </div>
     );
@@ -361,7 +484,7 @@ export function GitHubView({
           <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
             <button
               type="button"
-              disabled={Boolean(busyAction)}
+              disabled={busyKind !== null}
               onClick={() => void handleLocateFolder()}
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn disabled:opacity-50"
             >
@@ -370,12 +493,12 @@ export function GitHubView({
             </button>
             <button
               type="button"
-              disabled={Boolean(busyAction)}
+              disabled={busyKind !== null}
               onClick={() => void handleCloneRepo()}
               className="flex items-center gap-2 px-4 py-2 rounded-lg bg-[#16251D] hover:bg-[#1F3429] border border-[#284435] text-xs text-[#D4E6DC] font-medium cursor-pointer disabled:opacity-50"
             >
               <DownloadCloud className="w-4 h-4 text-[#34D399]" />
-              {busyAction || 'Clone Project Repo'}
+              {busyKind === 'clone' ? 'Cloning repository...' : 'Clone Project Repo'}
             </button>
           </div>
         </div>
@@ -385,15 +508,19 @@ export function GitHubView({
 
   const allSelected =
     gitStatus.changes.length > 0 && selectedFiles.size === gitStatus.changes.length;
-  const isBusy = Boolean(busyAction) || loading;
+  const isBusy = busyKind !== null;
+  const canPull = gitStatus.behind > 0;
+  const canPush = gitStatus.ahead > 0;
+  const isUpToDate = !canPull && !canPush;
 
   return (
     <div className="h-full min-h-[500px] max-w-[1480px] mx-auto w-full flex flex-col gap-3.5">
-      {/* Top Sync Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
+      {/* Top Sync Header */}
+      <div className="rounded-xl bg-[#0D1612] border border-[#1B2D23] px-4 py-3 flex flex-wrap items-center justify-between gap-3 shrink-0 pixel-surface">
         <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-xl font-semibold tracking-tight text-white">GitHub</h1>
+          <div className="flex flex-wrap items-center gap-2">
+            <h1 className="text-lg font-semibold tracking-tight text-white">GitHub</h1>
+
             {repos.length > 1 ? (
               <SelectDropdown
                 size="sm"
@@ -411,7 +538,7 @@ export function GitHubView({
               </span>
             )}
 
-            {/* Branch switcher */}
+            {/* Branch Switcher */}
             <SelectDropdown
               size="sm"
               disabled={isBusy}
@@ -420,11 +547,34 @@ export function GitHubView({
               onChange={(val) => void handleSwitchBranch(val)}
               icon={<GitBranch className="w-3 h-3 text-[#34D399]" />}
               className="font-mono"
-              menuMinWidth={140}
+              menuMinWidth={150}
             />
+
+            {/* Remote Sync Status Pill */}
+            {isUpToDate ? (
+              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-medium bg-emerald-500/10 border border-emerald-500/25 text-emerald-300">
+                <CheckCircle2 className="w-3 h-3" />
+                Up to date
+              </span>
+            ) : (
+              <div className="inline-flex items-center gap-1.5">
+                {canPull && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold bg-sky-500/15 border border-sky-500/35 text-sky-300">
+                    <ArrowDown className="w-3 h-3" />
+                    {gitStatus.behind} behind
+                  </span>
+                )}
+                {canPush && (
+                  <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10.5px] font-mono font-semibold bg-emerald-500/15 border border-emerald-500/35 text-emerald-300">
+                    <ArrowUp className="w-3 h-3" />
+                    {gitStatus.ahead} ahead
+                  </span>
+                )}
+              </div>
+            )}
           </div>
 
-          <div className="flex items-center gap-2 mt-1 text-[11px] text-[#6E8A7B]">
+          <div className="flex flex-wrap items-center gap-2 mt-1 text-[11px] text-[#6E8A7B]">
             <button
               type="button"
               onClick={() => void api.openFolderInExplorer(gitStatus.localPath)}
@@ -442,6 +592,14 @@ export function GitHubView({
             >
               Change folder
             </button>
+            {lastSyncAt && (
+              <>
+                <span>·</span>
+                <span className="text-[#557162] font-mono">
+                  Checked {formatRelativeTime(lastSyncAt)}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -451,52 +609,79 @@ export function GitHubView({
             type="button"
             disabled={isBusy}
             onClick={() => void handleFetch()}
-            title="Fetch latest from GitHub"
-            className="h-8 flex items-center gap-1.5 px-2.5 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-50 cursor-pointer"
+            title="Check GitHub for new remote commits"
+            className="h-8 flex items-center gap-1.5 px-3 rounded-lg bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-xs text-[#C8DDD2] disabled:opacity-50 cursor-pointer"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isBusy ? 'animate-spin' : ''}`} />
-            {busyAction || 'Fetch'}
+            <RefreshCw className={`w-3.5 h-3.5 ${busyKind === 'fetch' || loading ? 'animate-spin' : ''}`} />
+            {busyKind === 'fetch' ? 'Fetching...' : 'Fetch'}
           </button>
 
           <button
             type="button"
-            disabled={isBusy}
+            disabled={isBusy || !canPull}
             onClick={handlePullClick}
-            className={`h-8 flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-50 transition-colors ${
-              gitStatus.behind > 0
-                ? 'bg-[#10B981] hover:bg-[#059669] text-[#05140C] font-semibold pixel-btn'
-                : 'bg-[#14201A] hover:bg-[#1D2F25] border border-[#243B2F] text-[#C8DDD2]'
+            title={
+              canPull
+                ? `Pull ${gitStatus.behind} incoming commit${gitStatus.behind === 1 ? '' : 's'} from GitHub`
+                : 'Nothing to pull — branch is up to date'
+            }
+            className={`h-8 flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+              canPull
+                ? 'bg-sky-500 hover:bg-sky-400 text-[#04141D] font-semibold cursor-pointer shadow-[0_0_16px_rgba(56,189,248,0.22)]'
+                : 'bg-[#14201A] border border-[#243B2F] text-[#7D998A]'
             }`}
           >
             <ArrowDown className="w-3.5 h-3.5" />
-            Pull{gitStatus.behind > 0 ? ` (${gitStatus.behind})` : ''}
+            {busyKind === 'pull'
+              ? 'Pulling...'
+              : canPull
+                ? `Pull (${gitStatus.behind})`
+                : 'Pull'}
           </button>
 
           <button
             type="button"
-            disabled={isBusy || gitStatus.ahead === 0}
+            disabled={isBusy || !canPush}
             onClick={() => void handlePushOnly()}
-            className={`h-8 flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium cursor-pointer disabled:opacity-40 transition-colors ${
-              gitStatus.ahead > 0
-                ? 'bg-[#10B981] hover:bg-[#059669] text-[#05140C] font-semibold pixel-btn'
-                : 'bg-[#14201A] border border-[#243B2F] text-[#C8DDD2]'
+            title={
+              canPush
+                ? `Push ${gitStatus.ahead} local commit${gitStatus.ahead === 1 ? '' : 's'} to GitHub`
+                : 'No local commits to push'
+            }
+            className={`h-8 flex items-center gap-1.5 px-3 rounded-lg text-xs font-medium disabled:opacity-40 disabled:cursor-not-allowed transition-colors ${
+              canPush
+                ? 'bg-[#10B981] hover:bg-[#059669] text-[#05140C] font-semibold cursor-pointer pixel-btn'
+                : 'bg-[#14201A] border border-[#243B2F] text-[#7D998A]'
             }`}
           >
             <ArrowUp className="w-3.5 h-3.5" />
-            Push{gitStatus.ahead > 0 ? ` (${gitStatus.ahead})` : ''}
+            {busyKind === 'push'
+              ? 'Pushing...'
+              : canPush
+                ? `Push (${gitStatus.ahead})`
+                : 'Push'}
           </button>
         </div>
       </div>
 
       {/* Error / Conflict Banners */}
       {(actionError || error) && (
-        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300 whitespace-pre-wrap">
-          {actionError || error}
+        <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-4 py-2.5 text-xs text-rose-300 flex items-start justify-between gap-3 whitespace-pre-wrap shrink-0">
+          <span>{actionError || error}</span>
+          {actionError && (
+            <button
+              type="button"
+              onClick={() => setActionError(null)}
+              className="text-rose-300/70 hover:text-white cursor-pointer shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       )}
 
       {gitStatus.hasConflicts && (
-        <div className="rounded-xl bg-rose-500/10 border border-rose-500/40 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="rounded-xl bg-rose-500/10 border border-rose-500/40 p-4 flex flex-wrap items-center justify-between gap-3 shrink-0">
           <div className="flex items-start gap-2.5">
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
             <div className="text-xs text-rose-200 space-y-1">
@@ -523,7 +708,7 @@ export function GitHubView({
               onClick={() => void handleAbortMerge()}
               className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-medium text-white cursor-pointer"
             >
-              Abort Merge
+              {busyKind === 'abort' ? 'Aborting...' : 'Abort Merge'}
             </button>
           </div>
         </div>
@@ -531,14 +716,19 @@ export function GitHubView({
 
       {/* Main 2-Column Workspace */}
       <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12 gap-4">
-        {/* Left Column: Local Changes & Commit & Push */}
+        {/* Left Column: Local Changes & Commit Composer */}
         <div className="lg:col-span-5 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 flex flex-col gap-3 h-full min-h-0">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between shrink-0">
             <div className="flex items-center gap-2">
               <h2 className="text-sm font-semibold text-white">Local Changes</h2>
               <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#16251D] text-[#A7F3D0]">
                 {gitStatus.changes.length}
               </span>
+              {gitStatus.changes.length > 0 && (
+                <span className="text-[11px] font-mono text-[#6E8A7B]">
+                  ({selectedFiles.size} selected)
+                </span>
+              )}
             </div>
             {gitStatus.changes.length > 0 && (
               <button
@@ -556,14 +746,27 @@ export function GitHubView({
           </div>
 
           {gitStatus.changes.length === 0 ? (
-            <div className="rounded-lg bg-[#0A100D] border border-[#18271F] py-8 px-4 text-center space-y-1.5">
-              <Check className="w-5 h-5 text-emerald-400 mx-auto" />
-              <div className="text-xs font-medium text-white">Working tree is clean</div>
-              <div className="text-[11px] text-[#668273]">
-                {gitStatus.ahead > 0
-                  ? `${gitStatus.ahead} local commit${gitStatus.ahead === 1 ? '' : 's'} ready to push`
-                  : 'Edit files in Godot or Blender and they will show up here.'}
+            <div className="flex-1 rounded-lg bg-[#0A100D] border border-[#18271F] p-6 flex flex-col items-center justify-center text-center space-y-2">
+              <div className="w-9 h-9 rounded-full bg-emerald-500/10 border border-emerald-500/25 flex items-center justify-center">
+                <Check className="w-4 h-4 text-emerald-400" />
               </div>
+              <div className="text-xs font-medium text-white">Working tree is clean</div>
+              <div className="text-[11px] text-[#668273] max-w-[260px]">
+                {canPush
+                  ? `${gitStatus.ahead} local commit${gitStatus.ahead === 1 ? '' : 's'} ready to push to GitHub.`
+                  : 'Edit files in Godot, Blender, or your editor and changes appear here live.'}
+              </div>
+              {canPush && (
+                <button
+                  type="button"
+                  disabled={isBusy}
+                  onClick={() => void handlePushOnly()}
+                  className="mt-1 px-3 py-1.5 rounded-lg bg-[#10B981] hover:bg-[#059669] text-[#05140C] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer pixel-btn"
+                >
+                  <ArrowUp className="w-3.5 h-3.5" />
+                  Push {gitStatus.ahead} Commit{gitStatus.ahead === 1 ? '' : 's'}
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-1 flex-1 min-h-0 overflow-y-auto pr-0.5">
@@ -572,6 +775,7 @@ export function GitHubView({
                 const badge = STATUS_BADGE[file.status] ?? STATUS_BADGE.M;
                 const isLarge = file.sizeBytes >= LARGE_FILE_BYTES;
                 const isConfirming = confirmDiscard === file.path;
+                const { dir, name } = splitPath(file.path);
 
                 return (
                   <div
@@ -582,8 +786,14 @@ export function GitHubView({
                       onOpenContextMenu({
                         x: e.clientX,
                         y: e.clientY,
-                        title: file.path.split('/').pop() || file.path,
+                        title: name,
                         items: [
+                          {
+                            id: 'view-diff',
+                            label: 'View Diff',
+                            icon: <FileDiff className="w-3.5 h-3.5" />,
+                            onSelect: () => void handleOpenDiff(file),
+                          },
                           {
                             id: 'toggle',
                             label: checked ? 'Uncheck File' : 'Check File',
@@ -594,6 +804,7 @@ export function GitHubView({
                             id: 'copy-path',
                             label: 'Copy File Path',
                             icon: <Copy className="w-3.5 h-3.5" />,
+                            dividerBefore: true,
                             onSelect: () => {
                               void navigator.clipboard.writeText(file.path);
                               onToast('Copied file path');
@@ -633,25 +844,38 @@ export function GitHubView({
                         <Check className="w-2.5 h-2.5 stroke-[3]" />
                       </span>
                       <span
+                        title={badge.title}
                         className={`w-4 h-4 rounded text-[10px] font-mono font-bold border flex items-center justify-center shrink-0 ${badge.cls}`}
                       >
                         {badge.label}
                       </span>
-                      <span className="text-xs font-mono text-[#D4E6DC] truncate" title={file.path}>
-                        {file.path}
+                      <span className="text-xs font-mono truncate" title={file.path}>
+                        {dir && <span className="text-[#698576]">{dir}</span>}
+                        <span className="text-[#E6F4EC] font-medium">{name}</span>
                       </span>
                     </button>
 
-                    <div className="flex items-center gap-1.5 shrink-0">
+                    <div className="flex items-center gap-1 shrink-0">
                       {file.sizeBytes > 0 && (
                         <span
-                          className={`text-[10px] font-mono ${
+                          className={`text-[10px] font-mono mr-0.5 ${
                             isLarge ? 'text-amber-300 font-semibold' : 'text-[#5D796A]'
                           }`}
                           title={isLarge ? 'Large file (>10 MB)' : undefined}
                         >
                           {formatBytes(file.sizeBytes)}
                         </span>
+                      )}
+
+                      {!isConfirming && (
+                        <button
+                          type="button"
+                          onClick={() => void handleOpenDiff(file)}
+                          title="Inspect file diff"
+                          className="opacity-0 group-hover:opacity-100 p-1 rounded hover:bg-[#192D23] text-[#6E8A7B] hover:text-[#6EE7B7] transition-opacity cursor-pointer"
+                        >
+                          <FileDiff className="w-3.5 h-3.5" />
+                        </button>
                       )}
 
                       {isConfirming ? (
@@ -688,12 +912,8 @@ export function GitHubView({
             </div>
           )}
 
-          {/* Commit Form */}
-          {selectedFiles.size > 0 && <details className="text-xs text-emerald-200 p-2" open>
-            <summary>Commit preview · {selectedFiles.size} selected</summary>
-            <ul className="max-h-24 overflow-auto break-all">{[...selectedFiles].map(path => <li key={path}>{path}</li>)}</ul>
-          </details>}
-          <div className="space-y-2.5 pt-2 border-t border-[#1B2C22]">
+          {/* Pinned Commit Composer */}
+          <div className="space-y-2 pt-2.5 border-t border-[#1B2C22] shrink-0">
             <input
               type="text"
               value={commitSummary}
@@ -704,15 +924,15 @@ export function GitHubView({
                   void handleCommit(true);
                 }
               }}
-              placeholder="Commit summary (e.g. Update player controller)"
+              placeholder="Commit summary (Ctrl+Enter to commit & push)"
               className="w-full h-8 rounded-lg ht-input px-3 text-xs text-white placeholder-[#567062]"
             />
-            <textarea
-              rows={2}
+            <AutoGrowTextarea
+              maxHeight={96}
               value={commitBody}
               onChange={(e) => setCommitBody(e.target.value)}
               placeholder="Optional description..."
-              className="w-full rounded-lg ht-input px-3 py-2 text-xs text-white placeholder-[#567062] resize-none"
+              className="w-full min-h-[34px] rounded-lg ht-input px-3 pr-9 py-1.5 text-xs text-white placeholder-[#567062] leading-snug"
             />
             <div className="flex items-center gap-2">
               <button
@@ -722,7 +942,9 @@ export function GitHubView({
                 className="flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] disabled:opacity-40 text-[#05140C] text-xs font-semibold cursor-pointer pixel-btn"
               >
                 <UploadCloud className="w-4 h-4" />
-                Commit &amp; Push ({selectedFiles.size})
+                {busyKind === 'commit'
+                  ? 'Committing...'
+                  : `Commit & Push (${selectedFiles.size})`}
               </button>
               <button
                 type="button"
@@ -737,28 +959,111 @@ export function GitHubView({
           </div>
         </div>
 
-        {/* Right Column: Team Commit Feed */}
+        {/* Right Column: Live Commit History */}
         <div className="lg:col-span-7 rounded-xl bg-[#101814] border border-[#1F3228] pixel-surface p-3.5 flex flex-col gap-2.5 h-full min-h-0">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2 shrink-0">
             <div className="flex items-center gap-2">
               <GitCommit className="w-4 h-4 text-[#34D399]" />
               <h2 className="text-sm font-semibold text-white">Commit History</h2>
+              <span className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#16251D] text-[#A7F3D0]">
+                {filteredCommits.length}
+              </span>
             </div>
-            <span className="text-[11px] text-[#6E8A7B]">
-              {commits.length} recent commits
-            </span>
+
+            <div className="flex items-center gap-2 flex-wrap">
+              {(incomingCount > 0 || localUnpushedCount > 0) && (
+                <div className="h-7 flex items-center rounded-md bg-[#0A110E] border border-[#1B2D23] p-0.5 text-[11px]">
+                  <button
+                    type="button"
+                    onClick={() => setCommitFilter('all')}
+                    className={`h-6 px-2 rounded cursor-pointer transition-colors ${
+                      commitFilter === 'all'
+                        ? 'bg-[#172A21] text-white font-medium'
+                        : 'text-[#779384] hover:text-white'
+                    }`}
+                  >
+                    All
+                  </button>
+                  {incomingCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCommitFilter('incoming')}
+                      className={`h-6 px-2 rounded cursor-pointer transition-colors ${
+                        commitFilter === 'incoming'
+                          ? 'bg-sky-500/20 text-sky-300 font-medium'
+                          : 'text-[#779384] hover:text-sky-200'
+                      }`}
+                    >
+                      Incoming ({incomingCount})
+                    </button>
+                  )}
+                  {localUnpushedCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setCommitFilter('local')}
+                      className={`h-6 px-2 rounded cursor-pointer transition-colors ${
+                        commitFilter === 'local'
+                          ? 'bg-emerald-500/20 text-emerald-300 font-medium'
+                          : 'text-[#779384] hover:text-emerald-200'
+                      }`}
+                    >
+                      Unpushed ({localUnpushedCount})
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <div className="relative">
+                <Search className="w-3.5 h-3.5 text-[#5D796A] absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <input
+                  type="text"
+                  value={commitSearch}
+                  onChange={(e) => setCommitSearch(e.target.value)}
+                  placeholder="Search commits..."
+                  className="h-7 pl-8 pr-2.5 rounded-md ht-input text-[11px] text-white placeholder-[#547061] w-44"
+                />
+              </div>
+            </div>
           </div>
 
-          {commits.length === 0 ? (
-            <div className="text-xs text-[#607C6D] py-8 text-center">No commits yet.</div>
+          {gitStatus.behind > 0 && (
+            <div className="rounded-lg bg-sky-500/10 border border-sky-500/30 px-3 py-2 flex items-center justify-between gap-3 shrink-0">
+              <div className="flex items-center gap-2 text-xs text-sky-200">
+                <ArrowDown className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+                <span>
+                  <strong className="text-white">{gitStatus.behind}</strong> new commit
+                  {gitStatus.behind === 1 ? '' : 's'} on{' '}
+                  <span className="font-mono text-sky-300">origin/{gitStatus.branch}</span> ready to pull
+                </span>
+              </div>
+              <button
+                type="button"
+                disabled={isBusy}
+                onClick={handlePullClick}
+                className="h-6 px-2.5 rounded bg-sky-500 hover:bg-sky-400 text-[#04141D] text-[11px] font-semibold cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                {busyKind === 'pull' ? 'Pulling...' : 'Pull Now'}
+              </button>
+            </div>
+          )}
+
+          {filteredCommits.length === 0 ? (
+            <div className="flex-1 flex flex-col items-center justify-center text-xs text-[#607C6D] py-8 text-center">
+              {commits.length === 0 ? 'No commits recorded on this branch yet.' : 'No commits match your filter.'}
+            </div>
           ) : (
             <div className="space-y-1.5 flex-1 min-h-0 overflow-y-auto pr-0.5">
-              {commits.map((c) => {
+              {filteredCommits.map((c) => {
                 const isExpanded = expandedCommit === c.hash;
+                const commitUrl = buildGithubCommitUrl(activeRepo.normalizedUrl, c.hash);
                 return (
                   <div
                     key={c.hash}
-                    className="rounded-lg bg-[#0A100D] border border-[#1B2C22] overflow-hidden"
+                    className={`rounded-lg border overflow-hidden transition-colors ${
+                      c.isRemoteIncoming
+                        ? 'bg-[#091319] border-sky-500/25'
+                        : 'bg-[#0A100D] border-[#1B2C22]'
+                    }`}
                   >
                     <button
                       type="button"
@@ -786,12 +1091,23 @@ export function GitHubView({
                                 onToast(`Copied ${c.shortHash}`);
                               },
                             },
+                            ...(commitUrl && !c.isLocalUnpushed
+                              ? [
+                                  {
+                                    id: 'open-gh',
+                                    label: 'Open on GitHub',
+                                    icon: <ExternalLink className="w-3.5 h-3.5" />,
+                                    dividerBefore: true,
+                                    onSelect: () => openExternal(commitUrl),
+                                  },
+                                ]
+                              : []),
                           ],
                         });
                       }}
-                      className="w-full text-left px-3 py-2 hover:bg-[#0F1813] transition-colors cursor-pointer flex items-start justify-between gap-3"
+                      className="w-full text-left px-3 py-2.5 hover:bg-[#0F1813]/80 transition-colors cursor-pointer flex items-start justify-between gap-3"
                     >
-                      <div className="flex items-start gap-2 min-w-0">
+                      <div className="flex items-start gap-2.5 min-w-0 flex-1">
                         <span className="mt-0.5 text-[#5D796A] shrink-0">
                           {isExpanded ? (
                             <ChevronDown className="w-3.5 h-3.5" />
@@ -799,19 +1115,25 @@ export function GitHubView({
                             <ChevronRight className="w-3.5 h-3.5" />
                           )}
                         </span>
-                        <div className="min-w-0">
+                        <UserAvatar name={c.authorName} size="xs" className="mt-0.5" />
+                        <div className="min-w-0 flex-1">
                           <div className="flex items-center gap-2 flex-wrap">
+                            {c.isRemoteIncoming && (
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-semibold bg-sky-500/15 text-sky-300 border border-sky-500/35 shrink-0">
+                                INCOMING
+                              </span>
+                            )}
                             {c.isLocalUnpushed && (
-                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+                              <span className="px-1.5 py-0.2 rounded text-[9px] font-mono font-semibold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 shrink-0">
                                 LOCAL
                               </span>
                             )}
-                            <span className="text-xs font-medium text-white truncate">
+                            <span className="text-xs font-medium text-white break-words">
                               {c.subject}
                             </span>
                           </div>
-                          <div className="flex items-center gap-2 mt-1 text-[11px] text-[#6E8A7B]">
-                            <span className="text-[#9AB5A6]">{c.authorName}</span>
+                          <div className="flex items-center flex-wrap gap-x-2 gap-y-0.5 mt-1 text-[11px] text-[#6E8A7B]">
+                            <span className="text-[#A8C3B5]">{c.authorName}</span>
                             <span>·</span>
                             <span>{formatRelativeTime(c.dateIso)}</span>
                             <span>·</span>
@@ -822,25 +1144,66 @@ export function GitHubView({
                         </div>
                       </div>
 
-                      <div className="text-right shrink-0 font-mono text-[11px] text-[#7E998B]">
-                        {c.filesChanged} {c.filesChanged === 1 ? 'file' : 'files'}
+                      <div className="text-right shrink-0 font-mono text-[10.5px] space-y-0.5">
+                        <div className="text-[#8CA89A]">
+                          {c.filesChanged} {c.filesChanged === 1 ? 'file' : 'files'}
+                        </div>
+                        {(c.insertions > 0 || c.deletions > 0) && (
+                          <div className="flex items-center justify-end gap-1.5 text-[10px]">
+                            {c.insertions > 0 && (
+                              <span className="text-emerald-400">+{c.insertions}</span>
+                            )}
+                            {c.deletions > 0 && (
+                              <span className="text-rose-400">-{c.deletions}</span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </button>
 
                     {isExpanded && (
-                      <div className="px-8 pb-3 pt-1 border-t border-[#16251C] space-y-2 bg-[#080D0A]">
+                      <div className="px-4 sm:px-9 pb-3 pt-2 border-t border-[#16251C] space-y-2.5 bg-[#080D0A]">
                         {c.body && (
-                          <p className="text-xs text-[#9BB5A7] whitespace-pre-wrap">{c.body}</p>
+                          <p className="text-xs text-[#A9C2B5] whitespace-pre-wrap leading-relaxed">
+                            {c.body}
+                          </p>
                         )}
                         {c.files.length > 0 && (
-                          <div className="space-y-0.5">
-                            {c.files.map((f) => (
-                              <div key={f} className="text-[11px] font-mono text-[#7C9889] truncate">
-                                {f}
-                              </div>
-                            ))}
+                          <div className="space-y-0.5 rounded-md bg-[#060A08] border border-[#15231B] p-2 max-h-44 overflow-y-auto">
+                            {c.files.map((f) => {
+                              const { dir, name } = splitPath(f);
+                              return (
+                                <div key={f} className="text-[11px] font-mono truncate">
+                                  {dir && <span className="text-[#5C7869]">{dir}</span>}
+                                  <span className="text-[#C8E0D3]">{name}</span>
+                                </div>
+                              );
+                            })}
                           </div>
                         )}
+                        <div className="flex items-center gap-2 pt-0.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void navigator.clipboard.writeText(c.shortHash);
+                              onToast(`Copied ${c.shortHash}`);
+                            }}
+                            className="h-6 px-2 rounded bg-[#121F18] hover:bg-[#192B22] border border-[#223B2D] text-[10.5px] font-mono text-[#A8C4B5] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Copy className="w-3 h-3" />
+                            Copy {c.shortHash}
+                          </button>
+                          {commitUrl && !c.isLocalUnpushed && (
+                            <button
+                              type="button"
+                              onClick={() => openExternal(commitUrl)}
+                              className="h-6 px-2 rounded bg-[#121F18] hover:bg-[#192B22] border border-[#223B2D] text-[10.5px] text-[#A8C4B5] hover:text-white inline-flex items-center gap-1 cursor-pointer"
+                            >
+                              <ExternalLink className="w-3 h-3" />
+                              Open on GitHub
+                            </button>
+                          )}
+                        </div>
                       </div>
                     )}
                   </div>
@@ -850,6 +1213,48 @@ export function GitHubView({
           )}
         </div>
       </div>
+
+      {/* File Diff Preview Modal */}
+      <Modal
+        open={Boolean(diffModal)}
+        title={diffModal ? `Diff · ${diffModal.filePath}` : 'Diff'}
+        onClose={() => setDiffModal(null)}
+        maxWidthClass="max-w-3xl"
+      >
+        {diffModal && (
+          <div className="space-y-3">
+            {diffModal.loading ? (
+              <div className="py-10 text-center text-xs font-mono text-[#779384]">
+                Loading diff...
+              </div>
+            ) : diffModal.error ? (
+              <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 p-3 text-xs text-rose-300">
+                {diffModal.error}
+              </div>
+            ) : (
+              <div className="rounded-lg bg-[#070B09] border border-[#1B2C22] max-h-[65vh] overflow-auto font-mono text-[11px] leading-relaxed p-2">
+                {(diffModal.diff ?? '').split('\n').map((line, idx) => {
+                  let cls = 'text-[#B5CEC1]';
+                  if (line.startsWith('+++') || line.startsWith('---') || line.startsWith('diff ') || line.startsWith('index ')) {
+                    cls = 'text-[#648273]';
+                  } else if (line.startsWith('@@')) {
+                    cls = 'text-sky-300 bg-sky-500/10';
+                  } else if (line.startsWith('+')) {
+                    cls = 'text-emerald-300 bg-emerald-500/10';
+                  } else if (line.startsWith('-')) {
+                    cls = 'text-rose-300 bg-rose-500/10';
+                  }
+                  return (
+                    <div key={idx} className={`px-2 whitespace-pre-wrap break-all ${cls}`}>
+                      {line || ' '}
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       {/* Pull with Uncommitted Changes Safety Modal */}
       <Modal
