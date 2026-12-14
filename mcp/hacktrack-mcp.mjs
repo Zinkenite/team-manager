@@ -715,7 +715,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.24' },
+          serverInfo: { name: 'hacktrack', version: '0.10.25' },
         },
       });
     } else if (method === 'ping') {

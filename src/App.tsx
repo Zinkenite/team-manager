@@ -294,6 +294,19 @@ export function App() {
     []
   );
 
+  const clearBugNotifications = useCallback((bugId: string) => {
+    setUnreadBugCommentIds((prev) => {
+      if (!prev.has(bugId)) return prev;
+      const next = new Set(prev);
+      next.delete(bugId);
+      return next;
+    });
+    setNotifications((prev) => {
+      if (!prev.some((n) => n.kind === 'bug' && n.itemId === bugId && !n.read)) return prev;
+      return prev.map((n) => (n.kind === 'bug' && n.itemId === bugId ? { ...n, read: true } : n));
+    });
+  }, []);
+
   // Clear section unread badges whenever user opens Chat, To-Do, or Feedback
   useEffect(() => {
     if (section === 'chat') {
@@ -1095,35 +1108,41 @@ export function App() {
               ) {
                 const prevBug = bugsRef.current.find((b) => b.id === rowId);
                 const nextBug = toBugReport(row);
-                const prevIds = new Set(
-                  (prevBug?.comments ?? []).filter((c) => !c.isAttachment).map((c) => c.id)
-                );
-                const myClean = myName.trim().toLowerCase();
-                const newComments = nextBug.comments.filter(
-                  (c) =>
-                    !c.isAttachment &&
-                    !prevIds.has(c.id) &&
-                    (!myClean || c.author.trim().toLowerCase() !== myClean)
-                );
-                if (newComments.length > 0) {
-                  if (!(sectionRef.current === 'bugs' && activeBugIdRef.current === rowId)) {
-                    setUnreadBugCommentIds((prev) => {
-                      if (prev.has(rowId)) return prev;
-                      const next = new Set(prev);
-                      next.add(rowId);
-                      return next;
-                    });
+                if (nextBug.status === 'fixed' || nextBug.status === 'closed') {
+                  if (typeof clearBugNotifications !== 'undefined') {
+                    clearBugNotifications(rowId);
                   }
-                  const latest = newComments[newComments.length - 1];
-                  const preview =
-                    latest.body?.trim() || (latest.imageUrl ? '[Screenshot]' : 'New comment');
-                  dispatchNotification(
-                    `${latest.author} commented on a bug`,
-                    `${nextBug.title}: ${preview}`,
-                    'bug',
-                    'bugs',
-                    rowId
+                } else {
+                  const prevIds = new Set(
+                    (prevBug?.comments ?? []).filter((c) => !c.isAttachment).map((c) => c.id)
                   );
+                  const myClean = myName.trim().toLowerCase();
+                  const newComments = nextBug.comments.filter(
+                    (c) =>
+                      !c.isAttachment &&
+                      !prevIds.has(c.id) &&
+                      (!myClean || c.author.trim().toLowerCase() !== myClean)
+                  );
+                  if (newComments.length > 0) {
+                    if (!(sectionRef.current === 'bugs' && activeBugIdRef.current === rowId)) {
+                      setUnreadBugCommentIds((prev) => {
+                        if (prev.has(rowId)) return prev;
+                        const next = new Set(prev);
+                        next.add(rowId);
+                        return next;
+                      });
+                    }
+                    const latest = newComments[newComments.length - 1];
+                    const preview =
+                      latest.body?.trim() || (latest.imageUrl ? '[Screenshot]' : 'New comment');
+                    dispatchNotification(
+                      `${latest.author} commented on a bug`,
+                      `${nextBug.title}: ${preview}`,
+                      'bug',
+                      'bugs',
+                      rowId
+                    );
+                  }
                 }
               }
             const source = payload.eventType === 'DELETE' ? payload.old : payload.new;
@@ -1424,6 +1443,9 @@ export function App() {
       createdAt: bug.createdAt || new Date().toISOString(),
     };
     markLocalMutation(saved.id);
+    if (saved.status === 'fixed' || saved.status === 'closed') {
+      clearBugNotifications(saved.id);
+    }
     setBugs((prev) => {
       const exists = prev.some((b) => b.id === saved.id);
       return exists ? prev.map((b) => (b.id === saved.id ? saved : b)) : [saved, ...prev];
@@ -1437,6 +1459,7 @@ export function App() {
 
   const removeBug = async (id: string) => {
     markLocalMutation(id);
+    clearBugNotifications(id);
     setBugs((prev) => prev.filter((b) => b.id !== id));
     if (isTeamCloudActive) {
       outbox.enqueue({ table: 'bugs', remove: id });
@@ -2017,14 +2040,47 @@ export function App() {
 
   const isReadyWorkspace = Boolean(settings.userId && settings.teamId);
 
-  const markBugRead = useCallback((bugId: string) => {
+  const markBugRead = useCallback(
+    (bugId: string) => {
+      clearBugNotifications(bugId);
+    },
+    [clearBugNotifications]
+  );
+
+  // Ensure any fixed/closed/deleted bugs never retain unread comment badges or unread bug notifications
+  useEffect(() => {
+    if (bugs.length === 0) return;
+    const existingIds = new Set(bugs.map((b) => b.id));
+    const resolvedIds = new Set(
+      bugs.filter((b) => b.status === 'fixed' || b.status === 'closed').map((b) => b.id)
+    );
     setUnreadBugCommentIds((prev) => {
-      if (!prev.has(bugId)) return prev;
-      const next = new Set(prev);
-      next.delete(bugId);
-      return next;
+      let changed = false;
+      const next = new Set<string>();
+      for (const id of prev) {
+        if (existingIds.has(id) && !resolvedIds.has(id)) {
+          next.add(id);
+        } else {
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
     });
-  }, []);
+    if (resolvedIds.size > 0) {
+      setNotifications((prev) => {
+        if (
+          !prev.some(
+            (n) => n.kind === 'bug' && n.itemId && resolvedIds.has(n.itemId) && !n.read
+          )
+        ) {
+          return prev;
+        }
+        return prev.map((n) =>
+          n.kind === 'bug' && n.itemId && resolvedIds.has(n.itemId) ? { ...n, read: true } : n
+        );
+      });
+    }
+  }, [bugs]);
 
   const handleSelectedBugChange = useCallback((bugId: string | null) => {
     activeBugIdRef.current = bugId;
