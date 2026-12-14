@@ -300,6 +300,8 @@ pub struct StudioTask {
     pub file_paths: Vec<TaskFilePath>,
     #[serde(default)]
     pub comments: Vec<BugComment>,
+    #[serde(default)]
+    pub ai_ignore: bool,
     pub github_pr_url: String,
     pub created_at: String,
 }
@@ -333,6 +335,8 @@ pub struct BugReport {
     pub assignee: String,
     pub reporter: String,
     pub comments: Vec<BugComment>,
+    #[serde(default)]
+    pub ai_ignore: bool,
     pub created_at: String,
 }
 

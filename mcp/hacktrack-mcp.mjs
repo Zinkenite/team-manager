@@ -165,13 +165,14 @@ const TOOLS = [
   {
     name: 'list_tasks',
     description:
-      'List all boards and tasks in the active HackTrack workspace, including linked local file_paths (with labels & notes) and attachments, with optional status, assignee, or priority filters.',
+      'List all boards and tasks in the active HackTrack workspace, including linked local file_paths (with labels & notes), comments, and attachments. Excludes tasks marked ai_ignore unless include_ignored is true.',
     inputSchema: {
       type: 'object',
       properties: {
         status: { type: 'string', description: 'Optional column/status id filter (e.g. todo, in_progress, done)' },
         assignee: { type: 'string', description: 'Optional assignee name filter' },
         priority: { type: 'string', description: 'Optional priority filter (urgent, high, medium, low)' },
+        include_ignored: { type: 'boolean', description: 'Set true to include tasks marked AI Ignore (excluded by default)' },
       },
     },
   },
@@ -193,12 +194,13 @@ const TOOLS = [
           description: 'Optional array of linked file/folder paths ({ path, kind: "file"|"folder", label, notes })',
           items: { type: 'object' },
         },
+        ai_ignore: { type: 'boolean', description: 'Optional flag marking this task to be ignored by AI tools' },
       },
     },
   },
   {
     name: 'update_task',
-    description: 'Update an existing HackTrack task (status, priority, title, description, assignee, file_paths).',
+    description: 'Update an existing HackTrack task (status, priority, title, description, assignee, file_paths, ai_ignore).',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -214,18 +216,20 @@ const TOOLS = [
           description: 'Replace linked file/folder paths ({ id, path, kind: "file"|"folder", label, notes })',
           items: { type: 'object' },
         },
+        ai_ignore: { type: 'boolean', description: 'Toggle whether AI tools should ignore this task' },
       },
     },
   },
   {
     name: 'list_bugs',
     description:
-      'List bug reports in the active HackTrack workspace, including parsed screenshot/audio attachments from descriptions and comments.',
+      'List bug reports in the active HackTrack workspace, including parsed screenshot/audio attachments from descriptions and comments. Excludes bugs marked ai_ignore unless include_ignored is true.',
     inputSchema: {
       type: 'object',
       properties: {
         status: { type: 'string', description: 'Optional bug status filter (open, in_progress, fixed, closed)' },
         severity: { type: 'string', description: 'Optional severity filter (critical, high, medium, low)' },
+        include_ignored: { type: 'boolean', description: 'Set true to include bugs marked AI Ignore (excluded by default)' },
       },
     },
   },
@@ -240,12 +244,13 @@ const TOOLS = [
         description: { type: 'string' },
         severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
         assignee: { type: 'string', description: 'Teammate display name or All' },
+        ai_ignore: { type: 'boolean', description: 'Optional flag marking this bug to be ignored by AI tools' },
       },
     },
   },
   {
     name: 'update_bug',
-    description: 'Update an existing HackTrack bug report (status, severity, title, description, assignee).',
+    description: 'Update an existing HackTrack bug report (status, severity, title, description, assignee, ai_ignore).',
     inputSchema: {
       type: 'object',
       required: ['id'],
@@ -256,6 +261,7 @@ const TOOLS = [
         status: { type: 'string', enum: ['open', 'in_progress', 'fixed', 'closed'] },
         severity: { type: 'string', enum: ['critical', 'high', 'medium', 'low'] },
         assignee: { type: 'string' },
+        ai_ignore: { type: 'boolean', description: 'Toggle whether AI tools should ignore this bug' },
       },
     },
   },
@@ -376,6 +382,7 @@ async function handleToolCall(name, args = {}) {
         ),
       ]);
       let tasks = tasksRes.data || [];
+      if (args.include_ignored !== true) tasks = tasks.filter((t) => !t.ai_ignore);
       if (args.status) tasks = tasks.filter((t) => String(t.status).toLowerCase() === String(args.status).toLowerCase());
       if (args.assignee) tasks = tasks.filter((t) => String(t.assignee_name).toLowerCase().includes(String(args.assignee).toLowerCase()));
       if (args.priority) tasks = tasks.filter((t) => String(t.priority).toLowerCase() === String(args.priority).toLowerCase());
@@ -418,6 +425,7 @@ async function handleToolCall(name, args = {}) {
         attachments: [],
         file_paths: normalizeFilePaths(args.file_paths),
         comments: [],
+        ai_ignore: Boolean(args.ai_ignore),
         github_pr_url: '',
         created_by: cfg.userId,
         updated_at: new Date().toISOString(),
@@ -437,6 +445,7 @@ async function handleToolCall(name, args = {}) {
       if (args.status !== undefined) patch.status = String(args.status);
       if (args.priority !== undefined) patch.priority = String(args.priority);
       if (args.assignee !== undefined) patch.assignee_name = String(args.assignee);
+      if (args.ai_ignore !== undefined) patch.ai_ignore = Boolean(args.ai_ignore);
       if (args.file_paths !== undefined && Array.isArray(args.file_paths)) {
         patch.file_paths = args.file_paths
           .filter((x) => x && typeof x.path === 'string' && x.path.trim())
@@ -462,6 +471,7 @@ async function handleToolCall(name, args = {}) {
         `/rest/v1/bugs?team_id=eq.${encodeURIComponent(cfg.teamId)}&order=created_at.desc`
       );
       let bugs = bugsRes.data || [];
+      if (args.include_ignored !== true) bugs = bugs.filter((b) => !b.ai_ignore);
       if (args.status) bugs = bugs.filter((b) => String(b.status).toLowerCase() === String(args.status).toLowerCase());
       if (args.severity) bugs = bugs.filter((b) => String(b.severity).toLowerCase() === String(args.severity).toLowerCase());
       return bugs.map((b) => {
@@ -493,6 +503,7 @@ async function handleToolCall(name, args = {}) {
         assignee_name: String(args.assignee || 'All'),
         reporter_name: cfg.userDisplayName,
         comments_json: [],
+        ai_ignore: Boolean(args.ai_ignore),
         created_by: cfg.userId,
         updated_at: new Date().toISOString(),
       };
@@ -514,6 +525,7 @@ async function handleToolCall(name, args = {}) {
       if (args.status !== undefined) patch.status = String(args.status);
       if (args.severity !== undefined) patch.severity = String(args.severity);
       if (args.assignee !== undefined) patch.assignee_name = String(args.assignee);
+      if (args.ai_ignore !== undefined) patch.ai_ignore = Boolean(args.ai_ignore);
       const res = await supabaseJson(`/rest/v1/bugs?id=eq.${encodeURIComponent(args.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
@@ -616,6 +628,7 @@ async function handleToolCall(name, args = {}) {
         }
       }
       for (const t of tasksRes.data || []) {
+        if (t.ai_ignore) continue;
         const taskAtts = Array.isArray(t.attachments) ? t.attachments : [];
         for (const att of taskAtts) {
           const kind = att?.kind === 'audio' ? 'audio' : att?.kind === 'file' ? 'file' : 'image';
@@ -633,6 +646,7 @@ async function handleToolCall(name, args = {}) {
         }
       }
       for (const b of bugsRes.data || []) {
+        if (b.ai_ignore) continue;
         const bugAtts = [
           ...parseAttachmentsFromText(b.description || b.repro_steps || ''),
           ...(Array.isArray(b.comments_json) ? b.comments_json : []).flatMap((c) => {
@@ -715,7 +729,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.25' },
+          serverInfo: { name: 'hacktrack', version: '0.10.26' },
         },
       });
     } else if (method === 'ping') {

@@ -142,6 +142,7 @@ impl Database {
                 attachments_json TEXT NOT NULL DEFAULT '[]',
                 file_paths_json TEXT NOT NULL DEFAULT '[]',
                 comments_json TEXT NOT NULL DEFAULT '[]',
+                ai_ignore INTEGER NOT NULL DEFAULT 0,
                 github_pr_url TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             );
@@ -158,6 +159,7 @@ impl Database {
                 assignee TEXT NOT NULL DEFAULT 'Unassigned',
                 reporter TEXT NOT NULL DEFAULT 'Team Member',
                 comments_json TEXT NOT NULL DEFAULT '[]',
+                ai_ignore INTEGER NOT NULL DEFAULT 0,
                 created_at TEXT NOT NULL
             );
 
@@ -275,7 +277,15 @@ impl Database {
             [],
         );
         let _ = conn.execute(
+            "ALTER TABLE studio_tasks ADD COLUMN ai_ignore INTEGER NOT NULL DEFAULT 0",
+            [],
+        );
+        let _ = conn.execute(
             "ALTER TABLE studio_bugs ADD COLUMN description TEXT NOT NULL DEFAULT ''",
+            [],
+        );
+        let _ = conn.execute(
+            "ALTER TABLE studio_bugs ADD COLUMN ai_ignore INTEGER NOT NULL DEFAULT 0",
             [],
         );
         let _ = conn.execute(
@@ -1244,7 +1254,7 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, board_id, project_id, milestone_id, title, description, status, priority, assignee,
-                        due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, comments_json, github_pr_url, created_at
+                        due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, comments_json, ai_ignore, github_pr_url, created_at
                  FROM studio_tasks ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -1279,8 +1289,9 @@ impl Database {
                     attachments,
                     file_paths,
                     comments,
-                    github_pr_url: row.get(16)?,
-                    created_at: row.get(17)?,
+                    ai_ignore: row.get::<_, i64>(16)? != 0,
+                    github_pr_url: row.get(17)?,
+                    created_at: row.get(18)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -1304,8 +1315,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_tasks
-             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, comments_json, github_pr_url, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+             (id, board_id, project_id, milestone_id, title, description, status, priority, assignee, due_date, estimated_hours, tracked_seconds, subtasks_json, attachments_json, file_paths_json, comments_json, ai_ignore, github_pr_url, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19)
              ON CONFLICT(id) DO UPDATE SET
                board_id = excluded.board_id,
                project_id = excluded.project_id,
@@ -1322,6 +1333,7 @@ impl Database {
                attachments_json = excluded.attachments_json,
                file_paths_json = excluded.file_paths_json,
                comments_json = excluded.comments_json,
+               ai_ignore = excluded.ai_ignore,
                github_pr_url = excluded.github_pr_url",
             params![
                 t.id,
@@ -1340,6 +1352,7 @@ impl Database {
                 attachments_json,
                 file_paths_json,
                 comments_json,
+                if t.ai_ignore { 1 } else { 0 },
                 t.github_pr_url,
                 t.created_at
             ],
@@ -1360,7 +1373,7 @@ impl Database {
         let mut stmt = conn
             .prepare(
                 "SELECT id, project_id, title, severity, status, description,
-                        assignee, reporter, comments_json, created_at
+                        assignee, reporter, comments_json, ai_ignore, created_at
                  FROM studio_bugs ORDER BY created_at DESC",
             )
             .map_err(|e| e.to_string())?;
@@ -1379,7 +1392,8 @@ impl Database {
                     assignee: row.get(6)?,
                     reporter: row.get(7)?,
                     comments,
-                    created_at: row.get(9)?,
+                    ai_ignore: row.get::<_, i64>(9)? != 0,
+                    created_at: row.get(10)?,
                 })
             })
             .map_err(|e| e.to_string())?
@@ -1400,8 +1414,8 @@ impl Database {
         let conn = self.conn.lock().map_err(|e| e.to_string())?;
         conn.execute(
             "INSERT INTO studio_bugs
-             (id, project_id, title, severity, status, description, assignee, reporter, comments_json, created_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)
+             (id, project_id, title, severity, status, description, assignee, reporter, comments_json, ai_ignore, created_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)
              ON CONFLICT(id) DO UPDATE SET
                project_id = excluded.project_id,
                title = excluded.title,
@@ -1409,7 +1423,8 @@ impl Database {
                status = excluded.status,
                description = excluded.description,
                assignee = excluded.assignee,
-               comments_json = excluded.comments_json",
+               comments_json = excluded.comments_json,
+               ai_ignore = excluded.ai_ignore",
             params![
                 b.id,
                 b.project_id,
@@ -1420,6 +1435,7 @@ impl Database {
                 b.assignee,
                 b.reporter,
                 comments_json,
+                if b.ai_ignore { 1 } else { 0 },
                 b.created_at
             ],
         )

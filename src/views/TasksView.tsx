@@ -5,6 +5,7 @@ import {
   AlignLeft,
   ArrowDown,
   ArrowUp,
+  BotOff,
   Check,
   CheckSquare,
   ChevronDown,
@@ -1244,6 +1245,14 @@ export function TasksView({
                                     onSelect: () => void onSaveTask({ ...task, status: c.id }),
                                   })),
                                 {
+                                  id: 'ai-ignore',
+                                  label: task.aiIgnore ? 'Allow for AI' : 'Ignore for AI',
+                                  icon: <BotOff className="w-3.5 h-3.5" />,
+                                  dividerBefore: true,
+                                  onSelect: () =>
+                                    void onSaveTask({ ...task, aiIgnore: !task.aiIgnore }),
+                                },
+                                {
                                   id: 'delete-task',
                                   label: 'Delete Task',
                                   icon: <Trash2 className="w-3.5 h-3.5" />,
@@ -1346,6 +1355,11 @@ export function TasksView({
                                     <span className="inline-flex items-center gap-0.5 font-mono text-[#6EE7B7]">
                                       <Clock className="w-2.5 h-2.5" />
                                       {formatDurationShort(task.trackedSeconds)}
+                                    </span>
+                                  )}
+                                  {task.aiIgnore && (
+                                    <span title="Ignored by AI" className="text-amber-300">
+                                      <BotOff className="w-3 h-3" />
                                     </span>
                                   )}
                                 </div>
@@ -1474,6 +1488,22 @@ export function TasksView({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void onSaveTask({ ...inspectedTask, aiIgnore: !inspectedTask.aiIgnore })
+                    }
+                    title="When enabled, AI tools (MCP) will ignore this task"
+                    className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      inspectedTask.aiIgnore
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/20'
+                        : 'bg-[#14201A] border-[#243B2F] text-[#7D998A] hover:text-[#D5EAE0]'
+                    }`}
+                  >
+                    <BotOff className="w-3.5 h-3.5" />
+                    <span>{inspectedTask.aiIgnore ? 'AI Ignored' : 'AI Ignore'}</span>
+                  </button>
+
                   {confirmDeleteTask ? (
                     <div className="flex items-center gap-1.5">
                       <button

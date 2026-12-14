@@ -217,6 +217,7 @@ export interface StudioTask {
   attachments?: TaskAttachment[];
   filePaths?: TaskFilePath[];
   comments?: BugComment[];
+  aiIgnore?: boolean;
   githubPrUrl: string;
   createdAt: string;
 }
@@ -242,6 +243,7 @@ export interface BugReport {
   assignee: string;
   reporter: string;
   comments: BugComment[];
+  aiIgnore?: boolean;
   createdAt: string;
 }
 

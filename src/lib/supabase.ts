@@ -804,6 +804,7 @@ export function toStudioTask(row: Record<string, unknown>): StudioTask {
     attachments: Array.isArray(row.attachments) ? row.attachments : [],
     filePaths: Array.isArray(row.file_paths) ? row.file_paths : [],
     comments: Array.isArray(row.comments) ? row.comments : [],
+    aiIgnore: Boolean(row.ai_ignore),
     githubPrUrl: String(row.github_pr_url ?? ''),
     createdAt: String(row.created_at),
   };
@@ -892,6 +893,7 @@ export async function pushCloudTask(
     attachments: task.attachments ?? [],
     file_paths: task.filePaths ?? [],
     comments: task.comments ?? [],
+    ai_ignore: Boolean(task.aiIgnore),
     github_pr_url: task.githubPrUrl,
   });
   return saveChanges(client,'tasks',record(task),previous && record(previous));
@@ -941,6 +943,7 @@ export function toBugReport(row: Record<string, unknown>): BugReport {
         : String(row.assignee_name),
     reporter: String(row.reporter_name ?? 'Team Member'),
     comments: Array.isArray(row.comments_json) ? row.comments_json : [],
+    aiIgnore: Boolean(row.ai_ignore),
     createdAt: String(row.created_at),
   };
 }
@@ -966,6 +969,7 @@ export async function pushCloudBug(
     assignee_name: bug.assignee,
     reporter_name: bug.reporter,
     comments_json: bug.comments,
+    ai_ignore: Boolean(bug.aiIgnore),
   });
   return saveChanges(client,'bugs',record(bug),previous && record(previous));
 }

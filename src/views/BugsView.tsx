@@ -1,6 +1,7 @@
 import { StudioImage } from '../components/StudioImage';
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
+  BotOff,
   Bug,
   Check,
   CheckCircle2,
@@ -513,6 +514,13 @@ export function BugsView({
                             }),
                         },
                         {
+                          id: 'ai-ignore',
+                          label: b.aiIgnore ? 'Allow for AI' : 'Ignore for AI',
+                          icon: <BotOff className="w-3.5 h-3.5" />,
+                          dividerBefore: true,
+                          onSelect: () => void onSaveBug({ ...b, aiIgnore: !b.aiIgnore }),
+                        },
+                        {
                           id: 'delete',
                           label: 'Delete Bug',
                           icon: <Trash2 className="w-3.5 h-3.5" />,
@@ -550,6 +558,11 @@ export function BugsView({
                       <span className="truncate max-w-[110px]">{b.assignee}</span>
                     </span>
                     <span className="inline-flex items-center gap-2.5">
+                      {b.aiIgnore && (
+                        <span title="Ignored by AI" className="text-amber-300">
+                          <BotOff className="w-3 h-3" />
+                        </span>
+                      )}
                       {shotCount > 0 && (
                         <span className="inline-flex items-center gap-1 text-[#7BB89B]">
                           <ImagePlus className="w-3 h-3" /> {shotCount}
@@ -636,6 +649,20 @@ export function BugsView({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0 flex-wrap">
+                  <button
+                    type="button"
+                    onClick={() => void onSaveBug({ ...selected, aiIgnore: !selected.aiIgnore })}
+                    title="When enabled, AI tools (MCP) will ignore this bug"
+                    className={`h-7 px-2.5 rounded-md border text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                      selected.aiIgnore
+                        ? 'bg-amber-500/15 border-amber-500/35 text-amber-200 hover:bg-amber-500/20'
+                        : 'bg-[#14201A] border-[#243B2F] text-[#7D998A] hover:text-[#D5EAE0]'
+                    }`}
+                  >
+                    <BotOff className="w-3.5 h-3.5" />
+                    <span>{selected.aiIgnore ? 'AI Ignored' : 'AI Ignore'}</span>
+                  </button>
+
                   <SelectDropdown
                     size="sm"
                     value={selected.assignee}
