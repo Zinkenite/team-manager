@@ -34,6 +34,12 @@ struct UpdateResumeState {
     accumulated_seconds: i64,
     since_check: i64,
     saved_at_unix: i64,
+    #[serde(default)]
+    manual_mode: bool,
+    #[serde(default)]
+    manual_user: Option<String>,
+    #[serde(default)]
+    manual_team: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -67,7 +73,9 @@ enum EvaluatedActivity {
 }
 
 struct ManualTimer {
-    id: String,
+    user: String,
+    team: String,
+    id: Option<String>,
     seconds: i64,
     since_check: i64,
     last: std::time::Instant,
@@ -119,8 +127,18 @@ impl TrackerEngine {
                 if age_ok && db.session_in_workspace(&resume.session_id) {
                     if resume.kind == "manual" {
                         let check = resume.since_check.clamp(0, 599);
+                        let user = resume
+                            .manual_user
+                            .or_else(|| db.get_setting("user_id").ok().flatten())
+                            .unwrap_or_default();
+                        let team = resume
+                            .manual_team
+                            .or_else(|| db.get_setting("team_id").ok().flatten())
+                            .unwrap_or_default();
                         initial_manual = Some(ManualTimer {
-                            id: resume.session_id.clone(),
+                            user,
+                            team,
+                            id: Some(resume.session_id.clone()),
                             seconds: resume.accumulated_seconds,
                             since_check: check,
                             last: Instant::now(),
@@ -131,6 +149,7 @@ impl TrackerEngine {
                         initial_status.active_session_id = Some(resume.session_id);
                         initial_status.active_session_seconds = resume.accumulated_seconds;
                         initial_status.manual_check_in = check;
+                        initial_status.manual_mode = true;
                         initial_status.status_reason = "Resumed manual session after update".to_string();
                     } else if resume.kind == "auto" {
                         if let (Some(pid), Some(repo_id)) = (resume.project_id, resume.repo_identity) {
@@ -144,10 +163,30 @@ impl TrackerEngine {
                                 unfocused_seconds: 0,
                                 credited_idle_seconds: 0,
                             });
+                            initial_status.state = TrackerStateKind::Tracking;
                             initial_status.active_app = Some(resume.app_name);
                             initial_status.active_session_id = Some(resume.session_id);
                             initial_status.active_session_seconds = resume.accumulated_seconds;
                             initial_status.status_reason = "Resumed session after update".to_string();
+                            if resume.manual_mode {
+                                let user = resume
+                                    .manual_user
+                                    .or_else(|| db.get_setting("user_id").ok().flatten())
+                                    .unwrap_or_default();
+                                let team = resume
+                                    .manual_team
+                                    .or_else(|| db.get_setting("team_id").ok().flatten())
+                                    .unwrap_or_default();
+                                initial_manual = Some(ManualTimer {
+                                    user,
+                                    team,
+                                    id: None,
+                                    seconds: 0,
+                                    since_check: 0,
+                                    last: Instant::now(),
+                                });
+                                initial_status.manual_mode = true;
+                            }
                         }
                     }
                 }
@@ -274,22 +313,61 @@ impl TrackerEngine {
         });
     }
 
-    /// Gracefully finalizes any in-progress session (e.g. on app exit).
+    /// Gracefully manages manual fallback mode while letting automatic tracking take priority.
     pub fn manual_action(&self, action: &str, user: &str, team: &str) -> Result<TrackerStatus, String> {
         let mut guard = self.manual.lock().map_err(|e| e.to_string())?;
         match (action, guard.as_mut()) {
             ("start", None) => {
                 self.finalize_active_session(0);
                 let id = self.db.start_manual(user, team)?;
-                *guard = Some(ManualTimer { id, seconds: 0, since_check: 0, last: std::time::Instant::now() });
+                *guard = Some(ManualTimer {
+                    user: user.to_string(),
+                    team: team.to_string(),
+                    id: Some(id),
+                    seconds: 0,
+                    since_check: 0,
+                    last: std::time::Instant::now(),
+                });
             }
-            ("continue", Some(timer)) if self.db.session_in_workspace(&timer.id) => {
+            ("continue", Some(timer))
+                if timer
+                    .id
+                    .as_deref()
+                    .is_none_or(|id| self.db.session_in_workspace(id)) =>
+            {
                 timer.since_check = 0;
                 timer.last = std::time::Instant::now();
+                if timer.id.is_none() {
+                    let status = {
+                        let mut st = self.status.lock().unwrap();
+                        st.manual_mode = true;
+                        st.manual_check_in = 0;
+                        st.clone()
+                    };
+                    return Ok(status);
+                }
             }
             ("stop", Some(timer)) => {
-                self.db.finish_manual(&timer.id, timer.seconds)?;
+                if let Some(ref id) = timer.id {
+                    self.db.finish_manual(id, timer.seconds)?;
+                }
                 *guard = None;
+                let has_auto = self
+                    .active_session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|_| ()))
+                    .is_some();
+                if has_auto {
+                    let status = {
+                        let mut st = self.status.lock().unwrap();
+                        st.manual_mode = false;
+                        st.manual_check_in = 0;
+                        st.clone()
+                    };
+                    self.db.sync_needed.notify_one();
+                    return Ok(status);
+                }
             }
             ("stop", None) => return Ok(self.get_status()),
             _ => return Err("Timer changed. Check the tracker and try again.".into()),
@@ -302,10 +380,15 @@ impl TrackerEngine {
     fn manual_status(&self, timer: Option<&ManualTimer>) -> TrackerStatus {
         let mut st = self.status.lock().unwrap();
         let check = timer.map_or(0, |t| t.since_check);
-        st.state = if timer.is_some() && check < 600 { TrackerStateKind::Tracking } else { TrackerStateKind::Inactive };
+        st.state = if timer.is_some() && check < 600 {
+            TrackerStateKind::Tracking
+        } else {
+            TrackerStateKind::Inactive
+        };
         st.manual_check_in = check;
+        st.manual_mode = timer.is_some();
         st.idle_seconds = 0;
-        st.active_session_id = timer.map(|t| t.id.clone());
+        st.active_session_id = timer.and_then(|t| t.id.clone());
         st.active_session_seconds = timer.map_or(0, |t| t.seconds);
         st.active_app = timer.map(|_| "manual".into());
         st.active_project_name = timer.and_then(|_| self.db.get_setting("team_name").ok().flatten());
@@ -313,9 +396,24 @@ impl TrackerEngine {
         st.active_project_color = None;
         st.active_repo_identity = None;
         st.watched_repos_count = self.repo_watcher.watched_count();
-        st.status_reason = if timer.is_none() { "Manual session ended" }
-            else if check >= 600 { "Waiting for check-in" } else { "Manual session · automatic credit suspended" }.into();
+        st.status_reason = if timer.is_none() {
+            "Manual session ended".to_string()
+        } else if check >= 600 {
+            "Waiting for check-in".to_string()
+        } else {
+            "Manual session · switches to Godot, Blender, or Repo when active".to_string()
+        };
         st.clone()
+    }
+
+    fn yield_manual_session(&self, timer: &mut ManualTimer) {
+        if let Some(id) = timer.id.take() {
+            let _ = self.db.finish_manual(&id, timer.seconds);
+            timer.seconds = 0;
+            timer.since_check = 0;
+            timer.last = std::time::Instant::now();
+            self.db.sync_needed.notify_one();
+        }
     }
 
     pub fn shutdown(&self) {
@@ -326,25 +424,35 @@ impl TrackerEngine {
     /// Saves the currently running manual or automatic session so it resumes with
     /// its accumulated duration immediately after an in-app update restarts HackTrack.
     pub fn prepare_for_update_restart(&self) {
-        if let Ok(guard) = self.manual.lock() {
+        let (manual_mode, manual_user, manual_team) = if let Ok(guard) = self.manual.lock() {
             if let Some(ref t) = *guard {
-                let _ = self.db.update_active_session(&t.id, t.seconds);
-                let state = UpdateResumeState {
-                    kind: "manual".to_string(),
-                    session_id: t.id.clone(),
-                    project_id: None,
-                    repo_identity: None,
-                    app_name: "manual".to_string(),
-                    accumulated_seconds: t.seconds,
-                    since_check: t.since_check,
-                    saved_at_unix: Utc::now().timestamp(),
-                };
-                if let Ok(json) = serde_json::to_string(&state) {
-                    let _ = self.db.set_setting("resume_session_after_update", &json);
+                if let Some(ref id) = t.id {
+                    let _ = self.db.update_active_session(id, t.seconds);
+                    let state = UpdateResumeState {
+                        kind: "manual".to_string(),
+                        session_id: id.clone(),
+                        project_id: None,
+                        repo_identity: None,
+                        app_name: "manual".to_string(),
+                        accumulated_seconds: t.seconds,
+                        since_check: t.since_check,
+                        saved_at_unix: Utc::now().timestamp(),
+                        manual_mode: true,
+                        manual_user: Some(t.user.clone()),
+                        manual_team: Some(t.team.clone()),
+                    };
+                    if let Ok(json) = serde_json::to_string(&state) {
+                        let _ = self.db.set_setting("resume_session_after_update", &json);
+                    }
+                    return;
                 }
-                return;
+                (true, Some(t.user.clone()), Some(t.team.clone()))
+            } else {
+                (false, None, None)
             }
-        }
+        } else {
+            (false, None, None)
+        };
 
         if let Ok(guard) = self.active_session.lock() {
             if let Some(ref s) = *guard {
@@ -358,6 +466,9 @@ impl TrackerEngine {
                     accumulated_seconds: s.accumulated_seconds,
                     since_check: 0,
                     saved_at_unix: Utc::now().timestamp(),
+                    manual_mode,
+                    manual_user,
+                    manual_team,
                 };
                 if let Ok(json) = serde_json::to_string(&state) {
                     let _ = self.db.set_setting("resume_session_after_update", &json);
@@ -625,6 +736,8 @@ impl TrackerEngine {
         st.state = TrackerStateKind::Tracking;
         st.is_paused = false;
         st.idle_seconds = idle_seconds;
+        st.manual_mode = false;
+        st.manual_check_in = 0;
         st.active_app = Some(app_name);
         st.active_project_id = Some(project.id);
         st.active_project_name = Some(project.name);
@@ -699,6 +812,8 @@ impl TrackerEngine {
         }
 
         let mut st = self.status.lock().unwrap();
+        st.manual_mode = false;
+        st.manual_check_in = 0;
         if let Some((sess_id, app_name, sess_secs, away_secs, within_grace)) = active_info {
             st.is_paused = false;
             st.idle_seconds = idle_seconds;
@@ -744,28 +859,31 @@ impl TrackerEngine {
     }
 
     fn tick_once(&self) -> TrackerStatus {
+        let fg = self.evaluate_foreground();
+        let idle_seconds = get_idle_seconds();
+        self.tick_with_activity(fg, idle_seconds)
+    }
+
+    fn tick_with_activity(&self, fg: EvaluatedActivity, idle_seconds: u64) -> TrackerStatus {
         // Serialize the decision to start automatic credit with manual start/stop.
         let mut manual = self.manual.lock().unwrap();
-        if let Some(t) = manual.as_mut() {
-            if !self.db.session_in_workspace(&t.id) {
-                if self.db.finish_manual(&t.id, t.seconds).is_ok() { *manual = None; }
+        if let Some(t) = manual.as_ref() {
+            let valid_workspace = match t.id.as_deref() {
+                Some(id) => self.db.session_in_workspace(id),
+                None => {
+                    self.db.get_setting("user_id").ok().flatten().as_deref() == Some(t.user.as_str())
+                        && self.db.get_setting("team_id").ok().flatten().as_deref()
+                            == Some(t.team.as_str())
+                }
+            };
+            if !valid_workspace {
+                if let Some(t) = manual.take() {
+                    if let Some(ref id) = t.id {
+                        let _ = self.db.finish_manual(id, t.seconds);
+                    }
+                }
                 return self.manual_status(None);
             }
-            let now = std::time::Instant::now();
-            let gap = now.duration_since(t.last).as_secs() as i64;
-            if gap > 30 {
-                t.since_check = 600;
-                t.last = now;
-            } else if gap > 0 && t.since_check < 600 {
-                let elapsed = gap.min(600 - t.since_check);
-                t.seconds += elapsed;
-                t.since_check += elapsed;
-                t.last += Duration::from_secs(elapsed as u64);
-                if let Err(e) = self.db.update_active_session(&t.id, t.seconds) {
-                    self.update_sync_meta(None, Some(format!("Manual checkpoint failed: {e}")));
-                }
-            }
-            return self.manual_status(Some(t));
         }
         let owner_changed = self.active_session.lock().ok()
             .and_then(|guard| guard.as_ref().map(|session| session.session_id.clone()))
@@ -783,6 +901,10 @@ impl TrackerEngine {
         };
         if slept {
             self.finalize_active_session(0);
+            if let Some(ref mut t) = *manual {
+                t.since_check = 600;
+                t.last = Instant::now();
+            }
             self.log_transition(
                 "inactive",
                 None,
@@ -801,10 +923,167 @@ impl TrackerEngine {
             self.repo_watcher.sync_watched_repos(&self.db);
         }
 
-        let idle_seconds = get_idle_seconds();
         let blender_connected = self.blender.connected_count();
         let watched_repos = self.repo_watcher.watched_count();
         let unsynced_count = self.db.count_unsynced_sessions();
+
+        // When Manual mode is ON, automatic tracking takes priority whenever active;
+        // otherwise tracking falls back seamlessly to the Manual session.
+        if manual.is_some() {
+            if !self.is_paused() && idle_seconds < IDLE_THRESHOLD_SECONDS {
+                match fg {
+                    EvaluatedActivity::Tracking {
+                        app_name,
+                        project,
+                        repo_identity,
+                    } => {
+                        self.yield_manual_session(manual.as_mut().unwrap());
+                        if let Ok(mut fg_guard) = self.last_fg_tracking_at.lock() {
+                            *fg_guard = Some(Instant::now());
+                        }
+                        let reason = format!(
+                            "Crediting active time to {} ({}) · manual standby",
+                            project.name,
+                            format_app_label(&app_name)
+                        );
+                        let mut st = self.credit_tracking_tick(
+                            app_name,
+                            project,
+                            repo_identity,
+                            reason,
+                            idle_seconds,
+                            blender_connected,
+                            unsynced_count,
+                            watched_repos,
+                        );
+                        if let Ok(mut guard) = self.status.lock() {
+                            guard.manual_mode = true;
+                            guard.manual_check_in = 0;
+                            st = guard.clone();
+                        }
+                        return st;
+                    }
+                    EvaluatedActivity::Inactive => {
+                        if let Some((project, repo_identity, file_label)) =
+                            self.evaluate_repo_activity()
+                        {
+                            self.yield_manual_session(manual.as_mut().unwrap());
+                            let reason = format!(
+                                "Crediting workspace edits to {} ({}) · manual standby",
+                                project.name, file_label
+                            );
+                            let mut st = self.credit_tracking_tick(
+                                "workspace".to_string(),
+                                project,
+                                repo_identity,
+                                reason,
+                                idle_seconds,
+                                blender_connected,
+                                unsynced_count,
+                                watched_repos,
+                            );
+                            if let Ok(mut guard) = self.status.lock() {
+                                guard.manual_mode = true;
+                                guard.manual_check_in = 0;
+                                st = guard.clone();
+                            }
+                            return st;
+                        }
+
+                        let in_grace = self
+                            .active_session
+                            .lock()
+                            .ok()
+                            .and_then(|g| {
+                                g.as_ref()
+                                    .map(|s| s.unfocused_seconds < UNFOCUS_GRACE_SECONDS)
+                            })
+                            .unwrap_or(false);
+                        if in_grace {
+                            let mut st = self.handle_inactive_tick(
+                                idle_seconds,
+                                blender_connected,
+                                unsynced_count,
+                                watched_repos,
+                            );
+                            if let Ok(mut guard) = self.status.lock() {
+                                guard.manual_mode = true;
+                                guard.manual_check_in = 0;
+                                st = guard.clone();
+                            }
+                            return st;
+                        }
+                        self.finalize_active_session(0);
+                    }
+                    EvaluatedActivity::ExcludedPersonal { .. }
+                    | EvaluatedActivity::Unverified { .. } => {
+                        self.finalize_active_session(0);
+                    }
+                }
+            } else if idle_seconds >= IDLE_THRESHOLD_SECONDS {
+                let trim_secs = self
+                    .active_session
+                    .lock()
+                    .ok()
+                    .and_then(|g| g.as_ref().map(|s| s.credited_idle_seconds))
+                    .unwrap_or(0)
+                    .min(IDLE_THRESHOLD_SECONDS as i64);
+                self.finalize_active_session(trim_secs);
+            } else {
+                self.finalize_active_session(0);
+            }
+
+            let t = manual.as_mut().unwrap();
+            if t.id.is_none() {
+                match self.db.start_manual(&t.user, &t.team) {
+                    Ok(id) => {
+                        t.id = Some(id);
+                        t.last = Instant::now();
+                        if idle_seconds >= IDLE_THRESHOLD_SECONDS {
+                            t.seconds = 0;
+                            t.since_check = 600;
+                        } else {
+                            t.seconds = 1;
+                            t.since_check = 1;
+                            if let Some(ref sid) = t.id {
+                                let _ = self.db.update_active_session(sid, t.seconds);
+                            }
+                        }
+                        self.db.sync_needed.notify_one();
+                        self.log_transition(
+                            "tracking",
+                            Some("manual"),
+                            None,
+                            "Resumed manual session (no automatic activity)",
+                        );
+                    }
+                    Err(e) => {
+                        self.update_sync_meta(None, Some(format!("Manual resume failed: {e}")));
+                    }
+                }
+            } else {
+                let now = Instant::now();
+                let gap = now.duration_since(t.last).as_secs() as i64;
+                if gap > 30 {
+                    t.since_check = 600;
+                    t.last = now;
+                } else if gap > 0 && t.since_check < 600 {
+                    let elapsed = gap.min(600 - t.since_check);
+                    t.seconds += elapsed;
+                    t.since_check += elapsed;
+                    t.last += Duration::from_secs(elapsed as u64);
+                    if let Some(ref sid) = t.id {
+                        if let Err(e) = self.db.update_active_session(sid, t.seconds) {
+                            self.update_sync_meta(
+                                None,
+                                Some(format!("Manual checkpoint failed: {e}")),
+                            );
+                        }
+                    }
+                }
+            }
+            return self.manual_status(Some(t));
+        }
 
         // 1. Respect manual pause
         if self.is_paused() {
@@ -820,6 +1099,8 @@ impl TrackerEngine {
             st.active_repo_identity = None;
             st.active_session_id = None;
             st.active_session_seconds = 0;
+            st.manual_mode = false;
+            st.manual_check_in = 0;
             st.status_reason = "Tracking paused by user".to_string();
             st.blender_connected_instances = blender_connected;
             st.watched_repos_count = watched_repos;
@@ -851,6 +1132,8 @@ impl TrackerEngine {
             st.active_repo_identity = None;
             st.active_session_id = None;
             st.active_session_seconds = 0;
+            st.manual_mode = false;
+            st.manual_check_in = 0;
             st.status_reason = format!("Idle for {}m — time is not being credited", idle_seconds / 60);
             st.blender_connected_instances = blender_connected;
             st.watched_repos_count = watched_repos;
@@ -859,7 +1142,7 @@ impl TrackerEngine {
         }
 
         // 3. Evaluate foreground app + Git identity (with RepoWatcher fallback on Inactive)
-        match self.evaluate_foreground() {
+        match fg {
             EvaluatedActivity::Tracking {
                 app_name,
                 project,
@@ -904,6 +1187,8 @@ impl TrackerEngine {
                 st.active_repo_identity = None;
                 st.active_session_id = None;
                 st.active_session_seconds = 0;
+                st.manual_mode = false;
+                st.manual_check_in = 0;
                 st.status_reason =
                     "Personal / unapproved repository detected — excluded and not logged".to_string();
                 st.blender_connected_instances = blender_connected;
@@ -926,6 +1211,8 @@ impl TrackerEngine {
                 st.active_repo_identity = None;
                 st.active_session_id = None;
                 st.active_session_seconds = 0;
+                st.manual_mode = false;
+                st.manual_check_in = 0;
                 st.status_reason = reason;
                 st.blender_connected_instances = blender_connected;
                 st.watched_repos_count = watched_repos;
@@ -1012,7 +1299,9 @@ mod tests {
         {
             let mut m = engine.manual.lock().unwrap();
             *m = Some(ManualTimer {
-                id: sid_manual.clone(),
+                user: "user-1".to_string(),
+                team: "team-1".to_string(),
+                id: Some(sid_manual.clone()),
                 seconds: 425,
                 since_check: 112,
                 last: Instant::now(),
@@ -1027,6 +1316,7 @@ mod tests {
         assert_eq!(st.active_session_id.as_deref(), Some(sid_manual.as_str()));
         assert_eq!(st.active_session_seconds, 425);
         assert_eq!(st.manual_check_in, 112);
+        assert!(st.manual_mode);
 
         // 2. Auto session (godot) preserved across update restart
         let db2 = setup_test_db();
@@ -1107,5 +1397,77 @@ mod tests {
         );
         assert_eq!(resumed.state, TrackerStateKind::Tracking);
         assert_eq!(resumed.active_session_seconds, 32);
+    }
+
+    #[test]
+    fn manual_mode_prioritizes_auto_tracking_and_resumes_manual_when_idle_or_unfocused() {
+        let db = setup_test_db();
+        let blender = BlenderBridge::new().unwrap();
+        let engine = TrackerEngine::new(Arc::clone(&db), Arc::clone(&blender));
+        let proj = db.list_projects().unwrap().into_iter().next().unwrap();
+
+        // 1. Start manual session -> manual active with manual_mode = true
+        let start_st = engine.manual_action("start", "user-1", "team-1").unwrap();
+        assert_eq!(start_st.active_app.as_deref(), Some("manual"));
+        assert!(start_st.manual_mode);
+        let first_manual_id = start_st.active_session_id.clone().unwrap();
+
+        // Simulate 45 seconds of manual work so the session isn't discarded as a 0s micro-session
+        if let Ok(mut guard) = engine.manual.lock() {
+            if let Some(ref mut t) = *guard {
+                t.seconds = 45;
+            }
+        }
+
+        // 2. Focus Godot -> yields manual session cleanly and prioritizes Godot
+        let godot_st = engine.tick_with_activity(
+            EvaluatedActivity::Tracking {
+                app_name: "godot".to_string(),
+                project: proj.clone(),
+                repo_identity: "github.com/org/repo".to_string(),
+            },
+            0,
+        );
+        assert_eq!(godot_st.state, TrackerStateKind::Tracking);
+        assert_eq!(godot_st.active_app.as_deref(), Some("godot"));
+        assert!(godot_st.manual_mode);
+        assert_eq!(godot_st.manual_check_in, 0);
+        let godot_sid = godot_st.active_session_id.clone().unwrap();
+        assert_ne!(godot_sid, first_manual_id);
+
+        // 3. Unfocus for 30s grace -> Godot remains active during grace period
+        for _ in 0..30 {
+            let grace_st = engine.tick_with_activity(EvaluatedActivity::Inactive, 0);
+            assert_eq!(grace_st.state, TrackerStateKind::Tracking);
+            assert_eq!(grace_st.active_app.as_deref(), Some("godot"));
+            assert!(grace_st.manual_mode);
+        }
+
+        // 4. Tick 31 without activity -> Godot session ends and manual resumes automatically
+        let resumed_manual_st = engine.tick_with_activity(EvaluatedActivity::Inactive, 0);
+        assert_eq!(resumed_manual_st.state, TrackerStateKind::Tracking);
+        assert_eq!(resumed_manual_st.active_app.as_deref(), Some("manual"));
+        assert!(resumed_manual_st.manual_mode);
+        assert_eq!(resumed_manual_st.active_session_seconds, 1);
+        let second_manual_id = resumed_manual_st.active_session_id.clone().unwrap();
+        assert_ne!(second_manual_id, first_manual_id);
+
+        // 5. Switch back to Godot, then stop manual fallback -> Godot stays running with manual_mode = false
+        let godot2 = engine.tick_with_activity(
+            EvaluatedActivity::Tracking {
+                app_name: "godot".to_string(),
+                project: proj,
+                repo_identity: "github.com/org/repo".to_string(),
+            },
+            0,
+        );
+        assert_eq!(godot2.active_app.as_deref(), Some("godot"));
+        assert!(godot2.manual_mode);
+
+        let stopped = engine.manual_action("stop", "user-1", "team-1").unwrap();
+        assert_eq!(stopped.state, TrackerStateKind::Tracking);
+        assert_eq!(stopped.active_app.as_deref(), Some("godot"));
+        assert!(!stopped.manual_mode);
+        assert_eq!(stopped.manual_check_in, 0);
     }
 }

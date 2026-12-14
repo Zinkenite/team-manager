@@ -19,6 +19,7 @@ export interface TrackerStatus {
   activeSessionId: string | null;
   activeSessionSeconds: number;
   manualCheckIn?: number;
+  manualMode?: boolean;
   statusReason: string;
   blenderConnectedInstances: number;
   watchedReposCount?: number;

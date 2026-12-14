@@ -48,6 +48,8 @@ pub struct TrackerStatus {
     pub active_session_id: Option<String>,
     pub active_session_seconds: i64,
     pub manual_check_in: i64,
+    #[serde(default)]
+    pub manual_mode: bool,
     pub status_reason: String,
     pub blender_connected_instances: usize,
     #[serde(default)]
@@ -72,6 +74,7 @@ impl Default for TrackerStatus {
             active_session_id: None,
             active_session_seconds: 0,
             manual_check_in: 0,
+            manual_mode: false,
             status_reason: "Standing by — work in Godot, Blender, or edit files in a linked repo to track".to_string(),
             blender_connected_instances: 0,
             watched_repos_count: 0,

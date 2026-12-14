@@ -96,6 +96,8 @@ export function Sidebar({
   counts,
   onOpenContextMenu,
 }: SidebarProps) {
+  const manualStandby = Boolean(status.manualMode && !manualActive);
+  const manualOn = Boolean(manualActive || status.manualMode);
   const isTrackingAnything = manualActive || status.state === 'tracking';
 
   const statusDotClass = isTrackingAnything
@@ -127,9 +129,11 @@ export function Sidebar({
       : '00:00:00';
 
   const subLabel = manualActive
-    ? 'Active · 10m check-in'
+    ? 'Manual fallback · auto on Godot/Blender/Repo'
     : status.activeApp
-      ? formatAppName(status.activeApp)
+      ? manualStandby
+        ? `${formatAppName(status.activeApp)} · manual standby`
+        : formatAppName(status.activeApp)
       : (status.watchedReposCount ?? 0) > 0
         ? 'Godot · Blender · Repo'
         : 'Godot · Blender';
@@ -155,11 +159,11 @@ export function Sidebar({
                   icon: <Activity className="w-3.5 h-3.5" />,
                   onSelect: () => onNavigate('tracker'),
                 },
-                manualActive
+                manualOn
                   ? {
                       id: 'stop-manual',
-                      label: 'End Manual Session',
-                      icon: <Square className="w-3.5 h-3.5" />,
+                      label: manualStandby ? 'Turn Off Manual Standby' : 'End Manual Session',
+                      icon: <Square className="w-3 h-3" />,
                       danger: true,
                       onSelect: onStopManual,
                     }
@@ -205,11 +209,11 @@ export function Sidebar({
             </button>
 
             <div className="flex items-center gap-1 shrink-0">
-              {manualActive ? (
+              {manualOn ? (
                 <button
                   type="button"
                   onClick={onStopManual}
-                  title="End Manual Session"
+                  title={manualStandby ? 'Turn off Manual Fallback' : 'End Manual Session'}
                   className="p-1 rounded-md bg-rose-500/15 hover:bg-rose-500/30 text-rose-300 transition-colors cursor-pointer"
                 >
                   <Square className="w-3 h-3" />
