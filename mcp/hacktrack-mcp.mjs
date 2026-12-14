@@ -301,12 +301,16 @@ const TOOLS = [
   },
   {
     name: 'send_chat_message',
-    description: 'Send a message to the active HackTrack team Chat channel.',
+    description: 'Send a message to the active HackTrack team Chat channel, optionally replying to another message.',
     inputSchema: {
       type: 'object',
       required: ['body'],
       properties: {
         body: { type: 'string' },
+        reply_to_id: {
+          type: 'string',
+          description: 'Optional chat message UUID to reply to',
+        },
       },
     },
   },
@@ -588,6 +592,27 @@ async function handleToolCall(name, args = {}) {
         body: String(args.body),
         created_at: new Date().toISOString(),
       };
+      if (args.reply_to_id) {
+        const replyId = String(args.reply_to_id).trim();
+        const origRes = await supabaseJson(
+          `/rest/v1/chat_messages?id=eq.${encodeURIComponent(replyId)}&team_id=eq.${encodeURIComponent(cfg.teamId)}&select=id,author_name,body&limit=1`
+        );
+        const orig = origRes.data?.[0];
+        if (!orig) {
+          throw new Error(`Reply target message not found: ${replyId}`);
+        }
+        const flat = String(orig.body || '')
+          .replace(/:::commit\[([^|\]]+)\|([^|\]]+)\|([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::/g, 'Commit $1: $4')
+          .replace(/:::folder\[([^\]]+)\][\s\S]*?:::/g, 'Folder: $1')
+          .replace(/\[audio:([^\]]*)\]\([^)]+\)/g, 'Audio: $1')
+          .replace(/\[file:([^\]]*)\]\([^)]+\)/g, 'File: $1')
+          .replace(/!\[[^\]]*\]\([^)]+\)/g, 'Screenshot')
+          .replace(/\s+/g, ' ')
+          .trim();
+        row.reply_to_id = orig.id;
+        row.reply_to_author = String(orig.author_name || 'Teammate');
+        row.reply_to_preview = !flat ? 'Attachment' : flat.length > 120 ? `${flat.slice(0, 117)}…` : flat;
+      }
       const res = await supabaseJson('/rest/v1/chat_messages', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Prefer: 'return=representation' },
@@ -729,7 +754,7 @@ rl.on('line', async (line) => {
         result: {
           protocolVersion: params?.protocolVersion || '2024-11-05',
           capabilities: { tools: {} },
-          serverInfo: { name: 'hacktrack', version: '0.10.28' },
+          serverInfo: { name: 'hacktrack', version: '0.10.29' },
         },
       });
     } else if (method === 'ping') {

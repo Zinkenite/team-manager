@@ -1140,6 +1140,9 @@ export function toChatMessage(row: Record<string, unknown>): ChatMessage {
     editedAt: row.edited_at ? String(row.edited_at) : null,
     createdAt: String(row.created_at),
     reactions: Array.isArray(row.reactions) ? (row.reactions as ChatReaction[]) : [],
+    replyToId: row.reply_to_id ? String(row.reply_to_id) : null,
+    replyToAuthor: row.reply_to_author ? String(row.reply_to_author) : null,
+    replyToPreview: row.reply_to_preview ? String(row.reply_to_preview) : null,
   };
 }
 
@@ -1173,6 +1176,9 @@ export async function sendCloudChatMessage(
     author_name: msg.authorName,
     body: msg.body,
     created_at: msg.createdAt,
+    reply_to_id: msg.replyToId ?? null,
+    reply_to_author: msg.replyToAuthor ?? null,
+    reply_to_preview: msg.replyToPreview ?? null,
   }, { onConflict: 'id', ignoreDuplicates: true });
   if (error) throw Object.assign(new Error(error.message), { code: error.code });
 }

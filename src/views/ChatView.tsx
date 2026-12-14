@@ -17,13 +17,14 @@ import {
   MessageSquare,
   Paperclip,
   Pencil,
+  Reply,
   Send,
   ThumbsUp,
   Trash2,
   Volume2,
   X,
 } from 'lucide-react';
-import type { ChatMessage, LivePresenceMember, TeamMemberProfile } from '../types';
+import type { ChatMessage, ChatReplyTarget, LivePresenceMember, TeamMemberProfile } from '../types';
 import type { ContextMenuState } from '../components/ContextMenu';
 import { AutoGrowTextarea } from '../components/AutoGrowTextarea';
 import { UserAvatar } from '../components/UserAvatar';
@@ -214,6 +215,22 @@ function ChatFolderCard({
   );
 }
 
+function summarizeChatBody(body: string): string {
+  const flat = body
+    .replace(
+      /:::commit\[([^|\]]+)\|([^|\]]+)\|([^\]]+)\]\r?\n([\s\S]*?)\r?\n:::/g,
+      'Commit $1: $4'
+    )
+    .replace(/:::folder\[([^\]]+)\][\s\S]*?:::/g, 'Folder: $1')
+    .replace(/\[audio:([^\]]*)\]\([^)]+\)/g, 'Audio: $1')
+    .replace(/\[file:([^\]]*)\]\([^)]+\)/g, 'File: $1')
+    .replace(/!\[[^\]]*\]\([^)]+\)/g, 'Screenshot')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!flat) return 'Attachment';
+  return flat.length > 120 ? `${flat.slice(0, 117)}…` : flat;
+}
+
 interface ChatViewProps {
   focusItem?: string | null;
   retryMessage: (id: string) => void;
@@ -229,7 +246,7 @@ interface ChatViewProps {
   currentUserId: string | null;
   currentUserName: string;
   isOwner?: boolean;
-  onSendMessage: (body: string) => Promise<void>;
+  onSendMessage: (body: string, replyTo?: ChatReplyTarget | null) => Promise<void>;
   onEditMessage: (id: string, body: string) => Promise<void>;
   onDeleteMessage: (id: string) => Promise<void>;
   onToggleReaction: (id: string, emoji?: string) => Promise<void>;
@@ -443,6 +460,8 @@ export function ChatView({
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editDraft, setEditDraft] = useState('');
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [replyingTo, setReplyingTo] = useState<ChatReplyTarget | null>(null);
+  const [highlightedId, setHighlightedId] = useState<string | null>(null);
   const [lightbox, setLightbox] = useState<{ src: string; caption?: string } | null>(null);
 
   // Smart scroll & unread divider state
@@ -459,6 +478,46 @@ export function ChatView({
   const fileInputRef = useRef<HTMLInputElement>(null);
   const lastId = useRef<string | undefined>(undefined);
   const isAtBottomRef = useRef(true);
+  const highlightTimerRef = useRef<number | null>(null);
+
+  const messageById = useMemo(
+    () => new Map(messages.map((m) => [m.id, m])),
+    [messages]
+  );
+
+  useEffect(() => {
+    setReplyingTo(null);
+    setHighlightedId(null);
+  }, [teamId]);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
+
+  const startReply = (msg: ChatMessage) => {
+    setReplyingTo({
+      id: msg.id,
+      authorName: msg.authorName,
+      preview: summarizeChatBody(msg.body),
+    });
+    requestAnimationFrame(() => inputRef.current?.focus());
+  };
+
+  const jumpToMessage = (id: string) => {
+    const el = document.getElementById('chat-' + id);
+    if (!el) {
+      onToast('Original message is older — click "Load earlier messages" to view it.');
+      return;
+    }
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    setHighlightedId(id);
+    if (highlightTimerRef.current) window.clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = window.setTimeout(() => {
+      setHighlightedId((curr) => (curr === id ? null : curr));
+    }, 1500);
+  };
 
   const scrollToBottom = (smooth = false) => {
     const el = listRef.current;
@@ -643,12 +702,14 @@ export function ChatView({
       finalBody = `:::folder[${folderTitle}]\n${lines}\n:::`;
     }
 
+    const replyTarget = replyingTo;
     setSending(true);
     setDraft('');
     setPendingAttachments([]);
+    setReplyingTo(null);
     setMentionQuery(null);
     try {
-      await onSendMessage(finalBody);
+      await onSendMessage(finalBody, replyTarget);
     } finally {
       setSending(false);
       requestAnimationFrame(() => inputRef.current?.focus());
@@ -764,7 +825,10 @@ export function ChatView({
           ) : (
             messages.map((msg, idx) => {
               const prev = idx > 0 ? messages[idx - 1] : null;
+              const hasReply = Boolean(msg.replyToId || msg.replyToAuthor || msg.replyToPreview);
+              const replyTarget = msg.replyToId ? messageById.get(msg.replyToId) : undefined;
               const isGrouped =
+                !hasReply &&
                 Boolean(prev) &&
                 prev!.userId === msg.userId &&
                 new Date(msg.createdAt).getTime() - new Date(prev!.createdAt).getTime() <
@@ -774,10 +838,21 @@ export function ChatView({
               const canDelete = isMine || Boolean(isOwner);
               const deliveryState = isMine ? delivery(msg.id) : null;
               const isEditing = editingId === msg.id;
-              const mentionsMe = !isMine && isMentionedInMessage(msg.body, currentUserName);
+              const repliedToMe = Boolean(
+                !isMine && currentUserId && replyTarget?.userId === currentUserId
+              );
+              const mentionsMe =
+                (!isMine && isMentionedInMessage(msg.body, currentUserName)) || repliedToMe;
+              const isHighlighted = focusItem === msg.id || highlightedId === msg.id;
 
               return (
-                <div key={msg.id} id={'chat-' + msg.id} className={focusItem === msg.id ? 'bg-emerald-800/20' : ''}>
+                <div
+                  key={msg.id}
+                  id={'chat-' + msg.id}
+                  className={`rounded-lg transition-colors duration-300 ${
+                    isHighlighted ? 'bg-emerald-500/15 ring-1 ring-emerald-400/35' : ''
+                  }`}
+                >
                   {firstUnreadId === msg.id && (
                     <div className="flex items-center gap-2 my-2">
                       <div className="flex-1 h-px bg-emerald-400/40" />
@@ -799,9 +874,16 @@ export function ChatView({
                         title: msg.authorName,
                         items: [
                           {
+                            id: 'reply',
+                            label: 'Reply',
+                            icon: <Reply className="w-3.5 h-3.5" />,
+                            onSelect: () => startReply(msg),
+                          },
+                          {
                             id: 'copy',
                             label: 'Copy Message',
                             icon: <Copy className="w-3.5 h-3.5" />,
+                            dividerBefore: true,
                             onSelect: () => {
                               void navigator.clipboard.writeText(msg.body);
                               onToast('Copied message');
@@ -844,6 +926,35 @@ export function ChatView({
                         : 'hover:bg-[#131E18]'
                     }`}
                   >
+                    {hasReply && (() => {
+                      const replyAuthor = replyTarget?.authorName ?? msg.replyToAuthor ?? 'Teammate';
+                      const replyPreview = replyTarget
+                        ? summarizeChatBody(replyTarget.body)
+                        : msg.replyToPreview || 'Original message';
+                      return msg.replyToId ? (
+                        <button
+                          type="button"
+                          onClick={() => jumpToMessage(msg.replyToId!)}
+                          title="Jump to original message"
+                          className="flex items-center gap-1.5 pl-4 mb-1 max-w-full text-left text-[11px] text-[#7D9B8B] hover:text-white transition-colors cursor-pointer group/reply"
+                        >
+                          <span className="w-4 h-3 border-l-2 border-t-2 border-[#2A4D3C] group-hover/reply:border-[#34D399] rounded-tl-md shrink-0 mt-1 transition-colors" />
+                          <Reply className="w-3 h-3 text-[#34D399] shrink-0" />
+                          <span className="font-semibold text-[#A7F3D0] shrink-0">
+                            {replyAuthor}
+                          </span>
+                          <span className="truncate opacity-85">{replyPreview}</span>
+                        </button>
+                      ) : (
+                        <div className="flex items-center gap-1.5 pl-4 mb-1 max-w-full text-[11px] text-[#5F7B6D]">
+                          <span className="w-4 h-3 border-l-2 border-t-2 border-[#223B2E] rounded-tl-md shrink-0 mt-1" />
+                          <Reply className="w-3 h-3 shrink-0 opacity-70" />
+                          <span className="font-medium shrink-0">{replyAuthor}</span>
+                          <span className="truncate italic">{replyPreview}</span>
+                          <span className="text-[10px] font-mono opacity-60 shrink-0">(deleted)</span>
+                        </div>
+                      );
+                    })()}
                     <div className="flex items-start gap-3">
                       {isGrouped ? (
                         <div className="w-8 shrink-0 text-[10px] font-mono text-transparent group-hover:text-[#4F6B5D] text-right pt-0.5 select-none">
@@ -885,7 +996,13 @@ export function ChatView({
                               value={editDraft}
                               onChange={(e) => setEditDraft(e.target.value)}
                               onKeyDown={(e) => {
-                                if (e.key === 'Enter' && !e.shiftKey) {
+                                if (e.key === 'Escape' && replyingTo) {
+                  e.preventDefault();
+                  setReplyingTo(null);
+                  return;
+                }
+
+                if (e.key === 'Enter' && !e.shiftKey) {
                                   e.preventDefault();
                                   void handleSaveEdit(msg.id);
                                 } else if (e.key === 'Escape') {
@@ -992,6 +1109,15 @@ export function ChatView({
                           <div className="opacity-0 group-hover:opacity-100 transition-opacity flex items-center gap-1 shrink-0 bg-[#111C16] border border-[rgba(110,231,183,0.16)] rounded-md px-1 py-0.5 shadow-lg">
                             <button
                               type="button"
+                              title="Reply"
+                              aria-label="Reply to message"
+                              onClick={() => startReply(msg)}
+                              className="p-1 rounded text-[#7F9B8C] hover:text-[#6EE7B7] hover:bg-[#1B2D24] transition-colors cursor-pointer"
+                            >
+                              <Reply className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
                               title="React 👍"
                               onClick={() => void onToggleReaction(msg.id, '👍')}
                               className={`p-1 rounded transition-colors cursor-pointer ${
@@ -1093,6 +1219,28 @@ export function ChatView({
                   <span className="text-[10px] text-[#668273] truncate">{cand.sub}</span>
                 </button>
               ))}
+            </div>
+          )}
+
+          {replyingTo && (
+            <div className="rounded-lg bg-[#0E1A14] border border-[#223C2F] border-l-2 border-l-[#34D399] px-2.5 py-1.5 flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0 text-xs">
+                <Reply className="w-3.5 h-3.5 text-[#34D399] shrink-0" />
+                <span className="text-[#88A696] shrink-0">Replying to</span>
+                <span className="font-semibold text-[#A7F3D0] shrink-0">
+                  {replyingTo.authorName}
+                </span>
+                <span className="text-[#789787] truncate">{replyingTo.preview}</span>
+              </div>
+              <button
+                type="button"
+                aria-label="Cancel reply"
+                title="Cancel reply (Esc)"
+                onClick={() => setReplyingTo(null)}
+                className="p-0.5 rounded text-[#789787] hover:text-white hover:bg-[#17281F] transition-colors cursor-pointer shrink-0"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
             </div>
           )}
 
@@ -1236,6 +1384,12 @@ export function ChatView({
                     setMentionQuery(null);
                     return;
                   }
+                }
+
+                if (e.key === 'Escape' && replyingTo) {
+                  e.preventDefault();
+                  setReplyingTo(null);
+                  return;
                 }
 
                 if (e.key === 'Enter' && !e.shiftKey) {

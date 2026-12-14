@@ -58,6 +58,7 @@ import type {
   BlenderBridgeStatus,
   BugReport,
   ChatMessage,
+  ChatReplyTarget,
   FeedbackItem,
   GitCommitEntry,
   GitRepoStatus,
@@ -1196,6 +1197,11 @@ export function App() {
                 const body = String(row.body ?? '');
                 const myName = settingsRef.current.userDisplayName || '';
                 const mentioned = isMentionedInMessage(body, myName);
+                const replyToId = row.reply_to_id ? String(row.reply_to_id) : null;
+                const repliedToMine = Boolean(
+                  replyToId &&
+                    chatMessagesRef.current.some((m) => m.id === replyToId && m.userId === userId)
+                );
                 if (sectionRef.current !== 'chat') {
                   setUnreadChatCount((c) => c + 1);
                 }
@@ -1210,7 +1216,11 @@ export function App() {
                   .replace(/!\[[^\]]*\]\([^)]+\)/g, '[Screenshot]')
                   .trim() || '[Attachment]';
                 dispatchNotification(
-                  mentioned ? `@Mention from ${author}` : `${author} in Chat`,
+                  mentioned
+                    ? `@Mention from ${author}`
+                    : repliedToMine
+                      ? `${author} replied to you`
+                      : `${author} in Chat`,
                   previewBody,
                   'chat',
                   'chat', rowId
@@ -1507,7 +1517,7 @@ export function App() {
   };
 
   // Team Chat Handlers
-  const handleSendChatMessage = async (body: string) => {
+  const handleSendChatMessage = async (body: string, replyTo?: ChatReplyTarget | null) => {
     if (!settings.teamId || !settings.userId) return;
     const msg: ChatMessage = {
       id: crypto.randomUUID(),
@@ -1517,6 +1527,9 @@ export function App() {
       body,
       editedAt: null,
       createdAt: new Date().toISOString(),
+      replyToId: replyTo?.id ?? null,
+      replyToAuthor: replyTo?.authorName ?? null,
+      replyToPreview: replyTo?.preview ?? null,
     };
     markLocalMutation(msg.id);
     setChatMessages((prev) => [...prev, msg]);

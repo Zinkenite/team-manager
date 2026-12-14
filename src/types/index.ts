@@ -352,6 +352,12 @@ export interface ChatReaction {
   emoji: string;
 }
 
+export interface ChatReplyTarget {
+  id: string;
+  authorName: string;
+  preview: string;
+}
+
 export interface ChatMessage {
   id: string;
   teamId: string;
@@ -361,6 +367,9 @@ export interface ChatMessage {
   editedAt: string | null;
   createdAt: string;
   reactions?: ChatReaction[];
+  replyToId?: string | null;
+  replyToAuthor?: string | null;
+  replyToPreview?: string | null;
 }
 
 export interface AppNotification {
