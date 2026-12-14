@@ -23,7 +23,7 @@ import type {
   TimeSession,
   TrackerStatus,
 } from '../types';
-import { formatDurationShort, formatShortDateTime, formatTimer, isToday } from '../lib/format';
+import { formatAppName, formatDurationShort, formatShortDateTime, formatTimer, isToday } from '../lib/format';
 import { findCommitsForSession } from '../lib/gitMatch';
 import type { ContextMenuState } from '../components/ContextMenu';
 
@@ -153,8 +153,8 @@ export function TrackerView({
                   {status.state.replace('_', ' ').toUpperCase()}
                 </span>
                 {status.activeApp && (
-                  <span className="text-xs px-2 py-0.5 rounded bg-[#192920] text-[#B9D1C4] capitalize">
-                    {status.activeApp}
+                  <span className="text-xs px-2 py-0.5 rounded bg-[#192920] text-[#B9D1C4]">
+                    {formatAppName(status.activeApp)}
                   </span>
                 )}
                 {status.activeRepoIdentity && (
@@ -334,7 +334,7 @@ export function TrackerView({
                       onOpenContextMenu({
                         x: e.clientX,
                         y: e.clientY,
-                        title: `${s.projectName} · ${s.appName}`,
+                        title: `${s.projectName} · ${formatAppName(s.appName)}`,
                         items: [
                           {
                             id: 'delete-session',
@@ -360,7 +360,7 @@ export function TrackerView({
                               {s.projectName}
                             </span>
                             <span className="text-[10px] uppercase px-1.5 py-0.5 rounded bg-[#1A2B22] text-[#8FAB9C]">
-                              {s.appName}
+                              {formatAppName(s.appName)}
                             </span>
                             {matchedCommits.length > 0 && (
                               <button

@@ -14,7 +14,7 @@ use crate::repo_watcher::RepoWatcher;
 use crate::tray::update_tray_status;
 use crate::windows_monitor::{
     extract_godot_project_path, get_foreground_window, get_idle_seconds, get_process_details,
-    is_blender_exe, is_godot_exe,
+    is_blender_exe, is_godot_exe, is_godot_playtest,
 };
 
 /// Brief alt-tabs (checking docs, HackTrack Chat/Bugs, references) up to 30s continue
@@ -411,6 +411,7 @@ impl TrackerEngine {
 
         if is_godot_exe(&fg.exe_name) {
             let details = get_process_details(fg.pid);
+            let mut inherited_from_parent = false;
             let mut project_dir = extract_godot_project_path(
                 details.command_line.as_deref(),
                 details.current_dir.as_deref(),
@@ -425,18 +426,28 @@ impl TrackerEngine {
                             parent_details.command_line.as_deref(),
                             parent_details.current_dir.as_deref(),
                         );
+                        if project_dir.is_some() {
+                            inherited_from_parent = true;
+                        }
                     }
                 }
             }
 
+            let is_playtest = is_godot_playtest(
+                details.command_line.as_deref(),
+                &fg.window_title,
+                inherited_from_parent,
+            );
+            let godot_app_name = if is_playtest { "godot_playtest" } else { "godot" };
+
             let Some(project_dir) = project_dir else {
                 return EvaluatedActivity::Unverified {
-                    app_name: "godot".to_string(),
+                    app_name: godot_app_name.to_string(),
                     reason: "Godot is open, but no project.godot path could be detected (Project Manager or unverified launch)".to_string(),
                 };
             };
 
-            return self.match_path_to_approved_repo("godot", &project_dir);
+            return self.match_path_to_approved_repo(godot_app_name, &project_dir);
         }
 
         if is_blender_exe(&fg.exe_name) {
@@ -478,7 +489,7 @@ impl TrackerEngine {
                 app_name: app_name.to_string(),
                 reason: format!(
                     "{} project is not inside a Git repository — marked unverified and not credited",
-                    capitalize(app_name)
+                    format_app_label(app_name)
                 ),
             };
         };
@@ -488,7 +499,7 @@ impl TrackerEngine {
                 app_name: app_name.to_string(),
                 reason: format!(
                     "{} Git repository has no configured remote URL — marked unverified",
-                    capitalize(app_name)
+                    format_app_label(app_name)
                 ),
             };
         };
@@ -580,7 +591,7 @@ impl TrackerEngine {
                     "tracking",
                     Some(&app_name),
                     Some(&project.name),
-                    &format!("Tracking {} ({})", project.name, capitalize(&app_name)),
+                    &format!("Tracking {} ({})", project.name, format_app_label(&app_name)),
                 );
             }
         } else if let Ok(mut guard) = self.active_session.lock() {
@@ -699,7 +710,7 @@ impl TrackerEngine {
                 st.state = TrackerStateKind::Tracking;
                 st.status_reason = format!(
                     "Tracking {} (unfocused · {}s grace)",
-                    capitalize(&app_name),
+                    format_app_label(&app_name),
                     remaining_grace
                 );
             } else {
@@ -860,7 +871,7 @@ impl TrackerEngine {
                 let reason = format!(
                     "Crediting active time to {} ({})",
                     project.name,
-                    capitalize(&app_name)
+                    format_app_label(&app_name)
                 );
                 self.credit_tracking_tick(
                     app_name,
@@ -956,6 +967,13 @@ fn capitalize(s: &str) -> String {
     match chars.next() {
         None => String::new(),
         Some(f) => f.to_uppercase().collect::<String>() + chars.as_str(),
+    }
+}
+
+fn format_app_label(app_name: &str) -> String {
+    match app_name {
+        "godot_playtest" => "Godot Playtest".to_string(),
+        _ => capitalize(app_name),
     }
 }
 

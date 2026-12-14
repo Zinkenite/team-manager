@@ -21,6 +21,52 @@ pub fn is_godot_exe(exe_name: &str) -> bool {
     lower.starts_with("godot") && lower.ends_with(".exe")
 }
 
+/// Determines whether a Godot window is a playtest/game run (F5/F6 or debug launch)
+/// vs. the Godot Editor itself.
+pub fn is_godot_playtest(
+    command_line: Option<&str>,
+    window_title: &str,
+    inherited_from_parent: bool,
+) -> bool {
+    if let Some(cmd) = command_line {
+        let args = split_windows_args(cmd);
+        let mut saw_explicit_playtest_flag = false;
+        for arg in args.iter().skip(1) {
+            let lower = arg.trim_matches('"').to_ascii_lowercase();
+            if lower == "-e" || lower == "--editor" {
+                return false;
+            }
+            if lower == "--remote-debug"
+                || lower.starts_with("--remote-debug=")
+                || lower == "--editor-pid"
+                || lower.starts_with("--editor-pid=")
+                || lower == "--debug-collisions"
+                || lower == "--debug-navigation"
+                || lower == "--debug-paths"
+                || lower == "--debug-canvas-item-redraw"
+                || lower.ends_with(".tscn")
+                || lower.ends_with(".scn")
+            {
+                saw_explicit_playtest_flag = true;
+            }
+        }
+        if saw_explicit_playtest_flag {
+            return true;
+        }
+    }
+
+    if window_title.contains("(DEBUG)") {
+        return true;
+    }
+
+    let trimmed_title = window_title.trim();
+    if trimmed_title.ends_with("- Godot Engine") || trimmed_title == "Godot Engine" {
+        return false;
+    }
+
+    inherited_from_parent
+}
+
 /// Detects whether an executable name belongs to Blender.
 pub fn is_blender_exe(exe_name: &str) -> bool {
     let lower = exe_name.to_ascii_lowercase();
@@ -477,5 +523,26 @@ mod tests {
         assert!(is_blender_exe("blender.exe"));
         assert!(!is_godot_exe("chrome.exe"));
         assert!(!is_blender_exe("code.exe"));
+    }
+
+    #[test]
+    fn distinguishes_godot_editor_from_playtest() {
+        assert!(!is_godot_playtest(
+            Some("\"C:\\Godot\\Godot_v4.3.exe\" --path \"C:\\proj\" --editor"),
+            "main.tscn - MyGame - Godot Engine",
+            false
+        ));
+        assert!(is_godot_playtest(
+            Some("\"C:\\Godot\\Godot_v4.3.exe\" --path \"C:\\proj\" --remote-debug tcp://127.0.0.1:6007 --editor-pid 1234"),
+            "MyGame (DEBUG)",
+            true
+        ));
+        assert!(is_godot_playtest(
+            Some("\"C:\\Godot\\Godot_v4.3.exe\" res://scenes/level.tscn"),
+            "MyGame (DEBUG)",
+            false
+        ));
+        assert!(is_godot_playtest(None, "MyGame Window", true));
+        assert!(!is_godot_playtest(None, "Scene - Godot Engine", true));
     }
 }

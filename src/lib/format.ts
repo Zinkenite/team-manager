@@ -8,6 +8,20 @@ export function formatTimer(totalSeconds: number): string {
   return `${String(hrs).padStart(2, '0')}:${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+export function formatAppName(appName: string): string {
+  const lower = appName.trim().toLowerCase();
+  if (lower === 'godot_playtest' || lower.includes('playtest')) return 'Godot Playtest';
+  if (lower === 'godot') return 'Godot';
+  if (lower === 'blender') return 'Blender';
+  if (lower === 'workspace') return 'Workspace';
+  if (lower === 'manual') return 'Manual';
+  return appName
+    .split(/[_\s]+/)
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(' ');
+}
+
 export function formatDurationShort(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));
   if (s < 60) return `${s}s`;

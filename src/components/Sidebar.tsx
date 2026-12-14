@@ -19,7 +19,7 @@ import {
 } from 'lucide-react';
 import type { AppSettings, NavSection, TrackerStatus } from '../types';
 import type { ContextMenuState } from './ContextMenu';
-import { formatTimer } from '../lib/format';
+import { formatAppName, formatTimer } from '../lib/format';
 import { UserAvatar } from './UserAvatar';
 
 export type CloudSyncState = 'connecting' | 'live' | 'polling' | 'auth_expired' | 'offline';
@@ -129,7 +129,7 @@ export function Sidebar({
   const subLabel = manualActive
     ? 'Active · 10m check-in'
     : status.activeApp
-      ? status.activeApp
+      ? formatAppName(status.activeApp)
       : (status.watchedReposCount ?? 0) > 0
         ? 'Godot · Blender · Repo'
         : 'Godot · Blender';

@@ -22,7 +22,7 @@ import type {
   TeamTimeEntry,
   TrackerStatus,
 } from '../types';
-import { formatTimer, formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
+import { formatAppName, formatTimer, formatDurationShort, formatHoursDecimal, isWithinDays } from '../lib/format';
 import { formatRelativeTime, matchCommitToUserId } from '../lib/gitMatch';
 import { getAvatarPalette, UserAvatar } from '../components/UserAvatar';
 
@@ -557,7 +557,7 @@ export function DashboardView({
 
               const statusLine =
                 member.liveState === 'tracking'
-                  ? `Tracking · ${member.liveApp || 'Active'}`
+                  ? `Tracking · ${member.liveApp ? formatAppName(member.liveApp) : 'Active'}`
                   : member.liveState === 'idle'
                   ? 'Idle'
                   : member.liveState === 'paused'

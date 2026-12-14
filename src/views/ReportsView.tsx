@@ -28,21 +28,24 @@ interface ReportsViewProps {
 }
 
 type RangeKey = 'day' | 'week' | 'month' | 'all';
+type ToolKey = 'godot' | 'godot_playtest' | 'blender' | 'workspace' | 'manual';
 
-function classifyTool(appName: string): 'godot' | 'blender' | 'workspace' | 'manual' {
+function classifyTool(appName: string): ToolKey {
   const lower = appName.toLowerCase();
+  if (lower.includes('playtest')) return 'godot_playtest';
   if (lower.includes('godot')) return 'godot';
   if (lower.includes('blender')) return 'blender';
   if (lower.includes('workspace') || lower.includes('repo')) return 'workspace';
   return 'manual';
 }
 
-const TOOL_META = {
+const TOOL_META: Record<ToolKey, { label: string; bar: string; text: string; dot: string }> = {
   godot: { label: 'Godot', bar: 'bg-sky-400', text: 'text-sky-300', dot: 'bg-sky-400' },
+  godot_playtest: { label: 'Godot Playtest', bar: 'bg-teal-400', text: 'text-teal-300', dot: 'bg-teal-400' },
   blender: { label: 'Blender', bar: 'bg-amber-400', text: 'text-amber-300', dot: 'bg-amber-400' },
   workspace: { label: 'Workspace', bar: 'bg-violet-400', text: 'text-violet-300', dot: 'bg-violet-400' },
   manual: { label: 'Manual', bar: 'bg-emerald-400', text: 'text-emerald-300', dot: 'bg-emerald-400' },
-} as const;
+};
 
 export function ReportsView({
   teamEntries: changes, url, anonKey, teamId, repo,
@@ -174,6 +177,7 @@ export function ReportsView({
         name: string;
         seconds: number;
         godot: number;
+        godotPlaytest: number;
         blender: number;
         workspace: number;
         manual: number;
@@ -190,6 +194,7 @@ export function ReportsView({
         name: m.displayName,
         seconds: 0,
         godot: 0,
+        godotPlaytest: 0,
         blender: 0,
         workspace: 0,
         manual: 0,
@@ -206,6 +211,7 @@ export function ReportsView({
         name: e.userName,
         seconds: 0,
         godot: 0,
+        godotPlaytest: 0,
         blender: 0,
         workspace: 0,
         manual: 0,
@@ -218,6 +224,7 @@ export function ReportsView({
       existing.count += 1;
       const tool = classifyTool(e.appName);
       if (tool === 'godot') existing.godot += e.durationSeconds;
+      else if (tool === 'godot_playtest') existing.godotPlaytest += e.durationSeconds;
       else if (tool === 'blender') existing.blender += e.durationSeconds;
       else if (tool === 'workspace') existing.workspace += e.durationSeconds;
       else existing.manual += e.durationSeconds;
@@ -237,10 +244,11 @@ export function ReportsView({
     return Array.from(map.values()).sort((a, b) => b.seconds - a.seconds);
   }, [rangeEntries, rangeCommits, roster, currentUserRef, memberOptions, defaultWeeklyTarget]);
 
-  // Breakdown by Tool (Godot / Blender / Workspace / Manual)
+  // Breakdown by Tool (Godot / Godot Playtest / Blender / Workspace / Manual)
   const byTool = useMemo(() => {
-    const buckets: Record<'godot' | 'blender' | 'workspace' | 'manual', { seconds: number; count: number }> = {
+    const buckets: Record<ToolKey, { seconds: number; count: number }> = {
       godot: { seconds: 0, count: 0 },
+      godot_playtest: { seconds: 0, count: 0 },
       blender: { seconds: 0, count: 0 },
       workspace: { seconds: 0, count: 0 },
       manual: { seconds: 0, count: 0 },
@@ -250,7 +258,7 @@ export function ReportsView({
       buckets[t].seconds += e.durationSeconds;
       buckets[t].count += 1;
     }
-    return (['godot', 'blender', 'workspace', 'manual'] as const)
+    return (['godot', 'godot_playtest', 'blender', 'workspace', 'manual'] as const)
       .map((key) => ({
         key,
         ...TOOL_META[key],
@@ -275,6 +283,7 @@ export function ReportsView({
           ? d.toLocaleDateString(undefined, { weekday: 'short' })
           : d.toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
       let godot = 0;
+      let godotPlaytest = 0;
       let blender = 0;
       let workspace = 0;
       let manual = 0;
@@ -283,6 +292,7 @@ export function ReportsView({
         if (!seconds) continue;
         const tool = classifyTool(e.appName);
         if (tool === 'godot') godot += seconds;
+        else if (tool === 'godot_playtest') godotPlaytest += seconds;
         else if (tool === 'blender') blender += seconds;
         else if (tool === 'workspace') workspace += seconds;
         else manual += seconds;
@@ -292,10 +302,11 @@ export function ReportsView({
         key,
         label,
         godot,
+        godotPlaytest,
         blender,
         workspace,
         manual,
-        total: godot + blender + workspace + manual,
+        total: godot + godotPlaytest + blender + workspace + manual,
         commits,
       };
     });
@@ -517,6 +528,10 @@ export function ReportsView({
                             style={{ width: `${(m.godot / Math.max(1, rangeTotalSeconds)) * 100}%` }}
                           />
                           <div
+                            className="h-full bg-teal-400"
+                            style={{ width: `${(m.godotPlaytest / Math.max(1, rangeTotalSeconds)) * 100}%` }}
+                          />
+                          <div
                             className="h-full bg-amber-400"
                             style={{
                               width: `${(m.blender / Math.max(1, rangeTotalSeconds)) * 100}%`,
@@ -541,7 +556,8 @@ export function ReportsView({
                     {targetPct !== null && (
                       <div className="flex items-center justify-between text-[10px] text-[#668273]">
                         <span>
-                          Godot {formatDurationShort(m.godot)} · Blender{' '}
+                          Godot {formatDurationShort(m.godot)} · Playtest{' '}
+                          {formatDurationShort(m.godotPlaytest)} · Blender{' '}
                           {formatDurationShort(m.blender)} · Workspace{' '}
                           {formatDurationShort(m.workspace)} · Manual{' '}
                           {formatDurationShort(m.manual)}
@@ -613,12 +629,15 @@ export function ReportsView({
                 Daily Trend ({range === 'week' ? 'Last 7 Days' : 'Last 30 Days'})
               </h2>
               <p className="text-xs text-[#708C7D]">
-                Hover any bar to inspect Godot, Blender, Workspace, and Manual hours
+                Hover any bar to inspect Godot, Godot Playtest, Blender, Workspace, and Manual hours
               </p>
             </div>
-            <div className="flex items-center gap-3 text-[11px] text-[#809C8D]">
+            <div className="flex flex-wrap items-center gap-3 text-[11px] text-[#809C8D]">
               <span className="flex items-center gap-1">
                 <span className="w-2 h-2 rounded-[2px] bg-sky-400" /> Godot
+              </span>
+              <span className="flex items-center gap-1">
+                <span className="w-2 h-2 rounded-[2px] bg-teal-400" /> Playtest
               </span>
               <span className="flex items-center gap-1">
                 <span className="w-2 h-2 rounded-[2px] bg-amber-400" /> Blender
@@ -641,6 +660,7 @@ export function ReportsView({
               const heightPct =
                 day.total > 0 ? Math.max(6, Math.round((day.total / maxTrendSecs) * 100)) : 0;
               const godotShare = day.total > 0 ? (day.godot / day.total) * 100 : 0;
+              const playtestShare = day.total > 0 ? (day.godotPlaytest / day.total) * 100 : 0;
               const blenderShare = day.total > 0 ? (day.blender / day.total) * 100 : 0;
               const workspaceShare = day.total > 0 ? (day.workspace / day.total) * 100 : 0;
               const manualShare = day.total > 0 ? (day.manual / day.total) * 100 : 0;
@@ -651,7 +671,7 @@ export function ReportsView({
                   key={day.key}
                   className="group relative flex flex-col items-center gap-1.5 h-full justify-end"
                 >
-                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 w-36 rounded-lg bg-[#111C16] border border-[#2A4C3B] shadow-[0_10px_28px_rgba(0,0,0,0.75)] px-2.5 py-2 text-[11px]">
+                  <div className="pointer-events-none opacity-0 group-hover:opacity-100 translate-y-1 group-hover:translate-y-0 transition-all duration-150 absolute bottom-full mb-2 left-1/2 -translate-x-1/2 z-30 w-40 rounded-lg bg-[#111C16] border border-[#2A4C3B] shadow-[0_10px_28px_rgba(0,0,0,0.75)] px-2.5 py-2 text-[11px]">
                     <div className="flex items-center justify-between font-medium text-white border-b border-[#1D3127] pb-1 mb-1">
                       <span>{day.label}</span>
                       <span className="font-mono text-[#6EE7B7]">
@@ -664,6 +684,12 @@ export function ReportsView({
                           <span className="w-1.5 h-1.5 rounded-full bg-sky-400" /> Godot
                         </span>
                         <span className="font-mono text-sky-300">{formatDurationShort(day.godot)}</span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span className="flex items-center gap-1.5">
+                          <span className="w-1.5 h-1.5 rounded-full bg-teal-400" /> Playtest
+                        </span>
+                        <span className="font-mono text-teal-300">{formatDurationShort(day.godotPlaytest)}</span>
                       </div>
                       <div className="flex items-center justify-between">
                         <span className="flex items-center gap-1.5">
@@ -704,6 +730,9 @@ export function ReportsView({
                       >
                         {day.godot > 0 && (
                           <div className="w-full bg-sky-400" style={{ height: `${godotShare}%` }} />
+                        )}
+                        {day.godotPlaytest > 0 && (
+                          <div className="w-full bg-teal-400" style={{ height: `${playtestShare}%` }} />
                         )}
                         {day.blender > 0 && (
                           <div
