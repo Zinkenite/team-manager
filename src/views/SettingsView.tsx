@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   ArrowDownToLine,
   Bell,
@@ -6,19 +6,15 @@ import {
   Code2,
   GitBranch,
   LogOut,
-  Mic,
   RefreshCw,
   Save,
   ShieldCheck,
-  Square,
   Trash2,
   User,
-  Volume2,
 } from 'lucide-react';
 import type { AppSettings, TeamMemberProfile } from '../types';
 import type { UpdateInfo } from '../lib/updater';
 import { Modal } from '../components/Modal';
-import { SelectDropdown } from '../components/SelectDropdown';
 import { api, isTauriRuntime } from '../lib/tauri';
 import {
   deleteOwnAccount,
@@ -27,21 +23,6 @@ import {
   updateCloudWeeklyTarget,
 } from '../lib/supabase';
 import { sendDesktopNotification } from '../lib/notifications';
-import {
-  attachLiveLevelMeter,
-  clearSpeechModelCache,
-  getSpeechBackend,
-  isSpeechModelCached,
-  onSpeechProgress,
-  openMicrophoneStream,
-  preloadSpeechModel,
-  VOICE_MODEL_ID,
-} from '../lib/localSpeech';
-import {
-  loadVoiceSettings,
-  saveVoiceSettings,
-  type VoiceSettings,
-} from '../lib/voiceSettings';
 
 interface SettingsViewProps {
   settings: AppSettings;
@@ -75,111 +56,6 @@ export function SettingsView({
   const [deleteModalOpen, setDeleteModalOpen] = useState(false);
   const [deleteConfirmText, setDeleteConfirmText] = useState('');
   const [deletingAccount, setDeletingAccount] = useState(false);
-
-  const [voiceSettings, setVoiceSettings] = useState<VoiceSettings>(loadVoiceSettings);
-  const [micDevices, setMicDevices] = useState<Array<{ deviceId: string; label: string }>>([]);
-  const [testingMic, setTestingMic] = useState(false);
-  const [testLevel, setTestLevel] = useState(0);
-  const [voiceErr, setVoiceErr] = useState<string | null>(null);
-  const [modelCached, setModelCached] = useState<boolean>(false);
-  const [preloadingModel, setPreloadingModel] = useState(false);
-  const [preloadProgress, setPreloadProgress] = useState<number | null>(null);
-  const [speechBackend, setSpeechBackend] = useState<'webgpu' | 'wasm' | null>(getSpeechBackend);
-  const micTestCleanupRef = useRef<(() => void) | null>(null);
-
-  const stopMicTest = useCallback(() => {
-    if (micTestCleanupRef.current) {
-      micTestCleanupRef.current();
-      micTestCleanupRef.current = null;
-    }
-    setTestingMic(false);
-    setTestLevel(0);
-  }, []);
-
-  const refreshMicDevices = useCallback(async (requestPermission = false) => {
-    if (!navigator.mediaDevices?.enumerateDevices) return;
-    setVoiceErr(null);
-    try {
-      if (requestPermission) {
-        const tempStream = await openMicrophoneStream();
-        for (const t of tempStream.getTracks()) t.stop();
-      }
-      const list = await navigator.mediaDevices.enumerateDevices();
-      const inputs = list
-        .filter((d) => d.kind === 'audioinput' && d.deviceId)
-        .map((d, idx) => ({
-          deviceId: d.deviceId,
-          label: d.label?.trim() || `Microphone ${idx + 1}`,
-        }));
-      setMicDevices(inputs);
-    } catch (err) {
-      if (requestPermission) {
-        setVoiceErr(err instanceof Error ? err.message : String(err));
-      }
-    }
-  }, []);
-
-  useEffect(() => {
-    void refreshMicDevices(false);
-    void isSpeechModelCached().then(setModelCached);
-    const unsubProgress = onSpeechProgress(({ percent, status }) => {
-      if (status === 'ready' || status === 'done' || percent >= 100) {
-        setPreloadProgress(null);
-      } else if (percent > 0) {
-        setPreloadProgress(percent);
-      }
-    });
-    const onDeviceChange = () => void refreshMicDevices(false);
-    navigator.mediaDevices?.addEventListener?.('devicechange', onDeviceChange);
-    return () => {
-      unsubProgress();
-      stopMicTest();
-      navigator.mediaDevices?.removeEventListener?.('devicechange', onDeviceChange);
-    };
-  }, [refreshMicDevices, stopMicTest]);
-
-  const handleToggleMicTest = async () => {
-    if (testingMic) {
-      stopMicTest();
-      return;
-    }
-    setVoiceErr(null);
-    try {
-      const stream = await openMicrophoneStream(voiceSettings.deviceId || undefined);
-      await refreshMicDevices(false);
-      const stopMeter = attachLiveLevelMeter(stream, setTestLevel);
-      micTestCleanupRef.current = () => {
-        stopMeter();
-        for (const t of stream.getTracks()) t.stop();
-      };
-      setTestingMic(true);
-    } catch (err) {
-      stopMicTest();
-      setVoiceErr(err instanceof Error ? err.message : String(err));
-    }
-  };
-
-  const handlePreloadModel = async () => {
-    if (preloadingModel) return;
-    setVoiceErr(null);
-    setPreloadingModel(true);
-    try {
-      const backend = await preloadSpeechModel();
-      setSpeechBackend(backend);
-      setModelCached(true);
-    } catch (err) {
-      setVoiceErr(err instanceof Error ? err.message : String(err));
-    } finally {
-      setPreloadingModel(false);
-      setPreloadProgress(null);
-    }
-  };
-
-  const handleClearModelCache = async () => {
-    await clearSpeechModelCache();
-    setModelCached(false);
-    setSpeechBackend(null);
-  };
 
   const cfg = resolveSupabaseConfig(settings.supabaseUrl, settings.supabaseAnonKey);
 
@@ -350,7 +226,7 @@ export function SettingsView({
           <ArrowDownToLine className="w-4 h-4 text-[#34D399]" />
           <div>
             <div className="text-sm font-medium text-white">
-              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.30</span>
+              Automatic Updates · <span className="font-mono text-[#6EE7B7]">v0.10.31</span>
             </div>
             <div className="text-xs text-[#708C7D]">
               {availableUpdate
@@ -407,153 +283,6 @@ export function SettingsView({
             ? `Connected (${blenderConnectedInstances})`
             : 'Standby'}
         </span>
-      </div>
-
-      {/* Voice & Microphone Dictation */}
-      <div className="rounded-xl bg-[#101814] border border-[#1F3228] p-4 space-y-3.5 pixel-surface">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <Mic className="w-4 h-4 text-[#34D399] shrink-0" />
-            <div>
-              <div className="text-sm font-medium text-white">Voice &amp; Microphone Dictation</div>
-              <div className="text-[11px] text-[#708C7D]">
-                Local offline Whisper (<span className="font-mono text-[#96B8A6]">{VOICE_MODEL_ID}</span>) · <span className="font-mono text-[#A7F3D0]">Alt+M</span> to dictate · <span className="font-mono text-[#A7F3D0]">Esc</span> to cancel · Listens until stopped (90s max)
-              </div>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => {
-              const next = saveVoiceSettings({ enabled: !voiceSettings.enabled });
-              setVoiceSettings(next);
-              if (!next.enabled) stopMicTest();
-            }}
-            className={`h-7 px-3 rounded-md text-[11px] font-medium border cursor-pointer transition-colors ${
-              voiceSettings.enabled
-                ? 'bg-[#122D21] border-[#2E7D57] text-[#8CE6BD]'
-                : 'bg-[#16201B] border-[#263B30] text-[#7A9687]'
-            }`}
-          >
-            {voiceSettings.enabled ? 'Enabled' : 'Disabled'}
-          </button>
-        </div>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-          <div>
-            <div className="flex items-center justify-between mb-1">
-              <label className="text-[11px] text-[#7F9B8C]">Input Microphone</label>
-              <button
-                type="button"
-                onClick={() => void refreshMicDevices(true)}
-                className="inline-flex items-center gap-1 text-[10.5px] text-[#789787] hover:text-[#A7F3D0] cursor-pointer"
-                title="Refresh microphone list"
-              >
-                <RefreshCw className="w-3 h-3" />
-                Refresh
-              </button>
-            </div>
-            <SelectDropdown
-              value={voiceSettings.deviceId}
-              options={[
-                { value: '', label: 'System Default Microphone' },
-                ...micDevices.map((d) => ({ value: d.deviceId, label: d.label })),
-              ]}
-              onChange={(val) => {
-                const next = saveVoiceSettings({ deviceId: val });
-                setVoiceSettings(next);
-                if (testingMic) {
-                  stopMicTest();
-                }
-              }}
-              icon={<Mic className="w-3 h-3" />}
-              className="w-full"
-            />
-          </div>
-
-          <div>
-            <label className="block text-[11px] text-[#7F9B8C] mb-1">
-              Input Level Test
-            </label>
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={() => void handleToggleMicTest()}
-                className={`h-8 px-2.5 rounded-lg border text-xs inline-flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors ${
-                  testingMic
-                    ? 'bg-rose-500/15 border-rose-500/40 text-rose-200'
-                    : 'bg-[#1A2B22] hover:bg-[#233B2E] border-[#2A4637] text-[#CEE1D7]'
-                }`}
-              >
-                {testingMic ? <Square className="w-3 h-3 fill-current" /> : <Volume2 className="w-3.5 h-3.5 text-[#34D399]" />}
-                <span>{testingMic ? 'Stop' : 'Test Mic'}</span>
-              </button>
-
-              <div
-                className="flex-1 h-2.5 rounded-full bg-[#09100C] border border-[#1E3328] overflow-hidden"
-                title="Live microphone input level"
-              >
-                <div
-                  className={`h-full transition-[width] duration-75 ${
-                    testLevel > 0.85 ? 'bg-amber-400' : 'bg-[#10B981]'
-                  }`}
-                  style={{ width: `${Math.round(testLevel * 100)}%` }}
-                />
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <div className="pt-2.5 border-t border-[#1A2C23] flex flex-wrap items-center justify-between gap-2.5 text-xs">
-          <div className="flex items-center gap-2 text-[#8CA89A]">
-            <span
-              className={`inline-flex items-center gap-1.5 px-2 py-0.5 rounded-md border text-[10.5px] font-mono ${
-                modelCached
-                  ? 'bg-emerald-500/12 border-emerald-500/35 text-[#8CE6BD]'
-                  : 'bg-[#14201A] border-[#243B2F] text-[#7D998A]'
-              }`}
-            >
-              {speechBackend
-                ? `Ready · ${speechBackend.toUpperCase()}`
-                : modelCached
-                  ? 'Cached locally'
-                  : 'Not downloaded (~45 MB)'}
-            </span>
-            {preloadingModel && preloadProgress !== null && (
-              <span className="font-mono text-[11px] text-[#A7F3D0]">
-                Downloading {preloadProgress}%…
-              </span>
-            )}
-          </div>
-
-          <div className="flex items-center gap-2">
-            {!modelCached && (
-              <button
-                type="button"
-                disabled={preloadingModel}
-                onClick={() => void handlePreloadModel()}
-                className="h-7 px-2.5 rounded-md bg-[#1A2B22] hover:bg-[#233B2E] border border-[#2A4637] text-[11px] text-[#CEE1D7] cursor-pointer disabled:opacity-50"
-              >
-                {preloadingModel ? 'Downloading…' : 'Preload Model'}
-              </button>
-            )}
-            {modelCached && (
-              <button
-                type="button"
-                onClick={() => void handleClearModelCache()}
-                className="h-7 px-2.5 rounded-md bg-rose-500/10 hover:bg-rose-500/20 border border-rose-500/25 text-[11px] text-rose-200 cursor-pointer"
-              >
-                Clear Cache
-              </button>
-            )}
-          </div>
-        </div>
-
-        {voiceErr && (
-          <div className="rounded-lg bg-rose-500/10 border border-rose-500/30 px-3 py-2 text-[11px] text-rose-200">
-            {voiceErr}
-          </div>
-        )}
       </div>
 
       {/* Profile, Git Identity & Preferences Form */}

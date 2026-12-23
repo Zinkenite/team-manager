@@ -32,10 +32,6 @@
   select:focus {
     outline: none;
   }
-
-  [data-ht-dictation-active="true"] {
-    padding-right: 2.25rem !important;
-  }
 }
 
 /* ============================================================================
